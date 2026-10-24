@@ -39,8 +39,14 @@ Atualizado: 2026-10-21 (verificado contra o repositório, os ramos e a produçã
 3. Com autorização do utilizador: iniciar a F3.
 
 ## Perguntas em aberto (voltar a perguntar ao utilizador)
-- **Ecrãs retirados do menu** (horários, feriados, férias, tipos de ausência, fluxos — hoje só pela API): o utilizador pediu para voltar a perguntar depois.
+- **Notificar RH/gerente quando o colaborador envia um documento** — explicado ao utilizador em 2026-10-24, à espera da resposta.
 - **Login premium:** (1) o Design System não tem o azul vivo da referência — usado navy; aprovar token azul? (2) identidade no cartão: logótipo Mezza ERP + «Angry Box Hub» — qual fica? (3) há um fundo limpo original (sem painéis) para substituir o gerado? (4) em dispositivos fracos, retirar realce de linha/elevação?
+
+## Decisões de 2026-10-24
+- **Ecrãs retirados do menu** (horários, feriados, calendários de férias, tipos de ausência, fluxos): ficam **só nas Configurações**, grupo «Calendários e ausências» — feito no link à parte (frontend `preview/portal`), por incorporar.
+- **Escala no Portal** (férias/ausências aprovadas nos dias; mensagem de falta de permissão): fica desativado por agora.
+- **Fase 5 (remover o RH antigo):** autorizada. 5.1 feita no `rh` do frontend (pages/hr, modules/hr, pages/kiosk, schedulePdf; `/kiosk` → `/portal`), por publicar. Próximo: 5.2 backend (routes/hr*, services/hr*, modules/hr — mover antes os cargos e o contador da barra lateral `/api/hr/requests`). As tabelas só do RH antigo ficam (arquivar mais tarde, com retenção validada).
+- **Financeiro/Stock:** retomar quando o RH estiver finalizado.
 
 ## Decisões de 2026-10-23
 - **Localização:** «Bloquear entradas fora da zona do centro» só bloqueia a **entrada**; saída e pausas fora do raio passam (`punch-policy.ts`). «Exigir localização» continua a valer para todas as marcações. **Atualização 2026-10-24** (utilizador: picou fora do raio): o bloqueio passa a vir **ligado por omissão** e deixa de depender de «Exigir localização» (antes C9) — na entrada a localização é lida só para medir a distância e só se guarda com «Exigir localização» (D7). A recusa mostra a distância, como no Portal antigo: «Está fora da zona do centro (a cerca de 350 m). Aproxime-se e tente novamente.» Uma organização que tenha gravado explicitamente «desligado» continua desligada (Configurações → Funcionalidades).
