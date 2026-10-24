@@ -115,6 +115,29 @@ describe("Portal — submeter documento", () => {
   });
 });
 
+describe("Portal — aviso a quem valida", () => {
+  it("envio novo e substituição avisam (documento e categoria); falhar o aviso não desfaz o envio", async () => {
+    const { employees, documents, categories, storage, audit, carla, file, rhDoc } = setup();
+    const calls: { employeeId: string; documentId: string; categoryLabel: string }[] = [];
+    const notifier = { submitted: async (_o: unknown, info: (typeof calls)[number]) => void calls.push(info) };
+    const today = () => TODAY;
+    const replace = new ReplaceMyDocumentUseCase(employees, documents, categories, storage, audit, today, notifier);
+    const submit = new SubmitMyDocumentUseCase(employees, documents, categories, storage, audit, replace, today, notifier);
+    const sent = await submit.execute(file("cartao_cidadao"));
+    documents.seed(ORG, rhDoc(carla.id, "atestado_saude", "2026-01-31"));
+    await submit.execute(file("atestado_saude"));
+    expect(calls.map((c) => [c.employeeId, c.categoryLabel])).toEqual([
+      [carla.id, "Cartão de Cidadão"],
+      [carla.id, "Atestado de saúde"],
+    ]);
+    expect(calls[0]!.documentId).toBe(sent.id);
+
+    const failing = { submitted: async () => Promise.reject(new Error("sem rede")) };
+    const submit2 = new SubmitMyDocumentUseCase(employees, documents, categories, storage, audit, replace, today, failing);
+    await expect(submit2.execute(file("nif"))).resolves.toMatchObject({ status: "pending_validation" });
+  });
+});
+
 describe("Portal — lista de verificação", () => {
   it("o que posso enviar, com o estado; obrigatórios em falta (em validação não conta); nunca o recibo de vencimento", async () => {
     const { checklist, submit, documents, carla, who, file, rhDoc } = setup();
