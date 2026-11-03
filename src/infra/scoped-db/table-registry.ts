@@ -80,6 +80,20 @@ export const TABLE_REGISTRY = {
   stock_purchase_reviews: { organizationColumn: "org_id", locationBearing: false },
   stock_review_lines: { organizationColumn: "org_id", locationBearing: true },
   stock_review_learned_mappings: { organizationColumn: "org_id", locationBearing: false },
+  // Orçamento diário de IA por organização (20261112160000_ai_usage_daily).
+  ai_usage_daily: { organizationColumn: "org_id", locationBearing: false },
+  // Apresentação de compra por fornecedor/artigo (20261113100000_supplier_purchase_presentations).
+  supplier_purchase_presentations: { organizationColumn: "org_id", locationBearing: false },
+  // Regras de entrada no Stock por tipo de artigo (20261114100000_stock_entry_rules).
+  stock_entry_rules: { organizationColumn: "org_id", locationBearing: false },
+  // Localização principal do Stock por empresa (20261117100000_stock_settings_default_location).
+  stock_settings: { organizationColumn: "org_id", locationBearing: false },
+  // IVA das vendas para a margem dos pratos (20261129100000_menu_xs_and_sales_vat).
+  menu_costing_settings: { organizationColumn: "org_id", locationBearing: false },
+  // Demonstração do Stock: cenários fictícios da empresa real (20261201100000_stock_demo_organizations).
+  stock_demo_organizations: { organizationColumn: "org_id", locationBearing: false },
+  // Versões das fichas técnicas, gravadas por triggers (20261118100000_recipe_versions).
+  recipe_versions: { organizationColumn: "org_id", locationBearing: false },
   stock_review_audit_logs: { organizationColumn: "org_id", locationBearing: false },
 
   // Módulo Stock — Contagem Física de Stock 2.0.
@@ -135,40 +149,27 @@ export const TABLE_REGISTRY = {
   crm_tags: { organizationColumn: "org_id", locationBearing: false },
   dre_custos_fixos: { organizationColumn: "org_id", locationBearing: false },
   dre_custos_variaveis: { organizationColumn: "org_id", locationBearing: false },
-  hr_attendance_corrections: { organizationColumn: "org_id", locationBearing: false },
-  // Fase 2.1: regras globais à organização, nunca por local.
-  hr_attendance_rules: { organizationColumn: "org_id", locationBearing: false },
+  dre_monthly_parameters: { organizationColumn: "org_id", locationBearing: false },
+  // Extratos das plataformas de delivery: da empresa, sem loja.
+  delivery_platform_statements: { organizationColumn: "org_id", locationBearing: false },
+  delivery_product_mappings: { organizationColumn: "org_id", locationBearing: false },
   hr_audit_logs: { organizationColumn: "org_id", locationBearing: false },
-  // RH-03: location_id nullable — um dia de folga da escala base não tem loja.
-  hr_base_schedule_templates: { organizationColumn: "org_id", locationBearing: true },
   hr_document_categories: { organizationColumn: "org_id", locationBearing: false },
   hr_employee_documents: { organizationColumn: "org_id", locationBearing: false },
-  hr_employee_payments: { organizationColumn: "org_id", locationBearing: false },
   hr_employees: { organizationColumn: "org_id", locationBearing: false },
   // Base Organizacional — Cargos (ticket 07) e outros locais autorizados (ticket 08).
   hr_positions: { organizationColumn: "org_id", locationBearing: false },
   hr_employee_locations: { organizationColumn: "org_id", locationBearing: true },
-  hr_leave_balances: { organizationColumn: "org_id", locationBearing: false },
-  // Portal do Colaborador: evidência de cada toque de Entrada/Saída, location_id NOT NULL.
-  hr_attendance_punch_events: { organizationColumn: "org_id", locationBearing: true },
-  hr_leave_requests: { organizationColumn: "org_id", locationBearing: false },
-  // Portal do Colaborador (ticket 12): justificar falta / pedir folga — por colaborador, sem local.
-  hr_portal_requests: { organizationColumn: "org_id", locationBearing: false },
-  // Fase 2: fecho é por organização inteira, nunca por local.
-  hr_monthly_closures: { organizationColumn: "org_id", locationBearing: false },
   hr_public_holidays: { organizationColumn: "org_id", locationBearing: false },
-  // D3/D4: event-grain table, location_id NOT NULL.
-  hr_shift_attendance: { organizationColumn: "org_id", locationBearing: true },
-  hr_shift_rotations: { organizationColumn: "org_id", locationBearing: true },
-  hr_shift_templates: { organizationColumn: "org_id", locationBearing: true },
-  hr_shift_automations: { organizationColumn: "org_id", locationBearing: true },
-  hr_shift_automation_issues: { organizationColumn: "org_id", locationBearing: false },
-  // D3/D4: event-grain table, location_id NOT NULL.
-  hr_work_shifts: { organizationColumn: "org_id", locationBearing: true },
   // D3/D4/D5: the allocation grain — location_id nullable (org-wide cost vs.
   // allocated to one store), not absent.
   invoice_lines: { organizationColumn: "org_id", locationBearing: true },
   invoices: { organizationColumn: "org_id", locationBearing: false },
+  // Faturas por email (migração 20261203100000). inbound_email_events NÃO entra: é técnica, sem org_id
+  // (idempotência antes de se saber a empresa) e só se lê/escreve em inbound-email-store.ts.
+  invoice_inbound_addresses: { organizationColumn: "org_id", locationBearing: false },
+  invoice_email_intake_settings: { organizationColumn: "org_id", locationBearing: false },
+  invoice_inbound_attachments: { organizationColumn: "org_id", locationBearing: false },
   // spec E ticket 01: pairing codes and location tokens, both keyed by
   // (org_id, location_id) — see supabase/migrations/20260903072439_create_location_credentials_tables.sql.
   location_tokens: { organizationColumn: "org_id", locationBearing: true },

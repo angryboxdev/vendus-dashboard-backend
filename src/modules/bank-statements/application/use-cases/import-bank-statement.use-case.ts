@@ -1,7 +1,12 @@
+import { linkRuleRecurrences, reopenSettled, type RecurrenceLinkingDeps } from "./rule-recurrence-linking.js";
 import { createHash } from "node:crypto";
 import { BankStatementImport } from "../../domain/entities/bank-statement-import.js";
 import { BankMovement } from "../../domain/entities/bank-movement.js";
 import { ReconciliationCalculatorService } from "../../domain/services/reconciliation-calculator.service.js";
+import { selectNewMovements } from "../../domain/services/movement-dedup.service.js";
+import { AutoMatchingService } from "../../domain/services/auto-matching.service.js";
+import type { BankReconciliationRuleRepositoryPort } from "../../domain/ports/out/bank-reconciliation-rule-repository.port.js";
+import type { StatementAccountResolution, StatementAccountResolverPort } from "../../domain/ports/out/statement-account-resolver.port.js";
 import type { BankStatementImportRepositoryPort } from "../../domain/ports/out/bank-statement-import-repository.port.js";
 import type { BankMovementRepositoryPort } from "../../domain/ports/out/bank-movement-repository.port.js";
 import type { BankAccountReadPort } from "../../domain/ports/out/bank-account-read.port.js";
@@ -34,8 +39,32 @@ export class ImportBankStatementUseCase implements ImportBankStatementPort {
   constructor(
     private readonly statementRepo: BankStatementImportRepositoryPort,
     private readonly movementRepo: BankMovementRepositoryPort,
-    private readonly bankAccountRead?: BankAccountReadPort
+    private readonly bankAccountRead?: BankAccountReadPort,
+    /** V2 (F3): banco e conta encontrados ou criados a partir do extrato (`command.autoAccount`). */
+    private readonly accountResolver?: StatementAccountResolverPort,
+    /** «Movimentos recorrentes»: os movimentos novos que batem com uma regra ficam logo conciliados. */
+    private readonly ruleRepo?: BankReconciliationRuleRepositoryPort,
+    /** Regras ligadas a recorrências (rendas, salários): ligam o movimento à ocorrência do mês. */
+    private readonly recurrenceLinking?: RecurrenceLinkingDeps,
   ) {}
+
+  /** Movimentos já gravados da mesma conta no período do ficheiro (pela conta ligada; senão pelo nº de conta dos extratos). */
+  private async existingMovements(
+    organizationId: ImportBankStatementCommand["organizationId"],
+    bankAccountId: string | null,
+    accountNumber: string,
+    incoming: { bookingDate: Date }[],
+  ): Promise<BankMovement[]> {
+    if (incoming.length === 0) return [];
+    const times = incoming.map((m) => m.bookingDate.getTime());
+    const from = new Date(Math.min(...times));
+    const to = new Date(Math.max(...times));
+    const inRange = (m: BankMovement) => m.bookingDate.getTime() >= from.getTime() && m.bookingDate.getTime() <= to.getTime();
+    if (bankAccountId) return (await this.movementRepo.findByAccountAndPeriod(organizationId, bankAccountId, from, to)).filter(inRange);
+    const statements = await this.statementRepo.findAll(organizationId, { accountNumber });
+    const lists = await Promise.all(statements.map((s) => this.movementRepo.findByStatementId(organizationId, s.id)));
+    return lists.flat().filter(inRange);
+  }
 
   async execute(command: ImportBankStatementCommand): Promise<ImportBankStatementResult> {
     const { organizationId } = command;
@@ -43,6 +72,16 @@ export class ImportBankStatementUseCase implements ImportBankStatementPort {
     // 1. Resolve bank account linkage
     let resolvedBankAccountId: string | null = command.bankAccountId ?? null;
     let accountMatched = resolvedBankAccountId != null;
+    let accountResolution: StatementAccountResolution | null | undefined;
+
+    // Extrato reconhecido sem conta escolhida: encontra a conta pelo IBAN/nº ou cria banco + conta.
+    if (!accountMatched && command.autoAccount && this.accountResolver) {
+      accountResolution = await this.accountResolver.resolve(organizationId, command.autoAccount, { create: true });
+      if (accountResolution?.accountId) {
+        resolvedBankAccountId = accountResolution.accountId;
+        accountMatched = true;
+      }
+    }
 
     if (!accountMatched && this.bankAccountRead && command.accountNumber) {
       const match = await this.bankAccountRead.findByAccountNumber(organizationId, command.accountNumber);
@@ -69,7 +108,7 @@ export class ImportBankStatementUseCase implements ImportBankStatementPort {
     await this.statementRepo.save(organizationId, statement);
 
     // 3. Build movements, skipping duplicates
-    const toSave: BankMovement[] = [];
+    let toSave: BankMovement[] = [];
     let skippedDuplicates = 0;
     // Hashes já colocados em toSave nesta própria execução — existsByHash só vê
     // o que já está na BD, por isso duas linhas do MESMO ficheiro com o mesmo
@@ -94,24 +133,19 @@ export class ImportBankStatementUseCase implements ImportBankStatementPort {
         })()
       : command.movements;
 
-    for (const raw of resolvedMovements) {
-      const hash = buildDeduplicationHash(
-        command.accountNumber,
-        raw.bookingDate,
-        raw.description,
-        raw.amount,
-        raw.movementType
-      );
+    // Duplicados contra o que já está gravado da mesma conta, um-para-um e pelo saldo após o movimento
+    // quando o ficheiro o traz (ver `selectNewMovements`). Dois movimentos iguais no mesmo ficheiro
+    // são dois movimentos — já não se perde o segundo.
+    const existing = await this.existingMovements(organizationId, resolvedBankAccountId, command.accountNumber, resolvedMovements);
+    const { fresh, duplicates } = selectNewMovements(resolvedMovements, existing, !allBalancesZero);
+    skippedDuplicates += duplicates;
 
-      if (seenHashes.has(hash)) {
-        skippedDuplicates++;
-        continue;
-      }
-
-      const exists = await this.movementRepo.existsByHash(organizationId, hash);
-      if (exists) {
-        skippedDuplicates++;
-        continue;
+    for (const raw of fresh) {
+      // O hash já não decide duplicados (fá-lo a correspondência acima); só tem de ser único: inclui o
+      // extrato e a ordem de repetição dentro dele.
+      let hash = buildDeduplicationHash(command.accountNumber, raw.bookingDate, `${raw.description}|${raw.balanceAfter}|${statement.id}`, raw.amount, raw.movementType);
+      for (let n = 1; seenHashes.has(hash); n++) {
+        hash = buildDeduplicationHash(command.accountNumber, raw.bookingDate, `${raw.description}|${raw.balanceAfter}|${statement.id}|${n}`, raw.amount, raw.movementType);
       }
 
       seenHashes.add(hash);
@@ -131,8 +165,25 @@ export class ImportBankStatementUseCase implements ImportBankStatementPort {
       );
     }
 
+    // «Movimentos recorrentes»: aplicados antes de gravar (sem escritas extra); só com a conta conhecida.
+    let autoClassifiedCount = 0;
+    let settled: Awaited<ReturnType<typeof linkRuleRecurrences>>["settled"] = [];
+    if (this.ruleRepo && resolvedBankAccountId && toSave.length > 0) {
+      const rules = await this.ruleRepo.findAll(organizationId, true);
+      const linked = await linkRuleRecurrences(organizationId, new AutoMatchingService().applyRules(rules, toSave), this.recurrenceLinking);
+      const classified = new Map(linked.matches.map(({ updated }) => [updated.id, updated]));
+      toSave = toSave.map((m) => classified.get(m.id) ?? m);
+      autoClassifiedCount = linked.matches.length;
+      settled = linked.settled;
+    }
+
     if (toSave.length > 0) {
-      await this.movementRepo.saveBulk(organizationId, toSave);
+      try {
+        await this.movementRepo.saveBulk(organizationId, toSave);
+      } catch (e) {
+        await reopenSettled(organizationId, settled, this.recurrenceLinking);
+        throw e;
+      }
     }
 
     // 4. Compute stats and update statement
@@ -147,6 +198,7 @@ export class ImportBankStatementUseCase implements ImportBankStatementPort {
 
     return {
       id: updated.id,
+      ...(accountResolution !== undefined && { accountResolution }),
       bankAccountId: resolvedBankAccountId,
       accountMatched,
       parsedAccountNumber: command.accountNumber,
@@ -154,6 +206,7 @@ export class ImportBankStatementUseCase implements ImportBankStatementPort {
       accountNumber: updated.accountNumber,
       importedMovementsCount: updated.importedMovementsCount,
       skippedDuplicates,
+      autoClassifiedCount,
       calculatedClosingBalance: updated.calculatedClosingBalance,
       balanceDifference: updated.balanceDifference,
       reconciliationProgress: updated.reconciliationProgress,

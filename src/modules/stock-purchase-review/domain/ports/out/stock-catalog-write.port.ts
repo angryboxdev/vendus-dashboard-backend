@@ -5,6 +5,8 @@ export interface StockItemSnapshot {
   name: string;
   baseUnit: string;
   isActive: boolean;
+  /** Tipo de artigo (ingredient, beverage, packaging, cleaning, consumable, other) — regras de entrada. */
+  type?: string | null;
 }
 
 export interface CreateStockItemData {
@@ -23,4 +25,6 @@ export interface CreateStockItemData {
 export interface StockCatalogWritePort {
   create(organizationId: OrganizationId, data: CreateStockItemData): Promise<StockItemSnapshot>;
   findById(organizationId: OrganizationId, id: string): Promise<StockItemSnapshot | null>;
+  /** Artigos ativos (id, nome, unidade base) — conciliação F3b. */
+  listActive(organizationId: OrganizationId): Promise<StockItemSnapshot[]>;
 }

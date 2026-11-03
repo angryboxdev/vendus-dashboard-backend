@@ -40,6 +40,16 @@ import {
   LinesTotalMismatchError,
   InvoiceLinesLockedByAppliedStockReviewError,
   StockReviewRemovalConfirmationRequiredError,
+  InvoiceAlreadyInStockError,
+  AiBudgetExceededError,
+  ObligationLinkMismatchError,
+  InvoiceAlreadyInStockReviewError,
+  InvoiceDraftInFinanceError,
+  InvoiceExistsNotRoutedError,
+  StockImportNoLinesError,
+  NotAFiscalInvoiceError,
+  NotAPaymentDocumentError,
+  ObligationAlreadyRegisteredError,
 } from "../../domain/errors.js";
 
 interface InvoicePorts {
@@ -69,6 +79,18 @@ interface InvoicePorts {
   deleteInvoice: DeleteInvoicePort;
   suggestLineClassification: SuggestLineClassificationPort;
   importInvoice: ImportInvoicePort;
+  /** Documentos de cobrança AT/SS: lidos antes do import de faturas (sem IA, sem gravar nada). */
+  readPaymentDocument?: import("../../domain/ports/in/payment-document.ports.js").ReadPaymentDocumentPort;
+  /** E3b-2: rascunho de obrigação (Finanças/Segurança Social) a partir do documento de cobrança. */
+  createObligationDraft?: import("../../domain/ports/in/payment-document.ports.js").CreateObligationDraftPort;
+  /** E4: importação em lote — as linhas lidas ficam gravadas no rascunho. */
+  importInvoiceKeepingLines?: import("../../domain/ports/in/invoice.ports.js").ImportInvoicePort;
+  /** Ligar um documento de cobrança a um registo existente. */
+  linkObligation?: import("../../domain/ports/in/payment-document.ports.js").LinkObligationPort;
+  /** F3c: importar a fatura diretamente no Stock. */
+  importInvoiceForStock?: import("../../domain/ports/in/invoice.ports.js").ImportInvoiceForStockPort;
+  /** Logótipos dos fornecedores a partir das faturas (lista de fornecedores). */
+  fillSupplierLogos?: import("../../domain/ports/in/supplier-logo.ports.js").FillSupplierLogosPort;
   confirmImportedInvoice: ConfirmImportedInvoicePort;
   getInvoiceAlerts: GetInvoiceAlertsPort;
   processDirectDebits: ProcessDirectDebitsPort;
@@ -111,8 +133,48 @@ function handleError(res: import("express").Response, err: unknown): void {
     res.status(409).json({ error: err.message, code: err.code, ...err.details });
     return;
   }
+  if (err instanceof ObligationLinkMismatchError) {
+    res.status(422).json({ error: err.message, code: "obligation_link_mismatch" });
+    return;
+  }
+  if (err instanceof AiBudgetExceededError) {
+    res.status(429).json({ error: err.message, code: "ai_budget_exceeded", limit: err.limit });
+    return;
+  }
+  if (err instanceof InvoiceAlreadyInStockError) {
+    res.status(409).json({ error: err.message, code: "already_in_stock", reviewId: err.reviewId });
+    return;
+  }
+  if (err instanceof InvoiceAlreadyInStockReviewError) {
+    res.status(409).json({ error: err.message, code: "already_in_review", reviewId: err.reviewId });
+    return;
+  }
+  if (err instanceof InvoiceDraftInFinanceError) {
+    res.status(409).json({ error: err.message, code: "draft_in_finance", invoiceId: err.invoiceId });
+    return;
+  }
+  if (err instanceof InvoiceExistsNotRoutedError) {
+    res.status(409).json({ error: err.message, code: "exists_not_routed", invoiceId: err.invoiceId });
+    return;
+  }
+  if (err instanceof StockImportNoLinesError) {
+    res.status(422).json({ error: err.message, code: "extraction_failed" });
+    return;
+  }
   if (err instanceof StockReviewRemovalConfirmationRequiredError) {
     res.status(409).json({ error: err.message, requiresConfirmation: true });
+    return;
+  }
+  if (err instanceof NotAPaymentDocumentError) {
+    res.status(422).json({ error: err.message, code: "not_payment_document" });
+    return;
+  }
+  if (err instanceof ObligationAlreadyRegisteredError) {
+    res.status(409).json({ error: err.message, code: "obligation_exists", existing: err.existing });
+    return;
+  }
+  if (err instanceof NotAFiscalInvoiceError) {
+    res.status(422).json({ error: err.message, code: "not_fiscal_invoice", documentType: err.documentType });
     return;
   }
   if (err instanceof LineDetailModeError || err instanceof LinesTotalMismatchError) {
@@ -147,6 +209,22 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
   router.post("/invoices", idem);
   router.post("/invoices/import", idem);
   router.post("/invoices/:id/confirm", idem);
+
+  // POST /invoices/supplier-logos/fill — um lote de fornecedores sem logótipo (o ecrã repete com `after`
+  // até `next` ser null). Permissão: Fornecedores (Gerir), classificada antes da regra geral de faturas.
+  router.post("/invoices/supplier-logos/fill", async (req, res) => {
+    if (!ports.fillSupplierLogos) {
+      res.status(404).json({ error: "Indisponível." });
+      return;
+    }
+    try {
+      const body = (req.body ?? {}) as { after?: unknown };
+      const result = await ports.fillSupplierLogos.fillMissing(req.auth!.orgId, typeof body.after === "string" ? { after: body.after } : {});
+      res.json(result);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
 
   // GET /invoices/payables-summary — Total a pagar | Em atraso (respeita pesquisa, período, fornecedor, loja, moeda).
   router.get("/invoices/payables-summary", async (req, res) => {
@@ -362,11 +440,14 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
         vatAmount: number;
         totalWithVat: number;
         locationId?: string | null;
+        confirmRemoveStockReview?: boolean;
       };
       const line = await ports.addInvoiceLine.execute({
         organizationId: req.auth!.orgId,
         invoiceId: req.params.invoiceId,
         ...body,
+        confirmRemoveStockReview: body.confirmRemoveStockReview === true,
+        actor: req.auth!.email,
       });
       res.status(201).json(line);
     } catch (err) {
@@ -411,7 +492,10 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
   // DELETE /invoices/:invoiceId/lines/:lineId
   router.delete("/invoices/:invoiceId/lines/:lineId", async (req, res) => {
     try {
-      await ports.deleteInvoiceLine.execute(req.auth!.orgId, req.params.invoiceId, req.params.lineId);
+      await ports.deleteInvoiceLine.execute(req.auth!.orgId, req.params.invoiceId, req.params.lineId, {
+        confirmRemoveStockReview: req.query.confirmRemoveStockReview === "true",
+        actor: req.auth!.email,
+      });
       res.status(204).send();
     } catch (err) {
       handleError(res, err);
@@ -495,7 +579,16 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
         res.status(400).json({ error: "No file uploaded. Use multipart field 'file'." });
         return;
       }
-      const { documentType } = req.body as { documentType?: string };
+      const { documentType, treatAsInvoice, keepDraftLines } = req.body as { documentType?: string; treatAsInvoice?: string; keepDraftLines?: string };
+      // Documento de cobrança (AT/SS)? Devolve a leitura para revisão e não cria fatura.
+      // `treatAsInvoice=true` mantém o fluxo antigo à escolha do utilizador.
+      if (ports.readPaymentDocument && treatAsInvoice !== "true") {
+        const payment = await ports.readPaymentDocument.execute(req.auth!.orgId, { buffer: req.file.buffer, mimeType: req.file.mimetype }).catch(() => null);
+        if (payment) {
+          res.status(200).json(payment);
+          return;
+        }
+      }
       const cmd: Parameters<typeof ports.importInvoice.execute>[0] = {
         organizationId: req.auth!.orgId,
         fileBuffer: req.file.buffer,
@@ -503,7 +596,84 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
         mimeType: req.file.mimetype,
       };
       if (documentType === "invoice" || documentType === "credit_note") cmd.documentType = documentType;
-      const result = await ports.importInvoice.execute(cmd);
+      // E4 (lote/segundo plano): `keepDraftLines=true` grava já as linhas lidas no rascunho.
+      const importer = keepDraftLines === "true" && ports.importInvoiceKeepingLines ? ports.importInvoiceKeepingLines : ports.importInvoice;
+      const result = await importer.execute({ ...cmd, actor: req.auth!.email || req.auth!.sub } as typeof cmd);
+      res.status(201).json(result);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // POST /invoices/import-for-stock — F3c (multipart «file», `routeExisting`); permissão de Compras por rever.
+  router.post("/invoices/import-for-stock", upload.single("file"), async (req, res) => {
+    try {
+      if (!ports.importInvoiceForStock) {
+        res.status(404).json({ error: "Não disponível." });
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json({ error: "No file uploaded. Use multipart field 'file'." });
+        return;
+      }
+      const result = await ports.importInvoiceForStock.execute({
+        organizationId: req.auth!.orgId,
+        fileBuffer: req.file.buffer,
+        filename: req.file.originalname,
+        mimeType: req.file.mimetype,
+        routeExisting: (req.body as { routeExisting?: string }).routeExisting === "true",
+        actor: req.auth!.email || req.auth!.sub,
+      });
+      res.status(201).json(result);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // POST /invoices/:id/link-obligation — liga o documento de cobrança (multipart «file») a este registo
+  router.post("/invoices/:id/link-obligation", upload.single("file"), async (req, res) => {
+    try {
+      if (!ports.linkObligation) {
+        res.status(404).json({ error: "Não disponível." });
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json({ error: "No file uploaded. Use multipart field 'file'." });
+        return;
+      }
+      res.json(
+        await ports.linkObligation.execute({
+          organizationId: req.auth!.orgId,
+          invoiceId: req.params.id as string,
+          fileBuffer: req.file.buffer,
+          filename: req.file.originalname,
+          mimeType: req.file.mimetype,
+          actor: req.auth!.email || req.auth!.sub,
+        }),
+      );
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // POST /invoices/obligations — rascunho de obrigação a partir do documento de cobrança (multipart «file»)
+  router.post("/invoices/obligations", upload.single("file"), async (req, res) => {
+    try {
+      if (!ports.createObligationDraft) {
+        res.status(404).json({ error: "Não disponível." });
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json({ error: "No file uploaded. Use multipart field 'file'." });
+        return;
+      }
+      const result = await ports.createObligationDraft.execute({
+        organizationId: req.auth!.orgId,
+        fileBuffer: req.file.buffer,
+        filename: req.file.originalname,
+        mimeType: req.file.mimetype,
+        force: (req.body as { force?: string }).force === "true",
+      });
       res.status(201).json(result);
     } catch (err) {
       handleError(res, err);

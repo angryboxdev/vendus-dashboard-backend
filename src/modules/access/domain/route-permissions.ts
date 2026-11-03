@@ -59,13 +59,23 @@ export const ROUTE_RULES: RouteRule[] = [
   { pattern: /^\/api\/air-menu(\/|$)/, target: p("sales.air_menu") },
 
   // ── DRE ──────────────────────────────────────────────────────────────
-  { pattern: /^\/api\/reports\/dre\/(receita-bruta|kpis)$/, target: p("dre.statement") },
+  { pattern: /^\/api\/reports\/dre\/(receita-bruta|kpis|fluxo-caixa|resultado|conferencia-vendas|parametros|vendas-restaurante)$/, target: p("dre.statement") },
+  // «Para tratar» do fluxo de caixa: totais das contas a pagar e faturas por rever — só quem vê Contas a pagar.
+  { pattern: /^\/api\/reports\/dre\/fluxo-caixa\/para-tratar$/, target: p("finance.payables") },
+  // Pagamentos por trás de cada rubrica da DRE: mostra o descritivo dos movimentos — só quem vê Bancos.
+  { pattern: /^\/api\/reports\/dre\/pagamentos$/, target: p("finance.banking", "READ") },
+  // Extratos das plataformas de delivery: importar (POST) = MANAGE, listar = READ.
+  { pattern: /^\/api\/delivery-platforms\/(import|statements|report|report\/export|payouts|food-cost|product-mappings)$/, target: p("dre.statement") },
   { pattern: /^\/api\/reports\/dre\/custos-fixos(\/|$)/, target: p("dre.fixed_costs") },
   { pattern: /^\/api\/reports\/dre\/custos-variaveis(\/|$)/, target: p("dre.variable_costs") },
 
   // ── Financeiro ───────────────────────────────────────────────────────
   { pattern: /^\/api\/financial-base\/suppliers(\/|$)/, target: p("finance.suppliers") },
   { pattern: /^\/api\/financial-base(\/|$)/, target: p("finance.cost_centers") },
+  // F3c: importar a fatura diretamente no Stock — permissão de Compras por rever, não do Financeiro.
+  { pattern: /^\/api\/invoices\/import-for-stock$/, target: p("stock.purchase_reviews", "MANAGE") },
+  // Logótipos dos fornecedores a partir das faturas — grava nos fornecedores, por isso Fornecedores (Gerir).
+  { pattern: /^\/api\/invoices\/supplier-logos\/fill$/, target: p("finance.suppliers", "MANAGE") },
   { pattern: /^\/api\/invoices(\/|$)/, target: p("finance.invoices") },
   // Identidade fiscal partilhada: migração do histórico (simulação/execução) — gestão de faturas.
   { pattern: /^\/api\/fiscal-documents\/backfill$/, target: p("finance.invoices", "MANAGE") },
@@ -85,6 +95,22 @@ export const ROUTE_RULES: RouteRule[] = [
   { pattern: /^\/api\/stock-planning\/(backfill|run-forecast|detect-deviation)$/, target: p("stock.forecast_ops") },
   { pattern: /^\/api\/stock-planning(\/|$)/, target: p("stock.planning") },
   { pattern: /^\/api\/(pizzas|preparations)(\/|$)/, target: p("stock.recipes") },
+  { pattern: /^\/api\/recipe-costing$/, target: p("stock.recipes") },
+  // Definições das Fichas técnicas (V7): IVA das vendas para a margem — ler READ, gravar MANAGE.
+  { pattern: /^\/api\/recipe-costing\/settings$/, target: p("stock.recipes") },
+  // Demonstração do Stock: estado dos cenários e vendas do POS fictício (Admin verificado no módulo).
+  { pattern: /^\/api\/stock-demo$/, methods: GET, target: p("stock.items") },
+  { pattern: /^\/api\/stock-demo\/pos\/sales$/, methods: GET, target: p("stock.items") },
+  { pattern: /^\/api\/stock-demo\/[^/]+(\/reset)?$/, methods: ["POST"], target: p("stock.items", "MANAGE") },
+  // Histórico semanal do preço de compra no artigo (V5 §5) — «Artigos e ingredientes».
+  { pattern: new RegExp(`^/api/recipe-costing/ingredients/${ID}/price-history$`), methods: GET, target: p("stock.items") },
+  // Lista «Artigos e ingredientes» (V6): resumo de custos e fichas que usam o ingrediente.
+  { pattern: /^\/api\/recipe-costing\/ingredients\/overview$/, methods: GET, target: p("stock.items") },
+  { pattern: new RegExp(`^/api/recipe-costing/ingredients/${ID}/usage$`), methods: GET, target: p("stock.items") },
+  // Impacto do preço dos ingredientes nas pizzas (V6 §8) — «Fichas técnicas».
+  { pattern: /^\/api\/recipe-costing\/dishes\/impact$/, methods: GET, target: p("stock.recipes") },
+  // Custo teórico semanal de uma pizza (V5 §6) — «Fichas técnicas».
+  { pattern: new RegExp(`^/api/recipe-costing/dishes/${ID}/weekly$`), methods: GET, target: p("stock.recipes") },
 
   // ── CRM ──────────────────────────────────────────────────────────────
   { pattern: /^\/api\/crm\/contacts(\/|$)/, target: p("crm.contacts") },

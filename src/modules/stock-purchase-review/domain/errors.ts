@@ -71,7 +71,78 @@ export class CancellationReasonRequiredError extends Error {
 /** Mais que uma loja ativa e a linha não tem loja própria (custo da organização inteira) — exige escolha explícita no confirm. */
 export class LocationRequiredError extends Error {
   constructor() {
-    super("Há mais que uma loja ativa — é preciso indicar a loja para esta linha antes de confirmar");
+    super("Há várias lojas ativas e nenhuma localização principal do Stock — defina-a uma vez nas regras do Stock (engrenagem em «Artigos e ingredientes») antes de confirmar");
     this.name = "LocationRequiredError";
+  }
+}
+
+/** F3a: as linhas não batem com a base/IVA da fatura — diferença de base ou IVA impede movimentar. */
+/** A fatura conta numa unidade (ex.: kg) e a conversão da linha dá menos do que uma dessa unidade (1 g em vez de 1000 g). */
+export class SuspiciousConversionError extends Error {
+  constructor(
+    public readonly lineDescription: string,
+    public readonly conversionFactor: number,
+    public readonly expectedFactor: number,
+    invoiceUnit: string,
+    baseUnit: string,
+  ) {
+    super(
+      `«${lineDescription}»: a fatura conta em ${invoiceUnit} mas a conversão está 1 ${invoiceUnit} = ${conversionFactor} ${baseUnit} (deve ser pelo menos ${expectedFactor} ${baseUnit}) — corrigir a conversão/embalagem da linha antes de confirmar`,
+    );
+    this.name = "SuspiciousConversionError";
+  }
+}
+
+export class DocumentNotReconciledError extends Error {
+  constructor(
+    public readonly netDifferenceCents: number,
+    public readonly vatDifferenceCents: number,
+  ) {
+    super(
+      `As linhas da revisão não batem com a fatura (base ${(netDifferenceCents / 100).toFixed(2)} €, IVA ${(vatDifferenceCents / 100).toFixed(2)} €) — corrigir a fatura no Financeiro antes de movimentar`,
+    );
+    this.name = "DocumentNotReconciledError";
+  }
+}
+
+/** F3b: só uma revisão retirada (cancelada) pode ser reposta em Compras por rever. */
+export class ReviewNotCancelledError extends Error {
+  constructor(id: string) {
+    super(`Compra por rever "${id}" não está retirada — não há nada a repor`);
+    this.name = "ReviewNotCancelledError";
+  }
+}
+
+/**
+ * F3c: importada no Stock e ainda não lançada no Financeiro — só pode movimentar com a validação
+ * documental mínima (identidade e linhas a bater com a fatura). Não é aprovação contabilística.
+ */
+export class StockImportNotValidatedError extends Error {
+  constructor(reason: string) {
+    super(`Ainda não lançada no Financeiro: para dar entrada no Stock antes disso, ${reason}`);
+    this.name = "StockImportNotValidatedError";
+  }
+}
+
+/** Apresentação de compra inválida (conteúdo, unidades, mínimo/incremento). */
+export class InvalidPurchasePresentationError extends Error {
+  constructor(reason: string) {
+    super(`Embalagem de compra inválida: ${reason}`);
+    this.name = "InvalidPurchasePresentationError";
+  }
+}
+
+/** Regras de entrada no Stock inválidas (tipo de artigo ou modo). */
+export class InvalidStockSettingsError extends Error {
+  constructor(reason: string) {
+    super(`Definições do Stock inválidas: ${reason}`);
+    this.name = "InvalidStockSettingsError";
+  }
+}
+
+export class InvalidEntryRulesError extends Error {
+  constructor(reason: string) {
+    super(`Regras de entrada no Stock inválidas: ${reason}`);
+    this.name = "InvalidEntryRulesError";
   }
 }

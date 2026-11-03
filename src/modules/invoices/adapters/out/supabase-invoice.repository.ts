@@ -51,6 +51,13 @@ function toEntity(row: Record<string, unknown>): Invoice {
     currency: (row.currency as string | null) ?? "EUR",
     stockReviewOverride: ((row.stock_review_override as string | null) ?? "auto") as StockReviewOverride,
     stockReviewOverrideReason: (row.stock_review_override_reason as string | null) ?? null,
+    importOrigin: row.import_origin === "stock" ? "stock" : null,
+    intakeSource: row.intake_source === "email" ? "email" : null,
+    paymentGroupId: (row.payment_group_id as string | null) ?? null,
+    obligation:
+      row.document_kind === "tax_obligation" || row.document_kind === "contribution_obligation"
+        ? { kind: row.document_kind, paymentReference: (row.payment_reference as string | null) ?? null, mbEntity: (row.mb_entity as string | null) ?? null, period: (row.obligation_period as string | null) ?? null }
+        : null,
     createdAt: new Date(row.created_at as string),
     updatedAt: new Date(row.updated_at as string),
     version: (row.version as number | null) ?? 1,
@@ -95,6 +102,13 @@ function toRow(invoice: Invoice): Record<string, unknown> {
     currency: invoice.currency,
     stock_review_override: invoice.stockReviewOverride,
     stock_review_override_reason: invoice.stockReviewOverrideReason,
+    // Migração 20261109100000: obrigações (Finanças/Segurança Social); faturas de compra = 'purchase'.
+    document_kind: invoice.obligation?.kind ?? "purchase",
+    // Migração 20261112150000: só escrita quando definida (não depende da coluna nas faturas normais).
+    ...(invoice.importOrigin && { import_origin: invoice.importOrigin }),
+    payment_reference: invoice.obligation?.paymentReference ?? null,
+    mb_entity: invoice.obligation?.mbEntity ?? null,
+    obligation_period: invoice.obligation?.period ?? null,
     created_at: invoice.createdAt.toISOString(),
     updated_at: invoice.updatedAt.toISOString(),
   };
@@ -227,6 +241,27 @@ export class SupabaseInvoiceRepository implements InvoiceRepositoryPort {
     if (error) throw new Error(error.message);
     const row = ((data ?? []) as unknown as Record<string, unknown>[])[0];
     return row ? toEntity(row) : null;
+  }
+
+  async setPaymentGroup(organizationId: OrganizationId, invoiceIds: string[], groupId: string): Promise<void> {
+    if (!invoiceIds.length) return;
+    const { error } = await this.scopedQuery(organizationId).table("invoices").update({ payment_group_id: groupId }).in("id", invoiceIds);
+    if (error) throw new Error(error.message);
+  }
+
+  async findByPaymentGroup(organizationId: OrganizationId, groupId: string): Promise<Invoice[]> {
+    const { data, error } = await this.scopedQuery(organizationId)
+      .table("invoices")
+      .select("*")
+      .eq("payment_group_id", groupId)
+      .order("created_at", { ascending: true });
+    if (error) throw new Error(error.message);
+    return ((data ?? []) as unknown as Record<string, unknown>[]).map(toEntity);
+  }
+
+  async setIntakeSource(organizationId: OrganizationId, invoiceId: string, source: "email"): Promise<void> {
+    const { error } = await this.scopedQuery(organizationId).table("invoices").update({ intake_source: source }).eq("id", invoiceId);
+    if (error) throw new Error(error.message);
   }
 
   async setFileHash(organizationId: OrganizationId, invoiceId: string, sha256: string): Promise<void> {

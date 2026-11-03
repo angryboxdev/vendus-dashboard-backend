@@ -168,6 +168,13 @@ explicitly confirm before any `stock_movements` row is written.
 _Avoid_: Fatura de stock, segunda fatura (this is never a parallel
 invoice — editing an invoice always happens only in `invoices`).
 
+**Categoria / Subcategoria (antes «Centro de Custo» no ecrã)**:
+Natureza do gasto de uma fatura ou linha: Categoria = `cost_center_groups`,
+Subcategoria = `cost_center_categories`. Desde 2026-10-24 o Financeiro mostra
+«Categoria/Subcategoria»; tabelas, campos e rotas mantêm o nome `cost_center_*`
+(renomeação só de textos). A imputação organizacional é a loja (`location_id`).
+_Avoid_: chamar «centro de custo» a esta classificação em textos novos.
+
 **Origem dos fundos (Funding Source) vs. Centro de Custo**:
 "Funding source" (`partner|employee|platform|other` on `accounting`'s
 `AccountingDocument`) is who actually paid. Centro de Custo is where the
@@ -189,3 +196,24 @@ catalog entry is never the same as adding inventory), or
 `no_stock_effect` (service/fee/discount, still auditable and learnable).
 _Avoid_: "classificação" (used elsewhere for `invoices`' cost-center
 classification — a different concept, don't conflate the two).
+
+## Financeiro — documentos de pagamento e recorrências
+
+**Documento de pagamento (grupo de pagamento)**:
+Um PDF com várias faturas fiscais — cada uma com o seu QR, número e emitente — pagas num só
+débito (ex.: águas: água/saneamento da empresa das águas + resíduos de outra entidade). Desde a
+revisão da ADR-0041 a importação lança-o como **uma só fatura** no emitente do 1.º QR, com a soma de
+todos; as outras faturas ficam nas notas (antes: uma fatura por QR ligadas por `invoices.payment_group_id`). Para a
+recorrência e para a conciliação o documento conta como **um pagamento** (real = soma; o débito
+concilia as faturas todas de uma vez); para a contabilidade continuam a ser faturas distintas,
+cada uma com o seu emitente e IVA. Ver ADR-0041.
+_Avoid_: «fatura agrupada», juntar as faturas numa só (mistura emitentes e IVA).
+
+**Associação fatura → recorrência**:
+Ao lançar uma fatura (criação manual ou confirmação da importação), o módulo
+`payable-recurrences` procura a ocorrência a que pertence: recorrências ativas do mesmo
+fornecedor (de qualquer fatura do documento de pagamento), desempate pela sub-categoria e
+categoria, mês da emissão ou o anterior em aberto; sem nenhuma pelo fornecedor, as de mesma
+categoria e nome parecido (só como sugestão). Nunca pelo valor — o previsto é estimado. Um único
+candidato pelo fornecedor → associa e o previsto passa a real; nos outros casos → sugestões na fatura. Desvio ≥ 20 % face ao previsto → associa e avisa.
+_Avoid_: «vincular» automático sem candidato único (nunca se adivinha entre recorrências).

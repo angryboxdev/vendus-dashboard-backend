@@ -166,6 +166,46 @@ estruturadas (ver Known gaps).
 
 ## Design decisions (ADR summary)
 
+### Localização principal do Stock (task V5 §2.4)
+
+`stock_settings` (uma linha por empresa, migração `20261117100000`) guarda a
+loja das entradas de faturas. `GET/PUT /stock-purchase-reviews/settings`
+(`StockSettingsUseCase`, auditado, só lojas ativas da empresa). Na confirmação
+(`resolveEntryLocation`): a loja indicada, a única loja ativa, ou a principal;
+com várias lojas e sem principal → `LocationRequiredError` (400) a pedir para a
+definir — nunca se escolhe uma loja ao acaso. A conciliação deixa de mostrar
+«Destino (loja)» e «Dividir por lojas»; os dados de loja por linha continuam
+suportados no servidor.
+
+### Notas de crédito não entram no Stock (task V5 §4.3)
+
+`RecordInvoiceFinalizedForStockUseCase` ignora documentos com valores negativos
+(nota de crédito/devolução): sem revisão, movimento nem preço de compra. Antes
+falhavam em silêncio (`purchase_quantity > 0`) e a varredura repetia.
+
+### Unidade da fatura nas embalagens e travão de conversão
+
+Quando a fatura conta o conteúdo, a quantidade está na unidade que a própria
+linha indica (`invoiceQuantityUnit`: unidade da linha se for de medida, ou
+unidade solta no fim da descrição — «…Eurial kg»; nunca um tamanho como «25 kg»),
+mesmo que o saco esteja configurado noutra unidade (2500 g). Sem unidade
+conhecida, vale a do conteúdo. Uma associação aprendida com fator abaixo de
+1 dessa unidade (1 g para «kg») deixa de se aplicar sozinha. Na confirmação,
+`SuspiciousConversionError` (422 `suspicious_conversion`) recusa linhas em que
+a fatura conta em kg/l e a conversão dá menos do que 1 kg/l na unidade do
+artigo (caso real: FT 64311, 20 kg entraram como 20 g).
+
+### Linhas em cêntimos, movimentos em euros
+
+As linhas de revisão guardam tudo em cêntimos, incluindo
+`unit_cost_per_base_unit_*` (ex.: 0,558 cêntimos/g). Em `stock_movements`
+o mesmo campo está em **euros** por unidade base em todo o Stock (catálogo,
+custo das fichas técnicas, anomalias de preço, movimentos manuais). Desde a
+migração `20261115100000_stock_review_movement_cost_euros`,
+`fn_stock_review_confirm` converte (÷ 100) ao criar o movimento. Antes dela
+não chegou a haver movimentos confirmados por esta via em produção, por isso
+não houve conversão de dados.
+
 ### Ciclo de construção `invoices` ↔ `stock-purchase-review` resolvido com um indirection object
 
 `invoices` precisa do `recordInvoiceFinalizedForStock` deste módulo no
@@ -280,6 +320,49 @@ que mantêm a exceção estreita:
   `DeleteDraftStockPurchaseReviewPort`) pode desencadear isto, nunca um
   humano diretamente em "Compras por rever".
 
+### F3a (task v1.2) — linhas reais e três conferências
+
+- **Linhas reais com valores do documento**: a fatura passa ao Stock, por linha, o IVA (líquido com descontos = total − IVA), a referência do fornecedor, a categoria financeira (snapshot) e a loja; e os totais da fatura (base/IVA/total). Colunas novas em `stock_review_lines`/`stock_purchase_reviews` (migração `20261110100000_stock_review_f3a`). Revisões anteriores ficam com estes campos a null e as conferências «indisponíveis» (nunca bloqueiam).
+- **Custo unitário a partir do líquido** (`StockReviewLine.resolveToStockItem`): sem IVA = líquido ÷ (qtd × fator); com IVA = total ÷ (qtd × fator). Descontos de linha e globais já vêm repartidos no líquido; o custo das linhas «Não é item de stock» (ex.: equipamento) nunca é espalhado pelas outras. Sem IVA guardado → cálculo original.
+- **Três conferências** (`domain/services/review-conference.service.ts`, calculadas em GET/resolver/confirmar): (1) **Documento** — todas as linhas, incluindo as não inventariáveis, somam a base e o IVA da fatura; diferença → `DocumentNotReconciledError` (422 `document_not_reconciled`) e nada é movimentado. (2) **Stock** — só as inventariáveis geram quantidade/custo (não precisam de somar o total). (3) **Categorias** — política de Stock da categoria financeira contra o tratamento da linha (artigo numa categoria `NO_STOCK_EFFECT`, ou «Não é item de stock» numa `CREATE_REVIEW`); é **pendência para o Financeiro**: não bloqueia, não corrige nada, fica gravada em `category_divergences` ao confirmar.
+- **Divisão por lojas**: `locationSplits` (≥ 2 lojas ativas, distintas, quantidades explícitas cuja soma = quantidade da linha); a RPC cria um movimento por loja (índice único passa a revisão + linha + loja) e volta a validar a soma (`split_mismatch`). Nunca a quantidade integral em cada loja.
+- **«Excluída — não afeta Stock»** (`excluded`): confirmar com todas as linhas «Não é item de stock» termina sem movimento (estado terminal, auditoria `confirm_excluded`). Para o guard de edição de `invoices` conta como não aplicada (não há movimentos).
+- **Embalagem alterada**: a sugestão aprendida traz `packagingChanged` quando a unidade da linha difere da aprendida — o frontend não reaproveita o fator antigo.
+- Fora da F3a (ficam para F3b/F3c): estados da fila, reprocessamento/linhas manuais, «Retirar de Compras por rever», importação no Stock; NC (devolução física vs. correção de preço) continua só no Financeiro.
+
+### F3b (task v1.2) — conciliação inteligente e fila
+
+- **Conciliação proposta por linha** (`SuggestReviewMappingsUseCase`, `POST /stock-purchase-reviews/:id/suggestions`, `{ refresh? }`): para as linhas por resolver, por esta ordem — (1) **histórico do fornecedor** (`StockReviewLearnedMappingPort`, agora pela referência do fornecedor e depois pela descrição; aprender também grava a referência); (2) **nome claramente igual no catálogo** (`domain/services/item-matching.service.ts`: tokens sem acentos/embalagem/stopwords, pontuação ≥ 0,75 e 0,15 acima do segundo); (3) **IA** (`StockItemMatchAiPort` → `OpenAiStockItemMatchAdapter`, uma chamada por revisão só com o que sobra; enum = ids reais dos candidatos dessa linha, pode responder «não é item de stock»; abaixo de 60% de confiança é ignorada; falhar não bloqueia). Sem `OPENAI_API_KEY` ou com `STOCK_MATCH_AI=off` fica só histórico + nome. A IA só recebe descrições e nomes de artigos (sem fornecedor, NIF nem valores).
+- **Fator pela embalagem** (`suggestConversionFactor`): «25kg» em saco → 25 kg; «1,5L x6» → 9 L ou 6 un; «24x33cl» → 7920 ml; kg → g = 1000; nunca massa ↔ volume. Embalagem diferente da aprendida → `packagingChanged` e fator recalculado pela nova embalagem.
+- **Gravada na linha** (`suggestion_*`, migração `20261111150000_stock_review_suggestions`): reabrir não volta a pagar IA; `source: "none"` = procurado sem resultado. **Nunca resolve sozinha** — aceitar é um `resolve` normal, feito pela pessoa (um a um ou «Aceitar as N propostas»). O adapter só escreve as colunas da sugestão quando a linha a tem.
+- **Fila**: `GET /stock-purchase-reviews?view=active|history` (por tratar vs. movimentadas/excluídas/retiradas); linhas com progresso (`resolvedLines`), valor (`totalCents`), destino e origem. Estados na UI: Por mapear → Em revisão → Pronto → Movimentado; Excluída; Retirada.
+- **Retirar / Repor**: «Retirar de Compras por rever» é o `cancel(reason)` existente (motivo + auditoria, não toca na fatura, conta a pagar, pagamentos nem conciliação). `POST /stock-purchase-reviews/:id/restore` (`RestoreStockPurchaseReviewUseCase`) repõe só retiradas, com o estado recalculado pelas linhas — uma retirada nunca teve movimentos, por isso não há nada a repetir. Movimentada continua a não se poder retirar (exige ajuste/estorno).
+- O botão «Cancelar revisões sem linhas» saiu da UI (o endpoint fica, sem uso).
+- Fora (F3c): estados «A extrair»/«Falha de extração», reprocessamento e linhas manuais — só fazem sentido com a importação direta no Stock.
+
+### F3c (task v1.2) — fatura importada diretamente no Stock
+
+- A importação vive em `invoices` (`POST /invoices/import-for-stock`, ver o README desse módulo); aqui a revisão nasce com `origin = "stock"` e `financePending = true` (`RecordInvoiceFinalizedForStockCommand.origin`; decisão sempre `override`/`stock_import`). Colunas `stock_purchase_reviews.origin`/`finance_pending` (migração `20261112150000_stock_import_origin`).
+- **Fim da pendência sem repetir quantidades**: quando o Financeiro lança a mesma fatura, o gancho volta a chamar `fn_stock_review_create_from_invoice` — idempotente por fatura — que, com origem `finance`, só limpa `finance_pending`. Se o Financeiro decidir «não afeta Stock», `StockMovementWritePort.finishFinancePending` limpa-a na mesma.
+- **Entrada antes do Financeiro** (`ConfirmStockPurchaseReviewUseCase`): só com validação documental mínima — fornecedor e número identificados e conferência do documento «ok» (linhas = base e IVA da fatura); senão `StockImportNotValidatedError` (422 `stock_import_not_validated`). Não é aprovação contabilística nem cria conta a pagar.
+- Lista e detalhe devolvem `origin`/`financePending` («Aguarda Financeiro»).
+
+### Embalagem de compra (task «embalagens e conversões» P1/P2)
+
+- **Apresentação de compra** (`PurchasePresentation`, tabela `supplier_purchase_presentations`, migração `20261113100000`): por organização + fornecedor + referência do fornecedor (ou descrição normalizada) → artigo — **vem em saco/caixa/lata… (ou não), quanto tem cada embalagem** (1 saco = 2,5 kg), **se a fatura conta embalagens ou o conteúdo** (tomate: «4,000» sacos; mozzarella: «20,000» kg) e **encomenda mínima/incremento** em embalagens. Caixas/paletes logísticas e «Qt/Cx» não entram (decisão do utilizador: não têm significado). Origem, confiança, autor e **versões** (`superseded_at`): alterar cria outra e o passado (fatores usados, movimentos) não muda.
+- `PUT /stock-purchase-reviews/presentations` (`SavePurchasePresentationUseCase`): valida artigo ativo e que o conteúdo se converte na unidade base (kg→g sim, kg→L não — `InvalidPurchasePresentationError`); fecha a versão anterior, grava a nova, atualiza o mapeamento aprendido com o fator derivado e audita (`purchase_presentation`). `GET …/presentations?supplierId=` lista as ativas; sem `supplierId`, as ativas de todos os fornecedores (sugestão de reposição na lista de artigos, task V6).
+- **Contas** em `src/kernel/units/purchase-presentation.ts` (partilhadas com o Planeamento): `invoiceLineToStock` (fator, quantidade em unidade base, embalagens equivalentes, custo líquido por unidade base, por kg e por saco) e `orderForNeed` (arredonda para cima ao incremento, respeita o mínimo; 12 kg com saco de 2,5 kg → 5 sacos, excedente 0,5 kg). Só converte dentro da mesma dimensão.
+- **Na revisão**: cada linha traz `packaging` (`shared-packaging.ts`, em GET/resolver/sugestões) com a apresentação ativa e a pré-visualização; a proposta de conciliação usa a embalagem confirmada antes do histórico/nome/IA. Sem apresentação → `presentation: null` («Embalagem por configurar»).
+
+### Regras de entrada no Stock por tipo de artigo (V4 §2)
+
+- `stock_entry_rules` (migração `20261114100000`): por empresa, cada tipo de artigo (`ingredient`, `beverage`, `packaging`, `cleaning`, `consumable`, `other`, mais `unknown` = sem artigo) → `stock` | `no_stock` | `review`; sem linha = predefinição (`entry-rules.service.ts`: Ingredientes/Bebidas/Embalagens entram, Higiene/Limpeza fora, resto por rever). `GET/PUT /stock-purchase-reviews/entry-rules` (`EntryRulesUseCase`, auditado como `stock_entry_rules`).
+- Prioridade: decisão manual da linha → associação/embalagem confirmada (resolve-se sozinha) → regra da empresa → proposta da IA/nome. A regra só atua sobre propostas: artigo proposto de um tipo «fora do Stock» → proposta «Não é item de stock». Só faturas futuras.
+
+### «Ensinar uma vez» (V4 §3)
+
+- `SuggestReviewMappingsUseCase` resolve sozinho (`resolvedBy = AUTO_RESOLVED_BY`, `autoResolved` no DTO) as linhas com decisão confirmada por pessoas (embalagem ou associação aprendida do mesmo fornecedor + referência/descrição), com o custo da fatura nova; tamanho diferente na descrição (`packageSizeConflict`) → pergunta uma vez; EAN confirmado noutro fornecedor → só proposta. `ResolveReviewLineUseCase` faz a correção humana seguir a embalagem (versão nova) ou desativá-la.
+
 ## Como testar
 
 - `npx jest src/modules/stock-purchase-review` (fakes para todas as portas
@@ -292,6 +375,10 @@ que mantêm a exceção estreita:
   `alreadyApplied`).
 - Testes de integração (Supabase real) para as 2 RPCs ficam pendentes
   desta ronda — ver Known gaps.
+- F3a (`__tests__/use-cases/f3a-conference.test.ts`): exemplo Makro 650 € (documento reconcilia, Stock 400 €, equipamento fica financeiro), base diferente bloqueia, revisões antigas «indisponíveis», divergências de categoria sem bloquear, Mozzarella (custo pelo líquido com desconto), divisão por lojas válida/inválida, todas não inventariáveis → `excluded`, gancho de faturas com IVA/categoria/loja/totais.
+- F3b (`__tests__/use-cases/f3b-matching.test.ts`): nomes e embalagens (domínio), ordem histórico → nome → IA numa só chamada, sem resolver nada, reabrir sem nova IA e `refresh`, IA fora dos candidatos ignorada, falha da IA, embalagem alterada, fila ativa/histórico, repor.
+- F3c (`__tests__/use-cases/f3c-stock-import.test.ts`): revisão do Stock criada sempre, «não afeta» no Financeiro acaba a pendência, entrada antes do Financeiro só com identidade e linhas conferidas.
+- Embalagens (`__tests__/domain/presentation-conversion.test.ts`, `__tests__/use-cases/purchase-presentations.test.ts`): casos da Dream Plus (20 kg = 8 sacos = 20 000 g, 5,58 €/kg, 13,95 €/saco; tomate 4 sacos = 20 kg, 1,9225 €/kg), encomenda 12 kg → 5 sacos, 0,5 → 1, 10 → 4, 20 → 8, 0 → 0, mínimo/incremento, dimensões diferentes recusadas, versões sem reescrever o passado, pré-visualização por linha, proposta pela embalagem.
 - `DeleteDraftStockPurchaseReviewUseCase`/`GetStockPurchaseReviewStatusForInvoiceUseCase`
   (`delete-draft-stock-purchase-review.test.ts`) cobrem: no-op sem revisão,
   hard-delete com auditoria quando ainda não aplicada, e
@@ -309,8 +396,8 @@ que mantêm a exceção estreita:
   em si (concorrência real, `FOR UPDATE`) fica para uma próxima ronda.
 - **Fase 2 (mockups completos)** — o frontend desta ronda é mínimo (lista
   simples + formulário simples), sem os 6 ecrãs do mockup original.
-- **Sem multi-armazém completo** — a resolução de loja no confirm cobre só
-  o caso de 0/1/N lojas ativas; não há hierarquia nem regras avançadas de
-  localização.
+- **Sem multi-armazém completo** — além da divisão explícita por lojas
+  (F3a), a resolução de loja no confirm cobre só 0/1/N lojas ativas; não há
+  hierarquia nem regras avançadas de localização.
 - **Reversão física de Nota de Crédito** — nunca implementada nesta task,
   por desenho (a Nota de Crédito só afeta o Financeiro).

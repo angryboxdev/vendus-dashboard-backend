@@ -13,6 +13,8 @@ import { SupabaseForecastFeedbackRepository } from "./adapters/out/supabase-fore
 import { SupabaseRecommendationReviewRepository } from "./adapters/out/supabase-recommendation-review.repository.js";
 import { LegacyRecipeConsumptionAdapter } from "./adapters/out/legacy-recipe-consumption.adapter.js";
 import { LegacyVendusSalesReadAdapter } from "./adapters/out/legacy-vendus-sales-read.adapter.js";
+import { DemoAwareSalesReadAdapter } from "./adapters/out/demo-aware-sales-read.adapter.js";
+import type { DemoSalesSourcePort } from "./domain/ports/out/vendus-sales-read.port.js";
 import { StockQuantityReadAdapter } from "./adapters/out/stock-quantity-read.adapter.js";
 import { StockItemPlanningReadAdapter } from "./adapters/out/stock-item-planning-read.adapter.js";
 import { SupplierDeliveryScheduleReadAdapter } from "./adapters/out/supplier-delivery-schedule-read.adapter.js";
@@ -35,6 +37,8 @@ import { ReviewRecommendationUseCase } from "./application/use-cases/review-reco
 import { DetectForecastDeviationUseCase } from "./application/use-cases/detect-forecast-deviation.use-case.js";
 import { SubmitForecastFeedbackUseCase } from "./application/use-cases/submit-forecast-feedback.use-case.js";
 import { GetForecastHistoryUseCase } from "./application/use-cases/get-forecast-history.use-case.js";
+import { ListSupplierReplenishmentUseCase } from "./application/use-cases/list-supplier-replenishment.use-case.js";
+import { SupplierReplenishmentReadAdapter } from "./adapters/out/supplier-replenishment-read.adapter.js";
 
 import { StockPlanningController } from "./adapters/in/stock-planning.controller.js";
 import type { RunDailyForecastPort, DetectForecastDeviationPort } from "./domain/ports/in/stock-planning.ports.js";
@@ -61,7 +65,13 @@ export interface StockPlanningModule {
  * construção em `server.ts` não impõe ciclo nenhum: só precisa de
  * `financialBaseModule`/`locationsModule` já existirem.
  */
-export function createStockPlanningModule(listLocationsPort: ListLocationsPort, getSupplierPort: GetSupplierPort, listSupplierDeliverySchedulesPort: ListSupplierDeliverySchedulesPort): StockPlanningModule {
+export function createStockPlanningModule(
+  listLocationsPort: ListLocationsPort,
+  getSupplierPort: GetSupplierPort,
+  listSupplierDeliverySchedulesPort: ListSupplierDeliverySchedulesPort,
+  /** Demonstração do Stock: numa demo as vendas vêm do POS fictício, nunca da Vendus. */
+  demoSales?: DemoSalesSourcePort,
+): StockPlanningModule {
   const demandActualsRepo = new SupabaseDemandActualsRepository(createScopedQuery);
   const forecastRunRepo = new SupabaseForecastRunRepository(createScopedQuery);
   const planningAlertRepo = new SupabasePlanningAlertRepository(createScopedQuery);
@@ -69,7 +79,7 @@ export function createStockPlanningModule(listLocationsPort: ListLocationsPort, 
   const recommendationReviewRepo = new SupabaseRecommendationReviewRepository(createScopedQuery);
 
   const recipeConsumption = new LegacyRecipeConsumptionAdapter();
-  const vendusSalesRead = new LegacyVendusSalesReadAdapter();
+  const vendusSalesRead = demoSales ? new DemoAwareSalesReadAdapter(new LegacyVendusSalesReadAdapter(), demoSales) : new LegacyVendusSalesReadAdapter();
   const stockQuantityRead = new StockQuantityReadAdapter(createScopedQuery);
   const stockItemPlanningRead = new StockItemPlanningReadAdapter(createScopedQuery);
   const learnedMappingRead = new LearnedMappingReadAdapter(createScopedQuery);
@@ -124,6 +134,12 @@ export function createStockPlanningModule(listLocationsPort: ListLocationsPort, 
   const detectForecastDeviation = new DetectForecastDeviationUseCase(locationRead, forecastRunRepo, demandActualsRepo, forecastFeedbackRepo);
   const submitForecastFeedback = new SubmitForecastFeedbackUseCase(forecastFeedbackRepo);
   const getForecastHistory = new GetForecastHistoryUseCase(forecastRunRepo, forecastFeedbackRepo);
+  const listSupplierReplenishment = new ListSupplierReplenishmentUseCase(
+    stockItemPlanningRead,
+    stockQuantityRead,
+    forecastRunRepo,
+    new SupplierReplenishmentReadAdapter(createScopedQuery),
+  );
 
   const controller = new StockPlanningController(
     listPlanningItems,
@@ -139,6 +155,7 @@ export function createStockPlanningModule(listLocationsPort: ListLocationsPort, 
     runDailyForecast,
     backfillDemandActuals,
     detectForecastDeviation,
+    listSupplierReplenishment,
   );
 
   return { router: controller.router, runDailyForecast, detectForecastDeviation };

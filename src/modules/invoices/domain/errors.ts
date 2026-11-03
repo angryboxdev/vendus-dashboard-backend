@@ -19,6 +19,42 @@ export class InvoiceAlreadyCancelledError extends Error {
   }
 }
 
+/** Tipos de documento (QR fiscal, campo D) aceites como fatura de compra. */
+export const ACCEPTED_FISCAL_DOCUMENT_TYPES = ["FT", "FS", "FR", "NC", "ND"] as const;
+
+const DOCUMENT_TYPE_NAMES: Record<string, string> = {
+  PF: "fatura pró-forma", OR: "orçamento", NE: "nota de encomenda", FO: "folha de obra", CM: "consulta de mesa",
+  GT: "guia de transporte", GR: "guia de remessa", GA: "guia de movimentação de ativos", GC: "guia de consignação",
+  GD: "guia de devolução", RC: "recibo (IVA de caixa)", RG: "recibo", FC: "fatura de consignação", CC: "crédito de consignação",
+};
+
+/** O QR diz que o documento não é uma fatura (pró-forma, orçamento, guia, recibo…): não se lança. */
+export class NotAFiscalInvoiceError extends Error {
+  constructor(readonly documentType: string) {
+    super(
+      `Documento não aceite: ${DOCUMENT_TYPE_NAMES[documentType] ?? `tipo «${documentType}»`} (${documentType}). ` +
+        "Só são aceites faturas (FT, FS, FR), notas de crédito (NC) e notas de débito (ND) — este documento não gera conta a pagar.",
+    );
+    this.name = "NotAFiscalInvoiceError";
+  }
+}
+
+/** O ficheiro enviado como obrigação não é um documento de cobrança reconhecido (Finanças / Segurança Social). */
+export class NotAPaymentDocumentError extends Error {
+  constructor(detail = "O ficheiro não é um documento de cobrança reconhecido (Finanças — retenções na fonte, ou Segurança Social — referência para pagamento).") {
+    super(detail);
+    this.name = "NotAPaymentDocumentError";
+  }
+}
+
+/** Já existe uma obrigação que é claramente esta (mesmo número/referência, ou mesmo valor e prazo). */
+export class ObligationAlreadyRegisteredError extends Error {
+  constructor(readonly existing: { invoiceId: string | null; label: string; supplierName: string }[]) {
+    super("Esta obrigação já está registada no Financeiro. Abra o registo existente em vez de criar outro.");
+    this.name = "ObligationAlreadyRegisteredError";
+  }
+}
+
 export class DuplicateInvoiceError extends Error {
   constructor(invoiceNumber: string, supplierName: string) {
     super(`Já existe uma fatura "${invoiceNumber}" para o fornecedor "${supplierName}"`);
@@ -83,9 +119,10 @@ export class InvalidDeductibilityOverrideError extends Error {
  * movimentos. Bloqueia sempre, nunca aceita confirmação.
  */
 export class InvoiceLinesLockedByAppliedStockReviewError extends Error {
-  constructor(invoiceId: string) {
+  // Mensagem sem o id interno: é mostrada tal e qual a quem edita a fatura.
+  constructor(_invoiceId: string) {
     super(
-      `Esta fatura (${invoiceId}) já foi incluída no stock. Remova ou anule a entrada de stock (em "Compras por rever") antes de fazer esta alteração.`,
+      "Esta fatura já deu entrada no stock (em «Compras por rever»), por isso não se podem mudar as linhas, o impacto no stock nem apagá-la. A classificação de cada linha continua editável no separador «Linhas»; para o resto, anule primeiro a entrada no Stock.",
     );
     this.name = "InvoiceLinesLockedByAppliedStockReviewError";
   }
@@ -99,9 +136,9 @@ export class InvoiceLinesLockedByAppliedStockReviewError extends Error {
  * (`confirmRemoveStockReview: true`) antes de prosseguir.
  */
 export class StockReviewRemovalConfirmationRequiredError extends Error {
-  constructor(invoiceId: string) {
+  constructor(_invoiceId: string) {
     super(
-      `A fatura (${invoiceId}) tem uma revisão de stock associada ainda não aplicada. Confirmar para remover essa revisão e continuar?`,
+      "Esta fatura está em «Compras por rever» no Stock (ainda sem entrada no stock). Para gravar esta alteração, essa compra é retirada do Stock e o trabalho de conciliação feito lá perde-se. Continuar?",
     );
     this.name = "StockReviewRemovalConfirmationRequiredError";
   }
@@ -177,5 +214,63 @@ export class InvoiceNotDraftError extends Error {
   constructor(id: string) {
     super(`A fatura ${id} já foi lançada — use a edição normal.`);
     this.name = "InvoiceNotDraftError";
+  }
+}
+
+// ── F3c: importar no Stock ────────────────────────────────────────────────
+
+/** A fatura já deu entrada no Stock (revisão movimentada/excluída ou importação antiga) — bloqueia. */
+export class InvoiceAlreadyInStockError extends Error {
+  constructor(readonly reviewId: string | null, message: string) {
+    super(message);
+    this.name = "InvoiceAlreadyInStockError";
+  }
+}
+
+/** A fatura já está em Compras por rever — abrir essa revisão. */
+export class InvoiceAlreadyInStockReviewError extends Error {
+  constructor(readonly reviewId: string, message: string) {
+    super(message);
+    this.name = "InvoiceAlreadyInStockReviewError";
+  }
+}
+
+/** A fatura está em rascunho no Financeiro — concluir lá com «Enviar para Stock». */
+export class InvoiceDraftInFinanceError extends Error {
+  constructor(readonly invoiceId: string, message: string) {
+    super(message);
+    this.name = "InvoiceDraftInFinanceError";
+  }
+}
+
+/** A fatura já foi lançada no Financeiro sem ir ao Stock — pode ser encaminhada (`routeExisting`). */
+export class InvoiceExistsNotRoutedError extends Error {
+  constructor(readonly invoiceId: string, message: string) {
+    super(message);
+    this.name = "InvoiceExistsNotRoutedError";
+  }
+}
+
+/** Importação no Stock sem linhas lidas (falha de extração explícita, sem processamento infinito). */
+export class StockImportNoLinesError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StockImportNoLinesError";
+  }
+}
+
+/** Orçamento diário de IA da organização esgotado — faturas com QR continuam a ser lidas sem IA. */
+export class AiBudgetExceededError extends Error {
+  constructor(readonly limit: number) {
+    super(`Atingido o limite diário de leituras com IA (${limit}). As faturas com código QR continuam a ser lidas; esta (sem QR) pode ser importada amanhã ou lançada à mão.`);
+    this.name = "AiBudgetExceededError";
+  }
+}
+
+/** O registo escolhido não é um dos que a procura de obrigações aponta para este documento. */
+export class ObligationLinkMismatchError extends Error {
+  constructor() {
+    super("Este registo não corresponde ao documento de cobrança (valor, referência, número ou período) — não foi ligado.");
+    this.name = "ObligationLinkMismatchError";
   }
 }

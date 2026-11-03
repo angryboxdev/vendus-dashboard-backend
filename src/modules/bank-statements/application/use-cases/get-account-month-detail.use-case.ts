@@ -1,3 +1,4 @@
+import { normalizedFields } from "../../domain/services/movement-normalizer.service.js";
 import type { BankMovementRepositoryPort } from "../../domain/ports/out/bank-movement-repository.port.js";
 import type { BankMovementEntityLinkRepositoryPort, BankMovementEntityLink } from "../../domain/ports/out/bank-movement-entity-link-repository.port.js";
 import type {
@@ -14,6 +15,7 @@ function toMovementDto(m: BankMovement, links: BankMovementEntityLink[]): BankMo
     bookingDate: m.bookingDate,
     valueDate: m.valueDate,
     description: m.description,
+    ...normalizedFields(m),
     amount: m.amount,
     balanceAfter: m.balanceAfter,
     currency: m.currency,
@@ -42,6 +44,7 @@ function toMovementDto(m: BankMovement, links: BankMovementEntityLink[]): BankMo
       entityLabel: l.entityLabel,
     })),
     reconciliationAmountDiff: m.reconciliationAmountDiff,
+    classifiedByRuleId: m.classifiedByRuleId,
   };
 }
 
@@ -52,8 +55,10 @@ export class GetAccountMonthDetailUseCase implements GetAccountMonthDetailPort {
   ) {}
 
   async execute({ organizationId, bankAccountId, year, month }: GetAccountMonthDetailQuery): Promise<DaySlot[]> {
-    const from = new Date(year, month - 1, 1);       // first day of month
-    const to = new Date(year, month, 0);             // last day of month
+    // Datas em UTC, como as dos movimentos (meia-noite UTC): com a hora local, um servidor em Lisboa (UTC+1
+    // no verão) pedia «31 ago – 29 set» para setembro — mostrava o 31 de agosto e escondia o 30 de setembro.
+    const from = new Date(Date.UTC(year, month - 1, 1)); // first day of month
+    const to = new Date(Date.UTC(year, month, 0));       // last day of month
 
     const movements = await this.movementRepo.findByAccountAndPeriod(organizationId, bankAccountId, from, to);
     if (movements.length === 0) return [];

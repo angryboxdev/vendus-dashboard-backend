@@ -31,8 +31,8 @@ interface StorageBucketRegistryEntry {
 export const STORAGE_BUCKET_REGISTRY = {
   "hr-documents": { prefixByOrganization: true },
   // RH-02: fotos de perfil do colaborador — privado, como hr-documents (dado
-  // pessoal, RGPD), mas servido com URL assinado de TTL mais longo (ver
-  // src/modules/hr/README.md) para não reassinar em cada render de lista.
+  // pessoal, RGPD), mas servido com URL assinado de TTL mais longo (usado pela
+  // ficha do Novo RH) para não reassinar em cada render de lista.
   "hr-photos": { prefixByOrganization: true },
   "invoice-documents": { prefixByOrganization: true },
   // Módulo Contabilidade (Fase 1) — anexo de "documento especial" (despesa de sócio/funcionário/plataforma), privado como hr-documents.
@@ -78,6 +78,13 @@ export const objectStorage = {
   getPublicUrl(bucket: StorageBucketName, path: string, _organizationId: OrganizationId): string {
     const { data } = client().storage.from(bucket).getPublicUrl(path);
     return data.publicUrl;
+  },
+
+  /** Conteúdo de um objeto já guardado (o chamador tem o caminho real, como em `createSignedUrl`). */
+  async download(bucket: StorageBucketName, path: string, _organizationId: OrganizationId): Promise<Buffer> {
+    const { data, error } = await client().storage.from(bucket).download(path);
+    if (error || !data) throw new Error(`Document download failed: ${error?.message}`);
+    return Buffer.from(await data.arrayBuffer());
   },
 
   async remove(bucket: StorageBucketName, path: string): Promise<void> {

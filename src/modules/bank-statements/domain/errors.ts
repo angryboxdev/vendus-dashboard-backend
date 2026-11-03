@@ -12,6 +12,14 @@ export class MovementNotFoundError extends Error {
   }
 }
 
+/** Dados de um «movimento recorrente» (regra) inválidos — 400. */
+export class InvalidRuleError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidRuleError";
+  }
+}
+
 export class RuleNotFoundError extends Error {
   constructor(id: string) {
     super(`Reconciliation rule not found: ${id}`);
@@ -82,5 +90,35 @@ export class StaleDocumentBalanceError extends Error {
     );
     this.name = "StaleDocumentBalanceError";
     this.entityIds = entityIds;
+  }
+}
+
+/**
+ * Extrato em PDF que não se consegue ler: ficheiro danificado ou layout de um banco ainda sem
+ * modelo (task V2 §4.3 — por agora só o «Extrato Combinado» do Millennium BCP).
+ */
+export class StatementPdfNotRecognizedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StatementPdfNotRecognizedError";
+  }
+}
+
+/** A ocorrência escolhida tem (ou exige) fatura: o movimento concilia-se com a fatura, não com a ocorrência. */
+export class OccurrenceRequiresInvoiceError extends Error {
+  constructor(readonly occurrenceId: string) {
+    super(
+      "Esta recorrência tem (ou exige) fatura: concilie o movimento com a fatura em «Justificar com documentos» — " +
+        "a recorrência fica paga em cadeia. Ligá-lo só à recorrência deixaria a fatura por pagar.",
+    );
+    this.name = "OccurrenceRequiresInvoiceError";
+  }
+}
+
+/** Pedido de classificação inválido (ex.: «só classificar» sem categoria, justificar sem justificação). */
+export class InvalidClassificationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidClassificationError";
   }
 }

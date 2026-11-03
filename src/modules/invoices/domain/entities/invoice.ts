@@ -1,3 +1,6 @@
+/** Marca na nota de pagamento de uma fatura paga pela conciliação bancária (permite desfazer só essas). */
+export const BANK_PAYMENT_NOTE = "Pago pela conciliação bancária";
+
 export type InvoiceStatus =
   | "draft_ai"
   | "pending_review"
@@ -6,6 +9,18 @@ export type InvoiceStatus =
   | "overdue"
   | "cancelled"
   | "review";
+
+/**
+ * Documento de cobrança do Estado registado como obrigação (E3b-2): sem IVA (não aplicável), sem linhas
+ * nem Stock; a referência de pagamento e o período identificam-no.
+ */
+export interface InvoiceObligation {
+  kind: "tax_obligation" | "contribution_obligation";
+  paymentReference: string | null;
+  mbEntity: string | null;
+  /** «AAAA-MM» */
+  period: string | null;
+}
 
 export type ReconciliationStatus = "none" | "pending_reconciliation" | "partially_reconciled" | "reconciled";
 
@@ -92,6 +107,14 @@ interface InvoiceProps {
   currency: string;
   stockReviewOverride: StockReviewOverride;
   stockReviewOverrideReason: string | null;
+  /** E3b-2: documento de cobrança (Finanças / Segurança Social) — null = fatura de compra. */
+  obligation?: InvoiceObligation | null;
+  /** F3c: `stock` = importada diretamente no Stock (rascunho aguarda lançamento no Financeiro). */
+  importOrigin?: "stock" | null;
+  /** Faturas por email: `email` = recebida por email. Gravada à parte (`setIntakeSource`). */
+  intakeSource?: "email" | null;
+  /** Documento de pagamento com várias faturas fiscais (ex.: águas + resíduos): as faturas do mesmo documento partilham este id. Gravado à parte (`setPaymentGroup`). */
+  paymentGroupId?: string | null;
   createdAt: Date;
   updatedAt: Date;
   /** Versão para bloqueio otimista (F1 §1.4) — incrementada pelo repositório a cada escrita. */
@@ -187,6 +210,10 @@ export class Invoice {
   readonly currency: string;
   readonly stockReviewOverride: StockReviewOverride;
   readonly stockReviewOverrideReason: string | null;
+  readonly obligation: InvoiceObligation | null;
+  readonly importOrigin: "stock" | null;
+  readonly intakeSource: "email" | null;
+  readonly paymentGroupId: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
   readonly version: number;
@@ -228,6 +255,10 @@ export class Invoice {
     this.currency = props.currency;
     this.stockReviewOverride = props.stockReviewOverride;
     this.stockReviewOverrideReason = props.stockReviewOverrideReason;
+    this.obligation = props.obligation ?? null;
+    this.importOrigin = props.importOrigin ?? null;
+    this.intakeSource = props.intakeSource ?? null;
+    this.paymentGroupId = props.paymentGroupId ?? null;
     this.createdAt = props.createdAt;
     this.updatedAt = props.updatedAt;
     this.version = props.version ?? 1;
@@ -324,6 +355,9 @@ export class Invoice {
     costCenterCategoryId?: string | null;
     financialType?: string | null;
     currency?: string;
+    obligation?: InvoiceObligation | null;
+    /** Ex.: documento de pagamento com várias faturas fiscais lançado como uma só — as outras ficam aqui. */
+    notes?: string | null;
   }): Invoice {
     const now = new Date();
     const documentType = props.documentType ?? "invoice";
@@ -349,7 +383,7 @@ export class Invoice {
       paymentMethod: null,
       paymentNotes: null,
       competenceDate: null,
-      notes: null,
+      notes: props.notes ?? null,
       attachmentUrl: props.attachmentUrl ?? null,
       source: props.source,
       aiExtractionStatus: "done",
@@ -364,6 +398,7 @@ export class Invoice {
       currency: props.currency ?? "EUR",
       stockReviewOverride: "auto",
       stockReviewOverrideReason: null,
+      obligation: props.obligation ?? null,
       createdAt: now,
       updatedAt: now,
     });
@@ -457,12 +492,59 @@ export class Invoice {
     });
   }
 
+  /**
+   * Paga pela conciliação bancária: estado «paga», data do movimento e a marca `BANK_PAYMENT_NOTE` (só os
+   * pagamentos com esta marca podem ser desfeitos ao anular a conciliação). Ao contrário de `markPaid`,
+   * não mexe no estado de conciliação (quem concilia é que o define).
+   */
+  markPaidByBank(paidAt: Date, bankAccountId: string | null): Invoice {
+    if (this.status === "cancelled") throw new Error(`Cannot mark a cancelled invoice as paid: ${this.id}`);
+    return new Invoice({
+      ...this.toProps(),
+      status: "paid",
+      paidAt,
+      paymentBankAccountId: bankAccountId ?? this.paymentBankAccountId,
+      paymentMethod: "transfer",
+      paymentNotes: BANK_PAYMENT_NOTE,
+      updatedAt: new Date(),
+    });
+  }
+
+  /** `true` quando foi a conciliação bancária a deixá-la paga (e por isso a pode desfazer). */
+  get isPaidByBank(): boolean {
+    return this.status === "paid" && this.paymentNotes === BANK_PAYMENT_NOTE;
+  }
+
+  /** Desfaz um pagamento feito pela conciliação: volta a «por pagar» (ou «vencida», se o prazo já passou). */
+  reopenBankPayment(today: Date = new Date()): Invoice {
+    if (!this.isPaidByBank) throw new Error(`Invoice ${this.id} was not paid by bank reconciliation`);
+    const overdue = this.dueDate !== null && this.dueDate.getTime() < Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+    return new Invoice({
+      ...this.toProps(),
+      status: overdue ? "overdue" : "pending",
+      paidAt: null,
+      paymentMethod: null,
+      paymentNotes: null,
+      updatedAt: new Date(),
+    });
+  }
+
   markReconciled(): Invoice {
     return new Invoice({
       ...this.toProps(),
       reconciliationStatus: "reconciled",
       updatedAt: new Date(),
     });
+  }
+
+  /** Documento de cobrança ligado a um registo existente: passa a obrigação; anexo só se não tinha. */
+  linkObligation(obligation: InvoiceObligation, attachmentUrl: string | null): Invoice {
+    return new Invoice({ ...this.toProps(), obligation, attachmentUrl: this.attachmentUrl ?? attachmentUrl, updatedAt: new Date() });
+  }
+
+  /** F3c: rascunho criado pela importação no Stock — «Enviar para Stock» já decidido pela pessoa. */
+  markImportedFromStock(): Invoice {
+    return new Invoice({ ...this.toProps(), importOrigin: "stock", stockReviewOverride: "force_create", stockReviewOverrideReason: "Importada no Stock.", updatedAt: new Date() });
   }
 
   setLineDetailMode(mode: LineDetailMode): Invoice {
@@ -526,6 +608,10 @@ export class Invoice {
       currency: this.currency,
       stockReviewOverride: this.stockReviewOverride,
       stockReviewOverrideReason: this.stockReviewOverrideReason,
+      obligation: this.obligation,
+      importOrigin: this.importOrigin,
+      intakeSource: this.intakeSource,
+      paymentGroupId: this.paymentGroupId,
       createdAt: this.createdAt,
       updatedAt: this.updatedAt,
       version: this.version,

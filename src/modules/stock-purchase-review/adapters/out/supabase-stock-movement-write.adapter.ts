@@ -12,6 +12,7 @@ import {
   InactiveStockItemReferencedError,
   LocationRequiredError,
   StockPurchaseReviewNotFoundError,
+  InvalidReviewLineResolutionError,
 } from "../../domain/errors.js";
 
 export class SupabaseStockMovementWriteAdapter implements StockMovementWritePort {
@@ -31,6 +32,10 @@ export class SupabaseStockMovementWriteAdapter implements StockMovementWritePort
       supplier_name: input.supplierName,
       invoice_number: input.invoiceNumber,
       invoice_date: input.invoiceDate,
+      invoice_net_cents: input.invoiceNetCents,
+      invoice_vat_cents: input.invoiceVatCents,
+      invoice_total_cents: input.invoiceTotalCents,
+      origin: input.origin ?? "finance",
     };
     const lines = input.lines.map((l) => ({
       invoice_line_id: l.invoiceLineId,
@@ -39,11 +44,24 @@ export class SupabaseStockMovementWriteAdapter implements StockMovementWritePort
       purchase_unit: l.purchaseUnit,
       unit_cost_without_vat: l.unitCostWithoutVat,
       total_with_vat: l.totalWithVat,
+      vat_amount: l.vatAmount,
+      supplier_item_code: l.supplierItemCode,
+      cost_center_category_id: l.costCenterCategoryId,
+      location_id: l.locationId,
     }));
     const { data, error } = await this.scopedQuery(organizationId).createStockPurchaseReviewFromInvoice(review, lines);
     if (error) throw new Error(error.message);
     const r = (Array.isArray(data) ? data[0] : data) as unknown as { review_id: string; created_now: boolean };
     return { reviewId: r.review_id, createdNow: Boolean(r.created_now) };
+  }
+
+  async finishFinancePending(organizationId: OrganizationId, invoiceId: string): Promise<void> {
+    const { error } = await this.scopedQuery(organizationId)
+      .table("stock_purchase_reviews")
+      .update({ finance_pending: false, updated_at: new Date().toISOString() })
+      .eq("invoice_id", invoiceId)
+      .eq("finance_pending", true);
+    if (error) throw new Error(error.message);
   }
 
   async confirmReview(
@@ -74,6 +92,7 @@ export class SupabaseStockMovementWriteAdapter implements StockMovementWritePort
       if (error.message.includes("not_ready")) throw new ReviewNotReadyError("há linhas por resolver ou a revisão não está Pronta");
       if (error.message.includes("inactive_item")) throw new InactiveStockItemReferencedError("(ver linhas da revisão)");
       if (error.message.includes("location_required")) throw new LocationRequiredError();
+      if (error.message.includes("split_mismatch")) throw new InvalidReviewLineResolutionError("a divisão por lojas não soma a quantidade da linha");
       if (error.message.includes("review_not_found")) throw new StockPurchaseReviewNotFoundError(reviewId);
       throw new Error(error.message);
     }

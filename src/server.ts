@@ -10,14 +10,12 @@ import { pizzaRoutes } from "./routes/pizzaRoutes.js";
 import { preparationRoutes } from "./routes/preparationRoutes.js";
 import { reportsRoutes } from "./routes/reportsRoutes.js";
 import { stockRoutes } from "./routes/stockRoutes.js";
-import { hrRoutes } from "./routes/hrRoutes.js";
-import { hrKioskRoutes } from "./routes/hrKioskRoutes.js";
-import { hrAuditRoutes } from "./routes/hrAuditRoutes.js";
-import { hrLeaveRoutes } from "./routes/hrLeaveRoutes.js";
 import { createCashClosingsModule } from "./modules/cash-closings/cash-closings.module.js";
 import { createKdsModule } from "./modules/kds/kds.module.js";
 import { createFinancialBaseModule } from "./modules/financial-base/financial-base.module.js";
 import { createInvoicesModule } from "./modules/invoices/invoices.module.js";
+import { createInvoiceEmailIntakeModule } from "./modules/invoice-email-intake/invoice-email-intake.module.js";
+import { RESEND_WEBHOOK_MAX_BODY } from "./modules/invoice-email-intake/adapters/in/resend-webhook.controller.js";
 import { createFiscalDocumentsModule } from "./modules/fiscal-documents/fiscal-documents.module.js";
 import { createPayableEntriesModule } from "./modules/payable-entries/payable-entries.module.js";
 import { createPayableRecurrencesModule } from "./modules/payable-recurrences/payable-recurrences.module.js";
@@ -47,7 +45,9 @@ import { createDocumentsModule } from "./modules/documents/documents.module.js";
 import { createCalendarModule } from "./modules/calendar/calendar.module.js";
 import { createLocationCredentialsModule } from "./modules/location-credentials/location-credentials.module.js";
 import { createSalesSummaryModule } from "./modules/sales-summary/sales-summary.module.js";
-import { createHrModule } from "./modules/hr/hr.module.js";
+import { createCashFlowModule } from "./modules/cash-flow/cash-flow.module.js";
+import { createDeliveryPlatformsModule } from "./modules/delivery-platforms/delivery-platforms.module.js";
+import { createPositionsModule } from "./modules/positions/positions.module.js";
 import { createAccountingModule } from "./modules/accounting/accounting.module.js";
 import type { SuggestStockRoutingPort } from "./modules/stock-purchase-review/domain/ports/in/suggest-stock-routing.port.js";
 import { createStockPurchaseReviewModule } from "./modules/stock-purchase-review/stock-purchase-review.module.js";
@@ -57,7 +57,10 @@ import type {
   DeleteDraftStockPurchaseReviewPort,
 } from "./modules/stock-purchase-review/domain/ports/in/stock-purchase-review.ports.js";
 import { createStockCountModule } from "./modules/stock-count/stock-count.module.js";
+import { createRecipeCostingModule } from "./modules/recipe-costing/recipe-costing.module.js";
 import { createStockPlanningModule } from "./modules/stock-planning/stock-planning.module.js";
+import { createStockDemoModule } from "./modules/stock-demo/stock-demo.module.js";
+import { setDemoProductsSource } from "./services/ingredientConsumptionService.js";
 import { createSalesDeclarationModule } from "./modules/sales-declaration/sales-declaration.module.js";
 import { correlationId } from "./infra/http/correlation.js";
 import { createSettingsModule } from "./modules/settings/settings.module.js";
@@ -105,7 +108,6 @@ import { can } from "./modules/access/domain/services/effective-access.service.j
 import { problemHandler } from "./infra/http/problem-details.js";
 import { runWithRequestMemo } from "./infra/scoped-db/request-memo.js";
 import { mapLimit } from "./utils/mapLimit.js";
-import { setKioskNovoRhGuard } from "./services/hrKioskService.js";
 
 const app = express();
 // Render põe um proxy à frente: req.ip passa a ser o IP real do cliente (auditoria, ADR-0022).
@@ -129,6 +131,17 @@ app.use(cors(corsOptions));
 // Respostas JSON comprimidas (gzip/br): o painel e a Visão geral de 100+ pessoas pesam muito menos.
 // Fluxos (text/event-stream, ex.: pedidos AirMenu) ficam de fora — comprimir atrasava cada evento.
 app.use(compression({ filter: (req, res) => !String(res.getHeader("Content-Type") ?? "").includes("text/event-stream") && compression.filter(req, res) }));
+// Faturas por email: o webhook da Resend precisa do corpo ORIGINAL para verificar a assinatura, por isso fica
+// antes do express.json (e da autenticação — é público, protegido pela assinatura). Os handlers chegam mais
+// abaixo, quando o módulo é montado; até lá (ou sem configuração) responde 503.
+let resendWebhookHandler: ((req: express.Request, res: express.Response) => Promise<void>) | null = null;
+app.post("/api/webhooks/resend", express.raw({ type: "*/*", limit: RESEND_WEBHOOK_MAX_BODY }), (req, res) => {
+  if (!resendWebhookHandler) {
+    res.status(503).json({ error: "not_configured" });
+    return;
+  }
+  void resendWebhookHandler(req, res);
+});
 app.use(express.json());
 // GET: leituras idênticas à base dentro do mesmo pedido vão uma vez (request-memo.ts).
 app.use((req, _res, next) => (req.method === "GET" ? runWithRequestMemo(next) : next()));
@@ -162,11 +175,6 @@ app.get("/api/health", (_req, res) => res.json({ ok: true, commit: (process.env.
 
 // populateAuth runs for ALL routes (populates req.auth from Bearer token if present)
 app.use(populateAuth);
-
-// Kiosk routes registered BEFORE global requireAuth:
-// GET /kiosk/daily-token and POST /kiosk/scan are public
-// PATCH /employees/:id/kiosk-pin has inline requireAuth inside the handler
-app.use("/api/hr", hrKioskRoutes);
 
 // Vendus: credenciais e config (register ID, price groups, payment IDs)
 // resolvidas da BD no boot (ticket 03, org-integration-credentials) —
@@ -286,6 +294,8 @@ const suggestStockRoutingProxy: SuggestStockRoutingPort = {
 };
 // Identidade fiscal partilhada Financeiro/Stock (task v1.2 · F1): um documento real = uma identidade.
 const fiscalDocumentsModule = createFiscalDocumentsModule();
+// Criado antes das faturas: estas associam cada fatura lançada à recorrência (router montado mais abaixo).
+const payableRecurrencesModule = createPayableRecurrencesModule();
 const invoicesModule = createInvoicesModule(
   financialBaseModule.createSupplier,
   recordInvoiceFinalizedForStockProxy,
@@ -293,6 +303,8 @@ const invoicesModule = createInvoicesModule(
   deleteDraftStockPurchaseReviewProxy,
   fiscalDocumentsModule.fiscalDocuments,
   suggestStockRoutingProxy,
+  financialBaseModule.updateSupplier,
+  payableRecurrencesModule,
 );
 setStockImportFiscalDocuments(fiscalDocumentsModule.fiscalDocuments);
 // Migração do histórico com simulação (POST /api/fiscal-documents/backfill, dryRun por omissão).
@@ -314,6 +326,7 @@ const fiscalDocumentsRouter = fiscalDocumentsModule.routerWith({
           id: r.id,
           createdAt: r.created_at,
           label: `${r.supplier_name} — ${r.invoice_number} (${r.invoice_date})`,
+          supplierTaxId: r.supplier_id ? (nifOf.get(r.supplier_id) ?? null) : null,
           input: { buyerLegalEntityId: null, issuerTaxId: r.supplier_nif_snapshot || (r.supplier_id ? (nifOf.get(r.supplier_id) ?? null) : null), issuerCountry: null, documentType: r.document_type, seriesNumber: r.invoice_number || null, atcud: null },
         })),
         ...((imp.data ?? []) as unknown as ImpRow[]).map((r) => ({
@@ -347,17 +360,34 @@ deleteDraftStockPurchaseReviewRef.current = stockPurchaseReviewModule.deleteDraf
 // stockPurchaseReviewModule/stockCountModule (lê as suas tabelas
 // partilhadas diretamente via ScopedQuery, ver README do módulo), por isso
 // não entra no ciclo de construção acima.
+// Demonstração do Stock (3 cenários fictícios; independente da do RH): numa organização fictícia as vendas
+// vêm do POS fictício «CaixaFlow POS» e nunca da Vendus (cuja chave é global).
+const stockDemoModule = createStockDemoModule({
+  // Ligado ao stockPlanningModule (construído logo a seguir); só corre depois do arranque.
+  runForecast: async (org) => {
+    await stockPlanningModule.runDailyForecast.execute({ organizationId: org });
+  },
+});
+setDemoProductsSource(async (org, since, until) => {
+  const sales = await stockDemoModule.demoPosSales.dailySales(org, since, until);
+  if (!sales) return null;
+  const byRef = new Map<string, { title: string; reference: string; qty: number; category: string }>();
+  for (const s of sales) {
+    const row = byRef.get(s.reference) ?? { title: s.title, reference: s.reference, qty: 0, category: "pizza" };
+    row.qty += s.quantity;
+    byRef.set(s.reference, row);
+  }
+  return [...byRef.values()];
+});
 const stockPlanningModule = createStockPlanningModule(
   locationsModule.listLocations,
   financialBaseModule.getSupplier,
   financialBaseModule.listSupplierDeliverySchedules,
+  stockDemoModule.demoPosSales,
 );
 
-// RH (hexagonal) — construído aqui, antes do cron interno, para expor a
-// geração diária das automatizações de turnos (RH 2.0). As rotas continuam
-// montadas mais abaixo, depois do requireAuth.
-// O Novo RH é o único sistema de ponto (2026-10-23, sem interruptor): a picagem antiga (Portal e quiosque) recusa sempre.
-// Documents (motor único): criado antes do `hr`, que usa os envios do Portal por validar na sua caixa de pedidos.
+// Documents (motor único). O RH antigo (módulo `hr`, rotas e serviços hr*) saiu (ADR-0040, fase 4);
+// os Cargos passaram para o módulo `positions`.
 // Envio de documento no Portal → aviso a quem valida: administradores e responsáveis diretos em vigor.
 const documentsModule = createDocumentsModule({
   submissionNotifier: {
@@ -378,11 +408,7 @@ const documentsModule = createDocumentsModule({
     },
   },
 });
-const hrModule = createHrModule({
-  movedToNovoRh: async () => true,
-  listPendingDocuments: documentsModule.listPendingDocuments,
-});
-setKioskNovoRhGuard(async () => true);
+const positionsModule = createPositionsModule();
 
 // Internal cron routes: authenticated via requireCronSecret (Bearer
 // CRON_SECRET), not user sessions — must be mounted before the global
@@ -395,7 +421,6 @@ if (ENV.CRON_SECRET) {
       reprocessMissingStockReviews: stockPurchaseReviewModule.reprocessMissingStockReviews,
       runDailyForecast: stockPlanningModule.runDailyForecast,
       detectForecastDeviation: stockPlanningModule.detectForecastDeviation,
-      generateAllShiftAutomations: hrModule.generateAllAutomations,
       listOrganizations,
       // Criado mais abaixo (depende dos módulos do Novo RH); só é usado quando o cron corre.
       runNovoRhReminders: (org) => remindersModule.reminders.run(org),
@@ -626,10 +651,12 @@ const demoOrgModule = createDemoOrgModule({
 });
 app.use(demoOrgModule.demoContext);
 app.use("/api", demoOrgModule.router);
+// Demonstração do Stock: X-Stock-Demo troca para a organização fictícia só nas rotas da Gestão de Stock.
+app.use(stockDemoModule.stockDemoContext);
+app.use("/api", stockDemoModule.router);
 // Rotas do Portal (/api/me/*) logo aqui: as montagens seguintes com
 // requireMinRole(...) no próprio mount correm para todo o /api e recusariam
 // o colaborador antes de chegar a elas.
-app.use("/api", hrModule.meRouter);
 // Documentos do próprio (/me/documents*, ADR-0040 fase 1).
 app.use("/api", documentsModule.meRouter);
 app.use("/api", accessModule.meRouter);
@@ -672,16 +699,8 @@ app.use("/api", supplierInvoiceImportRoutes);
 app.use("/api", pizzaRoutes);
 app.use("/api", preparationRoutes);
 
-// HR routes: GETs allow hr_viewer; write handlers have inline requireMinRole("manager")
-app.use("/api/hr", hrRoutes);
-app.use("/api/hr", hrAuditRoutes);
-app.use("/api/hr", hrLeaveRoutes);
-
-// RH-02 (hexagonal) — superfície nova /api/hr/people, coexiste com o legacy
-// acima (mesmas tabelas hr_employees/hr_employee_documents); GETs allow
-// hr_viewer, writes têm requireMinRole("manager") inline no controller.
-// RH-01 (Visão Geral) — /api/hr/overview*, só leitura, mesmo módulo.
-app.use("/api", hrModule.router);
+// Cargos (Configurações → Estrutura): GET para quem gere a empresa, escrita requireMinRole("manager") no controller.
+app.use("/api", positionsModule.router);
 
 // Novo RH (task faseada) — auditoria transversal (Fase 1, ticket 03) e motor de
 // configurações (ticket 02) e estrutura (ticket 04). Rotas em /api/novo-rh/{audit,structure,settings}.
@@ -1684,6 +1703,20 @@ app.use("/api", crmRoutes);
 // Financial base module (hexagonal) — instantiated above, before requireAuth
 app.use("/api", financialBaseModule.router);
 
+// Faturas por email (Resend Inbound): PDF recebido → mesmo import das faturas («Por rever») ou Compras por rever.
+const invoiceEmailIntakeModule = createInvoiceEmailIntakeModule(
+  {
+    resendApiKey: ENV.RESEND_API_KEY,
+    webhookSecret: ENV.RESEND_WEBHOOK_SECRET,
+    domain: ENV.INBOUND_EMAIL_DOMAIN,
+    allowedOrganizationIds: ENV.INBOUND_EMAIL_ALLOWED_ORGS,
+  },
+  invoicesModule.importInvoiceFromEmail,
+);
+resendWebhookHandler = invoiceEmailIntakeModule.webhookHandler;
+// Antes do router das faturas: «/invoices/email-intake» seria apanhado por «/invoices/:id».
+app.use("/api", invoiceEmailIntakeModule.router);
+
 // Invoices module (hexagonal) — instantiated above, before requireAuth
 app.use("/api", invoicesModule.router);
 app.use("/api", fiscalDocumentsRouter);
@@ -1713,6 +1746,11 @@ app.use("/api", stockPurchaseReviewModule.router);
 const stockCountModule = createStockCountModule(locationsModule.listLocations);
 app.use("/api", stockCountModule.router);
 
+// Recipe costing module (hexagonal) — custo das fichas técnicas a partir do
+// último custo de compra (faturas importadas) ou do custo manual do artigo.
+const recipeCostingModule = createRecipeCostingModule();
+app.use("/api", recipeCostingModule.router);
+
 // Stock planning module (hexagonal) — "Planeamento de Stock". Instanciado
 // acima (antes do cron interno) para expor runDailyForecast/
 // detectForecastDeviation; router só montado aqui.
@@ -1722,8 +1760,7 @@ app.use("/api", stockPlanningModule.router);
 const payableEntriesModule = createPayableEntriesModule();
 app.use("/api", payableEntriesModule.router);
 
-// Payable recurrences module (hexagonal)
-const payableRecurrencesModule = createPayableRecurrencesModule();
+// Payable recurrences module (hexagonal) — criado acima, antes das faturas
 app.use("/api", payableRecurrencesModule.router);
 
 // Bank accounts module (hexagonal) — must be before bank-statements
@@ -1731,8 +1768,37 @@ const bankAccountsModule = createBankAccountsModule();
 app.use("/api", bankAccountsModule.router);
 
 // Bank statements module (hexagonal) — receives bank account read port for auto-linking
-const bankStatementsModule = createBankStatementsModule(bankAccountsModule.accountRepo, financialBaseModule.listSuppliers);
+const bankStatementsModule = createBankStatementsModule(bankAccountsModule.accountRepo, financialBaseModule.listSuppliers, bankAccountsModule.resolveStatementAccount, {
+  settle: payableRecurrencesModule.settleOccurrenceFromBank,
+  reopen: payableRecurrencesModule.reopenOccurrenceFromBank,
+  settleRecurrence: payableRecurrencesModule.settleRecurrenceFromBank,
+  getRecurrence: payableRecurrencesModule.getRecurrenceForBankRule,
+}, {
+  settle: invoicesModule.settleInvoiceFromBank,
+  reopen: invoicesModule.reopenInvoiceFromBank,
+});
 app.use("/api", bankStatementsModule.router);
+
+// Cash flow module (hexagonal) — «Fluxo de caixa» do Mapa de rentabilidade: entradas vs saídas do
+// banco, e DRE pela conciliação bancária. Recebe portas de bank-statements, payable-entries,
+// invoices, vendus e delivery-platforms (D10). As plataformas entram pelos extratos importados quando
+// os há no mês; senão, reconstituídas das liquidações no banco.
+// Plataformas de delivery: importação dos extratos (Uber, Glovo, Bolt, SAF-T) e margem por plataforma.
+// Antes do cash-flow: a DRE usa a margem pelos extratos quando os há no mês (F3b).
+const deliveryPlatformsModule = createDeliveryPlatformsModule({
+  describeMovement: bankStatementsModule.describeMovement,
+  getRecipeCosting: recipeCostingModule.getRecipeCosting,
+  getStockItemCosts: recipeCostingModule.getStockItemCosts,
+});
+const cashFlowModule = createCashFlowModule({
+  describeMovement: bankStatementsModule.describeMovement,
+  getPayableSummary: payableEntriesModule.getPayableSummary,
+  getInvoiceAlerts: invoicesModule.getInvoiceAlerts,
+  vendusGetSummary: vendusModule.getSummary,
+  deliveryMarginReport: deliveryPlatformsModule.getMarginReport,
+});
+app.use("/api", cashFlowModule.router);
+app.use("/api", deliveryPlatformsModule.router);
 
 // Air Menu: rota protegida (módulo já instanciado acima)
 app.use("/api", airMenuModule.router);
@@ -1763,6 +1829,14 @@ app.use(problemHandler);
 app.listen(ENV.PORT, () => {
   console.log(`Backend running on http://localhost:${ENV.PORT}`);
 });
+
+// Faturas por email: novas tentativas dos anexos com falha passageira (e dos que ficaram a meio) a cada 10 min.
+if (invoiceEmailIntakeModule.configured) {
+  void import("node-cron").then(({ default: cron }) => {
+    cron.schedule("*/10 * * * *", () => void invoiceEmailIntakeModule.retryPending(), { timezone: "Europe/Lisbon" });
+    console.log("[cron] faturas-email: novas tentativas a cada 10 min");
+  });
+}
 
 if (ENV.ENABLE_DAILY_CONSUMPTION_CRON) {
   void import("node-cron").then(({ default: cron }) => {

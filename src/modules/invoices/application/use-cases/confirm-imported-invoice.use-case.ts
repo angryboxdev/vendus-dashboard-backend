@@ -20,6 +20,8 @@ import type { FiscalIdentityPort } from "../../domain/ports/out/fiscal-identity.
 import type { SupplierLookupPort } from "../../domain/ports/out/supplier-lookup.port.js";
 import type { InvoiceAmountsWritePort } from "../../domain/ports/out/invoice-amounts-write.port.js";
 import { reconcileForFinalize } from "./shared-amounts.js";
+import { keepLinesUnderStockReview, type StockLockedLinesDeps } from "./shared-stock-locked-lines.js";
+import type { FillSupplierLogosPort } from "../../domain/ports/in/supplier-logo.ports.js";
 import type { StockRoutingPort } from "../../domain/ports/out/stock-routing.port.js";
 import { resolveStockRouting } from "./shared-stock-routing.js";
 import type { CostCenterCategoryReaderPort } from "../../domain/ports/out/cost-center-category-reader.port.js";
@@ -42,6 +44,10 @@ export class ConfirmImportedInvoiceUseCase implements ConfirmImportedInvoicePort
     private readonly stockRouting: StockRoutingPort,
     private readonly categoryReader: CostCenterCategoryReaderPort,
     private readonly allocationRepo: InvoiceAllocationRepositoryPort,
+    /** F3c: linhas já em Compras por rever (opcional nos testes antigos). */
+    private readonly stockLines?: StockLockedLinesDeps,
+    /** Logótipo do fornecedor a partir desta fatura, se ainda não tiver (opcional nos testes antigos). */
+    private readonly supplierLogos?: Pick<FillSupplierLogosPort, "fillForSupplier">,
   ) {}
 
   async execute(command: ConfirmImportedInvoiceCommand): Promise<InvoiceDTO> {
@@ -97,8 +103,20 @@ export class ConfirmImportedInvoiceUseCase implements ConfirmImportedInvoicePort
       confirmed = confirmed.markPaid(paidAt);
     }
 
+    // F3c: linhas já em Compras por rever ficam (só a classificação muda); mudá-las exige confirmação.
+    const storedBefore = await this.lineRepo.findByInvoiceId(command.organizationId, confirmed.id);
+    const kept = await keepLinesUnderStockReview(this.stockLines, {
+      organizationId: command.organizationId,
+      invoiceId: confirmed.id,
+      storedLines: storedBefore,
+      lineCommands: command.lines,
+      confirmRemoveStockReview: command.confirmRemoveStockReview,
+      actor: command.actor ?? "sistema",
+    });
+    const requestLines = kept ? undefined : command.lines;
+
     // Linhas confirmadas (novas) + as que o rascunho já tinha.
-    const lineCommands = command.lines ?? [];
+    const lineCommands = requestLines ?? [];
     const newLines: InvoiceLine[] = lineCommands.map((lc) => {
       const lineProps: Parameters<typeof InvoiceLine.create>[0] = {
         invoiceId: confirmed.id,
@@ -119,15 +137,16 @@ export class ConfirmImportedInvoiceUseCase implements ConfirmImportedInvoicePort
       return InvoiceLine.create(lineProps);
     });
     // Linhas do rascunho («Guardar rascunho», F2): as enviadas no pedido substituem-nas; sem `lines` mantêm-se.
-    const draftLines = await this.lineRepo.findByInvoiceId(command.organizationId, confirmed.id);
-    const replaceStored = command.lines !== undefined && draftLines.length > 0;
-    const storedLines = command.lines !== undefined ? [] : draftLines;
+    const draftLines = kept ?? (await this.lineRepo.findByInvoiceId(command.organizationId, confirmed.id));
+    const replaceStored = requestLines !== undefined && draftLines.length > 0;
+    const storedLines = requestLines !== undefined ? [] : draftLines;
 
     // Motor único de valores (task v1.2 §1.3): o servidor recalcula; não reconcilia ao cêntimo → não
     // finaliza (o rascunho fica como estava, nada foi gravado ainda).
     const amounts = reconcileForFinalize(
       confirmed,
-      [...storedLines.map((line) => ({ line })), ...newLines.map((line, i) => ({ line, cmd: lineCommands[i] }))],
+      // Linhas mantidas pela revisão de Stock: os valores do pedido (descontos, textos) servem para as recalcular.
+      [...storedLines.map((line, i) => ({ line, cmd: kept ? command.lines?.[i] : undefined })), ...newLines.map((line, i) => ({ line, cmd: lineCommands[i] }))],
       command.amounts,
     );
     confirmed = amounts.invoice;
@@ -158,16 +177,20 @@ export class ConfirmImportedInvoiceUseCase implements ConfirmImportedInvoicePort
 
     // Identidade fiscal partilhada (task v1.2 §1.2): reserva antes de finalizar.
     // Já movimentado no Stock → completa o mesmo documento sem nova revisão de stock.
-    const fiscal = await claimFiscalIdentity(this.fiscal, this.supplierLookup, command.organizationId, command.actor ?? "sistema", confirmed, {
-      notADuplicate: command.notADuplicate === true,
-      ...(command.completeStockIdentityId && { completeStockIdentityId: command.completeStockIdentityId }),
-    });
+    // Obrigações (Finanças/Segurança Social, E3b-2) não são documentos de compra: sem identidade fiscal de
+    // faturas nem Stock (os duplicados são controlados ao criar o rascunho, pela referência e valor).
+    const fiscal = confirmed.obligation
+      ? { linkedToStock: false }
+      : await claimFiscalIdentity(this.fiscal, this.supplierLookup, command.organizationId, command.actor ?? "sistema", confirmed, {
+          notADuplicate: command.notADuplicate === true,
+          ...(command.completeStockIdentityId && { completeStockIdentityId: command.completeStockIdentityId }),
+        });
     if (fiscal.linkedToStock && confirmed.stockReviewOverride !== "force_skip") {
       confirmed = confirmed.update({ stockReviewOverride: "force_skip", stockReviewOverrideReason: "Documento já movimentado no Stock (importação feita no Stock) — sem nova revisão." });
     }
 
     // «Enviar para Stock» (F2 §2.1): decisão explícita ou predefinição aplicada; «Decidir» sem escolha → recusa.
-    confirmed = (await resolveStockRouting(this.stockRouting, this.supplierLookup, command.organizationId, confirmed, [...reconciledStored, ...lines])).invoice;
+    if (!confirmed.obligation) confirmed = (await resolveStockRouting(this.stockRouting, this.supplierLookup, command.organizationId, confirmed, [...reconciledStored, ...lines])).invoice;
 
     // Bloqueio otimista atómico: dois cliques/sessões a confirmar o mesmo rascunho → só um passa.
     const version = await this.invoiceRepo.claimVersion(command.organizationId, existing.id, command.expectedVersion ?? existing.version);
@@ -221,6 +244,7 @@ export class ConfirmImportedInvoiceUseCase implements ConfirmImportedInvoicePort
       });
     }
 
+    const supplierCodes = new Map(amounts.record.lines.map((r) => [r.lineId, r.supplierItemCode ?? null] as const));
     try {
       await this.stockDecisionNotify.notifyInvoiceFinalized(command.organizationId, {
         invoiceId: finalInvoice.id,
@@ -231,6 +255,9 @@ export class ConfirmImportedInvoiceUseCase implements ConfirmImportedInvoicePort
         supplierNif: finalInvoice.supplierNifSnapshot,
         override: finalInvoice.stockReviewOverride,
         overrideReason: finalInvoice.stockReviewOverrideReason,
+        subtotalWithoutVat: finalInvoice.subtotalWithoutVat,
+        totalVat: finalInvoice.totalVat,
+        totalWithVat: finalInvoice.totalWithVat,
         // Todas as linhas reais seguem para o Stock, em qualquer modo financeiro (F2 §2.2).
         lines: allLines.map((l) => ({
           id: l.id,
@@ -239,6 +266,8 @@ export class ConfirmImportedInvoiceUseCase implements ConfirmImportedInvoicePort
           unit: l.unit,
           unitCostWithoutVat: l.unitCostWithoutVat,
           totalWithVat: l.totalWithVat,
+          vatAmount: l.vatAmount,
+          supplierItemCode: supplierCodes.get(l.id) ?? null,
           costCenterCategoryId: l.costCenterCategoryId ?? finalInvoice.costCenterCategoryId,
           locationId: l.locationId,
         })),
@@ -246,6 +275,13 @@ export class ConfirmImportedInvoiceUseCase implements ConfirmImportedInvoicePort
       });
     } catch (e) {
       console.error("[invoices] falha ao notificar stock-purchase-review (ignorada, sweep fará retry):", e);
+    }
+
+    // Logótipo do fornecedor (só se ainda não tiver): em segundo plano — ler o PDF não atrasa nem falha a confirmação.
+    if (this.supplierLogos && finalInvoice.supplierId && finalInvoice.attachmentUrl) {
+      void this.supplierLogos.fillForSupplier(command.organizationId, finalInvoice.supplierId, finalInvoice.id).catch((e) => {
+        console.error("[invoices] logótipo do fornecedor não gravado (ignorado):", e);
+      });
     }
 
     await this.audit.record(command.organizationId, { invoiceId: finalInvoice.id, action: "confirm", actor: command.actor ?? "sistema", origin: "import", reason: null, before: auditSnapshot(existing), after: auditSnapshot(finalInvoice) });

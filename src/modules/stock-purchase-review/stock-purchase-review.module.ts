@@ -31,6 +31,22 @@ import { CancelEmptyStockPurchaseReviewsUseCase } from "./application/use-cases/
 import { GetStockPurchaseReviewStatusForInvoiceUseCase } from "./application/use-cases/get-stock-purchase-review-status-for-invoice.use-case.js";
 import { DeleteDraftStockPurchaseReviewUseCase } from "./application/use-cases/delete-draft-stock-purchase-review.use-case.js";
 
+import { SuggestReviewMappingsUseCase } from "./application/use-cases/suggest-review-mappings.use-case.js";
+import { RestoreStockPurchaseReviewUseCase } from "./application/use-cases/restore-stock-purchase-review.use-case.js";
+import { OpenAiStockItemMatchAdapter } from "./adapters/out/openai-stock-item-match.adapter.js";
+import { SupabaseStockAiBudgetAdapter } from "./adapters/out/supabase-ai-budget.adapter.js";
+import { SupabasePurchasePresentationRepository } from "./adapters/out/supabase-purchase-presentation.repository.js";
+import { SupabaseEntryRulesRepository } from "./adapters/out/supabase-entry-rules.repository.js";
+import { EntryRulesUseCase } from "./application/use-cases/entry-rules.use-case.js";
+import { SupabaseStockSettingsRepository } from "./adapters/out/supabase-stock-settings.repository.js";
+import { StockSettingsUseCase } from "./application/use-cases/stock-settings.use-case.js";
+import { ListPurchasePresentationsUseCase, SavePurchasePresentationUseCase } from "./application/use-cases/purchase-presentations.use-case.js";
+
+/** Limite diário de chamadas à IA por organização (mesma variável do leitor de faturas). */
+function aiDailyLimit(): number {
+  const n = Number(process.env.AI_DAILY_LIMIT_PER_ORG);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 300;
+}
 import { StockPurchaseReviewController } from "./adapters/in/stock-purchase-review.controller.js";
 import type {
   RecordInvoiceFinalizedForStockPort,
@@ -76,6 +92,14 @@ export function createStockPurchaseReviewModule(
   const categoryRead = new FinancialBaseCostCenterCategoryReadAdapter(listCostCenterCategoriesPort);
   const supplierRead = new FinancialBaseSupplierReadAdapter(getSupplierPort, supplierLocationRules);
   const locationRead = new LocationsReadAdapter(listLocationsPort);
+  const presentations = new SupabasePurchasePresentationRepository(createScopedQuery);
+  const packaging = { presentations, catalog: stockCatalogWrite };
+  const entryRules = new SupabaseEntryRulesRepository(createScopedQuery);
+  const stockSettings = new SupabaseStockSettingsRepository(createScopedQuery);
+  // Conciliação por IA (F3b): sem chave ou com STOCK_MATCH_AI=off fica só histórico + nome.
+  const openaiApiKey = process.env.OPENAI_API_KEY;
+  const itemMatchAi =
+    openaiApiKey && process.env.STOCK_MATCH_AI !== "off" ? new OpenAiStockItemMatchAdapter(openaiApiKey, process.env.OPENAI_MODEL_TEXT ?? "gpt-4o-mini") : null;
 
   const recordInvoiceFinalizedForStock = new RecordInvoiceFinalizedForStockUseCase(stockMovementWrite, categoryRead, supplierRead);
   const reprocessMissingStockReviews = new ReprocessMissingStockReviewsUseCase(invoiceRead, reviewRepository, recordInvoiceFinalizedForStock);
@@ -84,13 +108,19 @@ export function createStockPurchaseReviewModule(
 
   const controller = new StockPurchaseReviewController(
     new ListStockPurchaseReviewsUseCase(reviewRepository),
-    new GetStockPurchaseReviewUseCase(reviewRepository),
-    new ResolveReviewLineUseCase(reviewRepository, stockCatalogWrite, learnedMapping, auditLog),
+    new GetStockPurchaseReviewUseCase(reviewRepository, categoryRead, packaging, invoiceRead),
+    new ResolveReviewLineUseCase(reviewRepository, stockCatalogWrite, learnedMapping, auditLog, locationRead, categoryRead, packaging),
     new DecideUnresolvedReviewUseCase(reviewRepository, auditLog),
     new SuggestLineMappingUseCase(reviewRepository, learnedMapping),
-    new ConfirmStockPurchaseReviewUseCase(reviewRepository, stockMovementWrite, invoiceRead, locationRead, auditLog),
+    new ConfirmStockPurchaseReviewUseCase(reviewRepository, stockMovementWrite, invoiceRead, locationRead, auditLog, categoryRead, stockCatalogWrite, stockSettings),
     new CancelStockPurchaseReviewUseCase(reviewRepository, auditLog),
     new CancelEmptyStockPurchaseReviewsUseCase(reviewRepository, auditLog),
+    new SuggestReviewMappingsUseCase(reviewRepository, learnedMapping, stockCatalogWrite, itemMatchAi, categoryRead, new SupabaseStockAiBudgetAdapter(createScopedQuery, aiDailyLimit()), packaging, auditLog, entryRules),
+    new RestoreStockPurchaseReviewUseCase(reviewRepository, auditLog),
+    new SavePurchasePresentationUseCase(presentations, stockCatalogWrite, learnedMapping, auditLog),
+    new ListPurchasePresentationsUseCase(presentations),
+    new EntryRulesUseCase(entryRules, auditLog),
+    new StockSettingsUseCase(stockSettings, locationRead, auditLog),
   );
 
   return {

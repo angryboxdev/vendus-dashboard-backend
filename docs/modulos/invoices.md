@@ -16,6 +16,11 @@ Implementado. F1 (task Financeiro/Stock v1.2) em produção desde 2026-10-14 (PR
 - [ramo financeiro] «Enviar para Stock»: sugestão (exceção da loja → fornecedor → categoria) e validação em criar/confirmar (422 `stock_decision_required`/`stock_reason_required`).
 - [ramo financeiro] Modos «Única | Por artigo | Por valores» (`line_detail_mode` simple|detailed|by_values) + `invoice_allocations`; linhas reais guardadas em todos os modos; «Guardar rascunho» (`POST /invoices/:id/draft`); `PUT /invoices/:id/allocations`; detalhe devolve `storedAmounts`.
 - [ramo financeiro] `GET /invoices/payables-summary` — Total a pagar | Em atraso sobre o saldo aberto do razão.
+- [produção 2026-10-24] Leitor inteligente: QR fiscal + layout Makro antes da IA no import, categoria sugerida por linha, documentos de cobrança AT/SS (`domain/services/reading/`, `domain/services/classification/`). Ver `.scratch/leitor-faturas/spec.md`.
+- [produção 2026-10-27, #149] Faturas de eletricidade (taxa de IVA na linha) lidas linha a linha sem IA (`RateLinesLayout`) e classificadas em Energia (regra de serviço). Ver README «Linhas com a taxa de IVA».
+- [produção 2026-10-25] Lote em segundo plano (E4, `keepDraftLines`), orçamento diário de IA por organização (`ai_usage_daily`, migração `20261112160000`, `AI_DAILY_LIMIT_PER_ORG`), ligar documento de cobrança a registo existente (`POST /invoices/:id/link-obligation`), etiqueta «Obrigação» na lista.
+- [produção 2026-10-25] Importar no Stock (F3c): `POST /invoices/import-for-stock`, `invoices.import_origin`; linhas já em Compras por rever ficam protegidas ao confirmar/guardar (`shared-stock-locked-lines.ts`).
+- [produção 2026-10-25] Rascunho de obrigação AT/SS (E3b-2): `POST /invoices/obligations`, `invoices.document_kind` + referência/entidade MB/período (migração `20261109100000`); sem IVA, linhas nem Stock; conta a pagar ao confirmar.
 
 ## Arquitetura
 - Código: `src/modules/invoices/` (domain, application, adapters); composição: `invoices.module.ts`; documentação detalhada: `src/modules/invoices/README.md`.
@@ -38,6 +43,7 @@ Importa portas/tipos de: [financial-base](financial-base.md), [fiscal-documents]
 - Frontend ainda não envia `Idempotency-Key`.
 
 ## Próximos trabalhos
+- 2026-10-26 (ramo `financeiro-faturas-recorrencias`): QR em vetor/várias páginas/vários QR; linhas da IA conferidas com o QR; fornecedor com NIF ≠ QR recusado; documento de pagamento → uma fatura por QR (`payment_group_id`, migração `20261130110000`); associação automática à recorrência ao lançar (ADR-0041).
 - Concluir F2 no frontend e integrar (ver docs/02_ESTADO_ATUAL.md).
 - Correr o backfill da identidade fiscal em produção (dry-run primeiro).
 

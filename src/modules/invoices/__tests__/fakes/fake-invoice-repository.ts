@@ -67,8 +67,23 @@ export class FakeInvoiceRepository implements InvoiceRepositoryPort {
     }
     return null;
   }
+  /** invoiceId → origem (a entidade não muda; os testes leem daqui). */
+  intakeSources = new Map<string, "email">();
+  async setIntakeSource(_organizationId: OrganizationId, invoiceId: string, source: "email"): Promise<void> {
+    this.intakeSources.set(invoiceId, source);
+  }
+
   async setFileHash(_organizationId: OrganizationId, invoiceId: string, sha256: string): Promise<void> {
     this.hashes.set(invoiceId, sha256);
+  }
+
+  /** invoiceId → grupo do documento de pagamento (a entidade não muda; os testes leem daqui). */
+  paymentGroups = new Map<string, string>();
+  async setPaymentGroup(_organizationId: OrganizationId, invoiceIds: string[], groupId: string): Promise<void> {
+    for (const id of invoiceIds) this.paymentGroups.set(id, groupId);
+  }
+  async findByPaymentGroup(_organizationId: OrganizationId, groupId: string): Promise<Invoice[]> {
+    return [...this.paymentGroups].filter(([, g]) => g === groupId).flatMap(([id]) => (this.store.has(id) ? [this.store.get(id)!] : []));
   }
 
   async delete(_organizationId: OrganizationId, id: string): Promise<void> {

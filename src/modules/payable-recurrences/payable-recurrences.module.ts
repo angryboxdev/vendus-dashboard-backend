@@ -1,3 +1,5 @@
+import type { GetRecurrenceForBankRulePort, ReopenOccurrenceFromBankPort, SettleOccurrenceFromBankPort, SettleRecurrenceFromBankPort } from "./domain/ports/in/bank-payment.ports.js";
+import { GetRecurrenceForBankRuleUseCase, ReopenOccurrenceFromBankUseCase, SettleOccurrenceFromBankUseCase, SettleRecurrenceFromBankUseCase } from "./application/use-cases/occurrence-bank-payment.use-cases.js";
 import type { Router } from "express";
 import { createScopedQuery } from "../../infra/scoped-db/scoped-query.js";
 
@@ -8,6 +10,7 @@ import { SupabaseInvoiceReadAdapter } from "./adapters/out/supabase-invoice-read
 import { SupabaseRecurrenceDocumentStorageAdapter } from "./adapters/out/supabase-document-storage.adapter.js";
 import { SupabaseBankMovementLinkReadAdapter } from "./adapters/out/supabase-bank-movement-link-read.adapter.js";
 import { SupabaseInvoiceAllocatedAmountReadAdapter } from "./adapters/out/supabase-invoice-allocated-amount-read.adapter.js";
+import { SupabaseEmployeeDirectoryReadAdapter } from "./adapters/out/supabase-employee-directory-read.adapter.js";
 
 // Use cases — recorrências
 import { CreateRecurrenceUseCase } from "./application/use-cases/create-recurrence.use-case.js";
@@ -17,6 +20,7 @@ import { ResumeRecurrenceUseCase } from "./application/use-cases/resume-recurren
 import { CloseRecurrenceUseCase } from "./application/use-cases/close-recurrence.use-case.js";
 import { ListRecurrencesUseCase } from "./application/use-cases/list-recurrences.use-case.js";
 import { GetRecurrenceUseCase } from "./application/use-cases/get-recurrence.use-case.js";
+import { ListRecurrenceEmployeesUseCase } from "./application/use-cases/list-recurrence-employees.use-case.js";
 
 // Use cases — ocorrências
 import { GenerateOccurrenceUseCase } from "./application/use-cases/generate-occurrence.use-case.js";
@@ -37,11 +41,29 @@ import { GetRecurrenceSummaryUseCase } from "./application/use-cases/get-summary
 import { GetMonthlySummaryUseCase } from "./application/use-cases/get-monthly-summary.use-case.js";
 import { ListOccurrencesForPeriodUseCase } from "./application/use-cases/list-occurrences-for-period.use-case.js";
 
+// Use cases — fatura ↔ recorrência
+import { LinkInvoiceToRecurrenceUseCase } from "./application/use-cases/link-invoice-to-recurrence.use-case.js";
+import { AutoLinkInvoiceUseCase } from "./application/use-cases/auto-link-invoice.use-case.js";
+import { GetInvoiceRecurrenceStatusUseCase } from "./application/use-cases/get-invoice-recurrence-status.use-case.js";
+import { UnlinkInvoiceFromOccurrenceUseCase } from "./application/use-cases/unlink-invoice-from-occurrence.use-case.js";
+import { ReleaseInvoiceLinksUseCase } from "./application/use-cases/release-invoice-links.use-case.js";
+import type { AutoLinkInvoicePort, ReleaseInvoiceLinksPort } from "./domain/ports/in/invoice-link.ports.js";
+
 // Adapter in
 import { createRecurrenceRouter } from "./adapters/in/recurrence.controller.js";
 
 export interface PayableRecurrencesModule {
   router: Router;
+  /** Para o módulo invoices (ligado em server.ts): associar uma fatura lançada. */
+  autoLinkInvoice: AutoLinkInvoicePort;
+  /** Para o módulo invoices: fatura apagada → desfaz associações não pagas. */
+  releaseInvoiceLinks: ReleaseInvoiceLinksPort;
+  /** Para o módulo bank-statements: movimento ligado a uma ocorrência → paga; desconciliado → reabre. */
+  settleOccurrenceFromBank: SettleOccurrenceFromBankPort;
+  reopenOccurrenceFromBank: ReopenOccurrenceFromBankPort;
+  /** Para o módulo bank-statements: «movimento recorrente» ligado a uma recorrência → paga a ocorrência do mês. */
+  settleRecurrenceFromBank: SettleRecurrenceFromBankPort;
+  getRecurrenceForBankRule: GetRecurrenceForBankRulePort;
 }
 
 /**
@@ -63,25 +85,33 @@ export function createPayableRecurrencesModule(): PayableRecurrencesModule {
   const documentStorage = new SupabaseRecurrenceDocumentStorageAdapter();
   const bankMovementLinkRead = new SupabaseBankMovementLinkReadAdapter(createScopedQuery);
   const invoiceAllocatedAmountRead = new SupabaseInvoiceAllocatedAmountReadAdapter(createScopedQuery);
+  const employeeDirectory = new SupabaseEmployeeDirectoryReadAdapter(createScopedQuery);
+
+  // Fatura ↔ recorrência
+  const linkInvoiceToOccurrence = new LinkInvoiceToOccurrenceUseCase(occurrenceRepo, invoiceRead);
+  const linkInvoiceToRecurrence = new LinkInvoiceToRecurrenceUseCase(recurrenceRepo, occurrenceRepo, linkInvoiceToOccurrence);
+  const autoLinkInvoice = new AutoLinkInvoiceUseCase(recurrenceRepo, occurrenceRepo, invoiceRead, linkInvoiceToRecurrence);
+  const releaseInvoiceLinks = new ReleaseInvoiceLinksUseCase(occurrenceRepo, invoiceRead);
 
   // Controller
   const router = createRecurrenceRouter({
     // Recorrências
-    createRecurrence: new CreateRecurrenceUseCase(recurrenceRepo),
-    updateRecurrence: new UpdateRecurrenceUseCase(recurrenceRepo),
+    createRecurrence: new CreateRecurrenceUseCase(recurrenceRepo, employeeDirectory),
+    updateRecurrence: new UpdateRecurrenceUseCase(recurrenceRepo, employeeDirectory),
     pauseRecurrence: new PauseRecurrenceUseCase(recurrenceRepo),
     resumeRecurrence: new ResumeRecurrenceUseCase(recurrenceRepo),
     closeRecurrence: new CloseRecurrenceUseCase(recurrenceRepo),
     listRecurrences: new ListRecurrencesUseCase(recurrenceRepo),
     getRecurrence: new GetRecurrenceUseCase(recurrenceRepo),
+    listRecurrenceEmployees: new ListRecurrenceEmployeesUseCase(employeeDirectory),
     // Ocorrências
     generateOccurrence: new GenerateOccurrenceUseCase(recurrenceRepo, occurrenceRepo),
-    listOccurrences: new ListOccurrencesUseCase(occurrenceRepo, bankMovementLinkRead, invoiceAllocatedAmountRead),
-    getOccurrence: new GetOccurrenceUseCase(occurrenceRepo, bankMovementLinkRead, invoiceAllocatedAmountRead),
-    linkInvoiceToOccurrence: new LinkInvoiceToOccurrenceUseCase(occurrenceRepo, invoiceRead),
+    listOccurrences: new ListOccurrencesUseCase(occurrenceRepo, bankMovementLinkRead, invoiceAllocatedAmountRead, invoiceRead),
+    getOccurrence: new GetOccurrenceUseCase(occurrenceRepo, bankMovementLinkRead, invoiceAllocatedAmountRead, invoiceRead),
+    linkInvoiceToOccurrence,
     markOccurrenceAsPaid: new MarkOccurrenceAsPaidUseCase(occurrenceRepo),
     cancelOccurrence: new CancelOccurrenceUseCase(occurrenceRepo),
-    getLinkedInvoiceIds: new GetLinkedInvoiceIdsUseCase(occurrenceRepo),
+    getLinkedInvoiceIds: new GetLinkedInvoiceIdsUseCase(occurrenceRepo, invoiceRead),
     // Batch
     generateBatch: new GenerateBatchOccurrencesUseCase(recurrenceRepo, occurrenceRepo),
     // Documentos
@@ -95,14 +125,27 @@ export function createPayableRecurrencesModule(): PayableRecurrencesModule {
       occurrenceRepo,
       bankMovementLinkRead,
       invoiceAllocatedAmountRead,
+      invoiceRead,
     ),
     listOccurrencesForPeriod: new ListOccurrencesForPeriodUseCase(
       recurrenceRepo,
       occurrenceRepo,
       bankMovementLinkRead,
       invoiceAllocatedAmountRead,
+      invoiceRead,
     ),
+    getInvoiceRecurrenceStatus: new GetInvoiceRecurrenceStatusUseCase(recurrenceRepo, occurrenceRepo, invoiceRead),
+    linkInvoiceToRecurrence,
+    unlinkInvoiceFromOccurrence: new UnlinkInvoiceFromOccurrenceUseCase(occurrenceRepo),
   });
 
-  return { router };
+  return {
+    router,
+    autoLinkInvoice,
+    releaseInvoiceLinks,
+    settleOccurrenceFromBank: new SettleOccurrenceFromBankUseCase(occurrenceRepo),
+    reopenOccurrenceFromBank: new ReopenOccurrenceFromBankUseCase(occurrenceRepo),
+    settleRecurrenceFromBank: new SettleRecurrenceFromBankUseCase(recurrenceRepo, occurrenceRepo, bankMovementLinkRead),
+    getRecurrenceForBankRule: new GetRecurrenceForBankRuleUseCase(recurrenceRepo),
+  };
 }

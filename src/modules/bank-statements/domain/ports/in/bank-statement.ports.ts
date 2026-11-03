@@ -7,6 +7,9 @@ import type {
   RiskLevel,
 } from "../../entities/bank-movement.js";
 import type { StatementSourceType, StatementStatus } from "../../entities/bank-statement-import.js";
+import type { MonthFigures } from "../../services/account-month-stats.service.js";
+import type { MovementKind } from "../../services/movement-normalizer.service.js";
+import type { StatementAccountHints, StatementAccountResolution } from "../out/statement-account-resolver.port.js";
 
 // ─── Import ───────────────────────────────────────────────────────────────────
 
@@ -33,9 +36,18 @@ export interface ImportBankStatementCommand {
   openingBalance: number; // cents
   closingBalance: number; // cents
   movements: ParsedMovement[];
+  /**
+   * V2 (F3): extrato reconhecido sem conta escolhida — o banco e a conta são encontrados pelo IBAN/nº
+   * ou criados automaticamente a partir destes dados.
+   */
+  autoAccount?: StatementAccountHints;
 }
 
 export interface ImportBankStatementResult {
+  /** Movimentos novos conciliados logo na importação por «movimentos recorrentes» (regras). */
+  autoClassifiedCount?: number;
+  /** V2 (F3): o que aconteceu ao banco/conta quando vieram do extrato (`autoAccount`). */
+  accountResolution?: StatementAccountResolution | null;
   id: string;
   bankAccountId: string | null;
   /** true when accountNumber matched a registered bank account automatically or via bankAccountId param */
@@ -108,6 +120,9 @@ export interface BankMovementDto {
   bookingDate: Date;
   valueDate: Date;
   description: string;
+  /** V2 (F4): descrição legível e tipo do movimento, por regras (`normalizeMovement`), calculados na leitura. */
+  normalizedDescription: string;
+  movementKind: MovementKind;
   amount: number;
   balanceAfter: number;
   currency: string;
@@ -129,6 +144,8 @@ export interface BankMovementDto {
   vatIncluded: boolean | null;
   entityLinks: EntityLinkDto[];
   reconciliationAmountDiff: number | null;
+  /** Regra («movimento recorrente») que o conciliou automaticamente; null = manual/nenhuma. */
+  classifiedByRuleId: string | null;
 }
 
 export interface BankStatementDetail extends BankStatementSummary {
@@ -191,7 +208,13 @@ export interface UnreconcileMovementPort {
 export interface ClassifyMovementCommand {
   organizationId: OrganizationId;
   movementId: string;
-  justificationType: JustificationType;
+  /**
+   * `justify` (omissão) = justificar/conciliar; `classify` = só classificar (categoria obrigatória, fica à
+   * espera da fatura); `clear` = remover a classificação e a conciliação.
+   */
+  mode?: "justify" | "classify" | "clear";
+  /** Obrigatório em `justify`. */
+  justificationType?: JustificationType;
   matchedEntityType?: MatchedEntityType;
   matchedEntityId?: string;
   riskLevel?: RiskLevel;
@@ -281,8 +304,26 @@ export interface RepeatJustificationSuggestion {
   vatIncluded: boolean | null;
 }
 
+/** Ocorrência de recorrência sem fatura (salário, renda, seguro…) que bate com o movimento (nome e valor). */
+export interface MonthlyOccurrenceMatchSuggestion {
+  movementId: string;
+  occurrenceId: string;
+  recurrenceName: string;
+  supplierName: string;
+  period: string; // YYYY-MM
+  amountCents: number; // valor previsto (real ?? estimado)
+  confidence: number;
+  supplierId: string | null;
+  costCenterGroupId: string | null;
+  costCenterCategoryId: string | null;
+  vatRate: number | null;
+  vatIncluded: boolean | null;
+}
+
 export interface MonthlySuggestions {
   entityMatches: MonthlyEntityMatchSuggestion[];
+  /** Recorrências sem fatura — conciliar deixa a ocorrência paga. */
+  occurrenceMatches: MonthlyOccurrenceMatchSuggestion[];
   repeatJustifications: RepeatJustificationSuggestion[];
 }
 
@@ -304,9 +345,23 @@ export interface CreateReconciliationRuleCommand {
   name: string;
   descriptionContains: string;
   movementType?: MovementType | null;
+  /** Conta de origem («movimento recorrente» criado a partir de um movimento); null/omitido = todas as contas. */
+  bankAccountId?: string | null;
+  /** Valor fixo (cêntimos) ± margem; null/omitido = qualquer valor. */
+  amountCents?: number | null;
+  amountToleranceCents?: number;
   costCenterGroupId?: string | null;
   costCenterCategoryId?: string | null;
+  supplierId?: string | null;
+  vatRate?: number | null;
+  vatIncluded?: boolean | null;
+  /** Recorrência sem fatura (renda, salário): cada movimento paga a ocorrência do mês. Exige «contrato_recorrencia» e conta. */
+  recurrenceId?: string | null;
+  /** Só classifica (categoria para a DRE); o movimento fica à espera da fatura. */
+  classifyOnly?: boolean;
   justificationType: JustificationType;
+  /** Aplica já aos movimentos intocados da conta (todos os meses importados). Só com bankAccountId. */
+  applyToExisting?: boolean;
   requiresDocument?: boolean;
   affectsDre?: boolean;
   affectsCashflow?: boolean;
@@ -319,8 +374,16 @@ export interface ReconciliationRuleDto {
   name: string;
   descriptionContains: string;
   movementType: MovementType | null;
+  bankAccountId: string | null;
+  amountCents: number | null;
+  amountToleranceCents: number;
   costCenterGroupId: string | null;
   costCenterCategoryId: string | null;
+  supplierId: string | null;
+  vatRate: number | null;
+  vatIncluded: boolean | null;
+  recurrenceId: string | null;
+  classifyOnly: boolean;
   justificationType: JustificationType;
   requiresDocument: boolean;
   affectsDre: boolean;
@@ -329,10 +392,45 @@ export interface ReconciliationRuleDto {
   riskLevel: RiskLevel;
   isActive: boolean;
   createdAt: Date;
+  /** Movimentos conciliados por esta regra (só na listagem). */
+  usage?: { movementsCount: number; lastBookingDate: string | null };
+}
+
+/** Resultado de criar/alterar uma regra: quantos movimentos já existentes ficaram conciliados por ela. */
+export interface ReconciliationRuleWriteResult extends ReconciliationRuleDto {
+  appliedCount: number;
 }
 
 export interface CreateReconciliationRulePort {
-  execute(command: CreateReconciliationRuleCommand): Promise<ReconciliationRuleDto>;
+  execute(command: CreateReconciliationRuleCommand): Promise<ReconciliationRuleWriteResult>;
+}
+
+// ─── Update rule ──────────────────────────────────────────────────────────────
+
+export interface UpdateReconciliationRuleCommand {
+  organizationId: OrganizationId;
+  id: string;
+  name?: string;
+  descriptionContains?: string;
+  /** null = deixa de ter valor fixo. */
+  amountCents?: number | null;
+  amountToleranceCents?: number;
+  costCenterGroupId?: string | null;
+  costCenterCategoryId?: string | null;
+  supplierId?: string | null;
+  vatRate?: number | null;
+  vatIncluded?: boolean | null;
+  /** null = deixa de estar ligada a uma recorrência. */
+  recurrenceId?: string | null;
+  classifyOnly?: boolean;
+  justificationType?: JustificationType;
+  isActive?: boolean;
+  /** Depois de alterar, aplica aos movimentos intocados da conta da regra. */
+  applyToExisting?: boolean;
+}
+
+export interface UpdateReconciliationRulePort {
+  execute(command: UpdateReconciliationRuleCommand): Promise<ReconciliationRuleWriteResult>;
 }
 
 // ─── List rules ───────────────────────────────────────────────────────────────
@@ -416,18 +514,25 @@ export interface LinkStatementToAccountPort {
 
 // ─── Account calendar ─────────────────────────────────────────────────────────
 
-export interface AccountMonthStat {
+/**
+ * Um mês da vista anual (task «Conciliação bancária V2»): vêm sempre os 12 meses. Estado do extrato e da
+ * conciliação independentes; fluxo de caixa pelos movimentos importados, não pela conciliação.
+ */
+export interface AccountMonthStat extends MonthFigures {
   year: number;
   month: number; // 1–12
-  totalMovements: number;
-  reconciledMovements: number;
-  /** Credits (vendas) resolvidos / total de créditos do mês. 100 quando não há créditos — hoje quase sempre 100%, pois os créditos ficam auto-resolvidos na importação (`conciliado_sem_fatura`). */
+  /** Há extrato mas não cobre o mês todo (os totais são só dos dias cobertos). */
+  partialPeriod: boolean;
+  /** @deprecated use `reconciledPercent` (dava 100 sem movimentos). Mantido para o frontend anterior durante o deploy. */
   salesReconciledPercent: number; // 0–100
-  /** Débitos (despesas) resolvidos / total de débitos do mês — o sinal real de trabalho pendente. 100 quando não há débitos. */
+  /** @deprecated use `reconciledPercent` (dava 100 sem movimentos). */
   expensesReconciledPercent: number; // 0–100
-  totalCreditCents: number; // soma dos créditos do mês ("entrou")
-  totalDebitCents: number; // soma dos débitos do mês ("saiu")
-  balanceCents: number; // totalCreditCents - totalDebitCents
+  /** @deprecated = `inflowCents`. */
+  totalCreditCents: number;
+  /** @deprecated = `outflowCents`. */
+  totalDebitCents: number;
+  /** @deprecated = `netCents`. */
+  balanceCents: number;
 }
 
 export interface GetAccountCalendarQuery {
@@ -473,6 +578,10 @@ export interface MovementCandidate {
   openBalanceCents: number;  // unpaid balance = total - sum of existing allocations
   date: string;              // best available date (paid_at ?? due_date ?? invoice_date)
   confidence: number;
+  /** Fornecedor aprendido ou nome do fornecedor na descrição do movimento. */
+  nameMatched: boolean;
+  /** Total ou saldo em aberto a ≤ 1 € do movimento. */
+  amountMatched: boolean;
 }
 
 export interface FindMovementCandidatesQuery {
@@ -585,6 +694,8 @@ export interface GroupedSettlementCombinationDto {
   netTotalCents: number;
   /** Always true — only true 0-cent-difference combinations are ever surfaced (see matcher service doc comment). */
   isExactMatch: true;
+  /** Presente quando a combinação é um documento de pagamento com várias faturas (ex.: águas + resíduos, emitentes diferentes). */
+  paymentGroupId?: string;
 }
 
 export interface GetGroupedSettlementSuggestionsQuery {

@@ -6,7 +6,7 @@
 Nem toda fatura de mercadoria muda o stock automaticamente — hoje, mesmo uma fatura da Makro paga pela conta da empresa não gera nenhum inventário nem pendência: o stock só muda por ajuste manual ou pelo consumo calculado a partir das vendas. Este módulo cria a ponte que faltava: quando uma fatura é lançada, o sistema decide (de forma auditável, nunca sozinho) se ela deve gerar uma "Compra por rever"; um gestor de St
 
 ## Estado atual
-Implementado (Compras por rever). F2 §2.1 (sugestão de envio) no ramo `financeiro`. F3 da task v1.2 por iniciar.
+Implementado (Compras por rever). F2 §2.1 em produção. F3a: linhas com IVA/referência/categoria, custo pelo líquido, três conferências (documento bloqueia, categorias = pendência), divisão por lojas, «Excluída — não afeta Stock». **F3a em produção** (#112). **F3b em produção** (#113 / #86, #87) (migração `20261111150000_stock_review_suggestions`): conciliação proposta (histórico → nome → IA, fator pela embalagem), fila ativa/histórico com valor e progresso, retirar/repor. **F3c em produção** (#115 / #89) (migração `20261112150000_stock_import_origin`): «Importar fatura» no Stock (mesmo leitor/QR e duplicados; já movimentada → bloqueia), revisão pendente do Financeiro, entrada antecipada só com validação mínima.
 
 **Funcionalidades relevantes** (`[ramo financeiro]` = commits locais/ramo não integrado em `main`):
 - Revisão de stock criada a partir de faturas finalizadas (gancho fire-and-forget de `invoices`), idempotente por fatura.
@@ -28,4 +28,5 @@ Importa portas/tipos de: [financial-base](financial-base.md), [invoices](invoice
 - Faturas sem linhas não geram revisão (até à F2 o modo «Única» não guardava linhas).
 
 ## Próximos trabalhos
-- F3: linhas reais (associar/criar artigo/«Não é item de stock»), fila com estados, retirar de Compras por rever, importação no Stock com pendência financeira.
+- [produção 2026-10-25] Embalagem de compra (saco de 2,5 kg, fatura em kg ou em sacos, mínimo/incremento), pré-visualização por linha e encomenda em embalagens inteiras no Abastecimento (migração `20261113100000_supplier_purchase_presentations`).
+- Linhas manuais quando a leitura falha (hoje: 422 e nova tentativa, ou lançar pelo Financeiro); NC devolução física vs. correção de preço.

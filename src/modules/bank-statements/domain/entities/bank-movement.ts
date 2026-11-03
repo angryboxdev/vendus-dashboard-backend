@@ -104,6 +104,8 @@ interface BankMovementProps {
   vatIncluded: boolean | null;  // true = amount includes VAT — null = not applicable
   // Multi-entity reconciliation
   reconciliationAmountDiff: number | null; // cents: movement.amount - sum(entity_links.amount). null = not applicable
+  /** Regra («movimento recorrente») que classificou o movimento automaticamente; null = classificação manual ou nenhuma. */
+  classifiedByRuleId?: string | null;
 }
 
 export class BankMovement {
@@ -135,6 +137,7 @@ export class BankMovement {
   readonly vatRate: number | null;
   readonly vatIncluded: boolean | null;
   readonly reconciliationAmountDiff: number | null;
+  readonly classifiedByRuleId: string | null;
 
   /** Tolerance for considering a multi-entity reconciliation as fully matched (1€). */
   static readonly PARTIAL_TOLERANCE_CENTS = 100;
@@ -168,10 +171,23 @@ export class BankMovement {
     this.vatRate = props.vatRate;
     this.vatIncluded = props.vatIncluded;
     this.reconciliationAmountDiff = props.reconciliationAmountDiff;
+    this.classifiedByRuleId = props.classifiedByRuleId ?? null;
   }
 
   get isResolved(): boolean {
     return RESOLVED_STATUSES.has(this.reconciliationStatus);
+  }
+
+  /**
+   * true enquanto ninguém mexeu no movimento: débito por justificar ou crédito aceite automaticamente,
+   * sem justificação nem regra. Só estes recebem regras — nunca se sobrepõe uma classificação manual,
+   * uma conciliação com fatura, uma sugestão ou um «sem justificativa» escolhido pelo utilizador.
+   */
+  get isUntouched(): boolean {
+    if (this.justificationType !== null || this.classifiedByRuleId !== null || this.matchedEntityType !== null) return false;
+    return this.movementType === "debit"
+      ? this.reconciliationStatus === "saida_nao_justificada"
+      : this.reconciliationStatus === "conciliado_sem_fatura";
   }
 
   /**
@@ -266,7 +282,101 @@ export class BankMovement {
       supplierId: opts.supplierId ?? this.supplierId,
       vatRate: opts.vatRate ?? this.vatRate,
       vatIncluded: opts.vatIncluded ?? this.vatIncluded,
+      classifiedByRuleId: null,
     });
+  }
+
+  /** Tem categoria (centro de custo) — conta na rubrica certa da DRE, conciliado ou não. */
+  get hasClassification(): boolean {
+    return this.costCenterCategoryId !== null || this.costCenterGroupId !== null;
+  }
+
+  /**
+   * Só classifica (decisão do utilizador, 2026-10-29): categoria, fornecedor e IVA para a DRE, sem conciliar —
+   * fica «Classificado · aguarda fatura» (`pendente_de_documento`, não conta como conciliado) até ser
+   * ligado ao documento. Tira qualquer justificação ou ligação anterior.
+   */
+  classifyOnly(opts: {
+    costCenterGroupId: string | null;
+    costCenterCategoryId: string | null;
+    supplierId?: string | null;
+    vatRate?: number | null;
+    vatIncluded?: boolean | null;
+    notes?: string;
+  }): BankMovement {
+    return new BankMovement({
+      ...this.toProps(),
+      reconciliationStatus: "pendente_de_documento",
+      justificationType: null,
+      matchedEntityType: null,
+      matchedEntityId: null,
+      requiresDocument: true,
+      confidenceScore: null,
+      reconciliationAmountDiff: null,
+      costCenterGroupId: opts.costCenterGroupId,
+      costCenterCategoryId: opts.costCenterCategoryId,
+      supplierId: opts.supplierId === undefined ? this.supplierId : opts.supplierId,
+      vatRate: opts.vatRate === undefined ? this.vatRate : opts.vatRate,
+      vatIncluded: opts.vatIncluded === undefined ? this.vatIncluded : opts.vatIncluded,
+      notes: opts.notes ?? this.notes,
+      classifiedByRuleId: null,
+      updatedAt: new Date(),
+    });
+  }
+
+  /** Remove a classificação e a conciliação: volta a «por justificar» (saída) ou aceite (entrada), sem categoria. */
+  clearClassification(): BankMovement {
+    return new BankMovement({
+      ...this.unreconcile().toProps(),
+      reconciliationStatus: this.movementType === "debit" ? "saida_nao_justificada" : "conciliado_sem_fatura",
+      requiresDocument: false,
+      costCenterGroupId: null,
+      costCenterCategoryId: null,
+      supplierId: null,
+      vatRate: null,
+      vatIncluded: null,
+    });
+  }
+
+  /** Classificação automática por um «movimento recorrente» (regra); fica registada a regra para se poder anular. */
+  classifyByRule(rule: {
+    id: string;
+    /** A regra só classifica: o movimento fica à espera da fatura. */
+    classifyOnly?: boolean;
+    justificationType: JustificationType;
+    riskLevel: RiskLevel;
+    costCenterGroupId: string | null;
+    costCenterCategoryId: string | null;
+    supplierId: string | null;
+    vatRate: number | null;
+    vatIncluded: boolean | null;
+  }, occurrenceId?: string): BankMovement {
+    if (rule.classifyOnly) {
+      const only = this.classifyOnly({
+        costCenterGroupId: rule.costCenterGroupId,
+        costCenterCategoryId: rule.costCenterCategoryId,
+        supplierId: rule.supplierId,
+        vatRate: rule.vatRate,
+        vatIncluded: rule.vatIncluded,
+      });
+      return new BankMovement({ ...only.toProps(), riskLevel: rule.riskLevel, classifiedByRuleId: rule.id });
+    }
+    const classified = this.classify({
+      justificationType: rule.justificationType,
+      riskLevel: rule.riskLevel,
+      ...(occurrenceId !== undefined && { matchedEntityType: "recurrence_occurrence" as const, matchedEntityId: occurrenceId }),
+      ...(rule.costCenterGroupId !== null && { costCenterGroupId: rule.costCenterGroupId }),
+      ...(rule.costCenterCategoryId !== null && { costCenterCategoryId: rule.costCenterCategoryId }),
+      ...(rule.supplierId !== null && { supplierId: rule.supplierId }),
+      ...(rule.vatRate !== null && { vatRate: rule.vatRate }),
+      ...(rule.vatIncluded !== null && { vatIncluded: rule.vatIncluded }),
+    });
+    return new BankMovement({ ...classified.toProps(), classifiedByRuleId: rule.id });
+  }
+
+  /** A regra deixou de existir: a classificação mantém-se, só se perde a ligação. */
+  detachRule(): BankMovement {
+    return new BankMovement({ ...this.toProps(), classifiedByRuleId: null });
   }
 
   /**
@@ -295,6 +405,13 @@ export class BankMovement {
     const isPartial = Math.abs(amountDiff) > BankMovement.PARTIAL_TOLERANCE_CENTS;
     return new BankMovement({
       ...this.toProps(),
+      // Valem a categoria e o IVA real dos documentos (decisão do utilizador): a classificação própria sai,
+      // senão a DRE continuaria a usá-la antes da fatura.
+      costCenterGroupId: null,
+      costCenterCategoryId: null,
+      supplierId: null,
+      vatRate: null,
+      vatIncluded: null,
       reconciliationStatus: isPartial ? "conciliado_parcial" : "conciliado_com_fatura",
       justificationType: "fatura",
       matchedEntityType: null,
@@ -303,6 +420,7 @@ export class BankMovement {
       requiresDocument: true,
       confidenceScore: null,
       reconciliationAmountDiff: isPartial ? amountDiff : null,
+      classifiedByRuleId: null,
       updatedAt: new Date(),
     });
   }
@@ -319,6 +437,7 @@ export class BankMovement {
       riskLevel: "low",
       requiresDocument: false,
       notes: reason.trim(),
+      classifiedByRuleId: null,
       updatedAt: new Date(),
     });
   }
@@ -327,17 +446,26 @@ export class BankMovement {
    * Cancels the reconciliation, resetting the movement to its default unclassified state.
    */
   unreconcile(): BankMovement {
-    const resetStatus: ReconciliationStatus =
-      this.movementType === "debit" ? "saida_nao_justificada" : "conciliado_sem_fatura";
+    // Uma saída classificada à mão volta a «Classificado · aguarda fatura» (a DRE não perde a rubrica); a
+    // classificação de uma regra sai toda (o movimento fica intocado e a regra pode voltar a aplicar-se).
+    const byRule = this.classifiedByRuleId !== null;
+    const classified = this.movementType === "debit" && this.hasClassification && !byRule;
+    const resetStatus: ReconciliationStatus = classified
+      ? "pendente_de_documento"
+      : this.movementType === "debit"
+        ? "saida_nao_justificada"
+        : "conciliado_sem_fatura";
     return new BankMovement({
       ...this.toProps(),
       reconciliationStatus: resetStatus,
       justificationType: null,
       matchedEntityType: null,
       matchedEntityId: null,
-      requiresDocument: false,
+      requiresDocument: classified,
+      ...(byRule && { costCenterGroupId: null, costCenterCategoryId: null, supplierId: null, vatRate: null, vatIncluded: null }),
       confidenceScore: null,
       reconciliationAmountDiff: null,
+      classifiedByRuleId: null,
       updatedAt: new Date(),
     });
   }
@@ -372,6 +500,7 @@ export class BankMovement {
       vatRate: this.vatRate,
       vatIncluded: this.vatIncluded,
       reconciliationAmountDiff: this.reconciliationAmountDiff,
+      classifiedByRuleId: this.classifiedByRuleId,
     };
   }
 }

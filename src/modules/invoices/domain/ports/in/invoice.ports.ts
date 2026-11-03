@@ -1,4 +1,5 @@
 import type { OrganizationId } from "../../../../../kernel/organization-id.js";
+import type { LineReadingMeta } from "../../entities/ai-extraction-result.js";
 import type {
   InvoiceStatus,
   InvoiceLineType,
@@ -91,6 +92,14 @@ export interface InvoiceDTO {
   /** Módulo Stock (Compra por rever) — `null` = automático (categoria/fornecedor decidem, nunca o Centro de Custo). */
   stockReviewOverride: StockReviewOverride;
   stockReviewOverrideReason: string | null;
+  /** E3b-2: obrigação (Finanças/Segurança Social) — null = fatura de compra. */
+  obligation: { kind: "tax_obligation" | "contribution_obligation"; paymentReference: string | null; mbEntity: string | null; period: string | null } | null;
+  /** F3c: `stock` = importada no Stock; enquanto rascunho, «Aguardando lançamento no Financeiro». */
+  importOrigin: "stock" | null;
+  /** Faturas por email: `email` = recebida por email (selo «Email» na lista e na revisão). */
+  intakeSource: "email" | null;
+  /** Documento de pagamento com várias faturas fiscais (ex.: águas + resíduos) — as do mesmo documento partilham o id. */
+  paymentGroupId: string | null;
   createdAt: string;
   updatedAt: string;
   /** Versão atual — enviar como `expectedVersion` ao editar/confirmar (409 `version_conflict` se mudou). */
@@ -150,6 +159,25 @@ export interface AiExtractedLineDTO {
   /** Desconto comercial da linha: % (10 = 10%) ou valor em cêntimos. */
   discountPct?: number | null;
   discountAmount?: number | null;
+  /** Leitor determinístico (E3): código do artigo, página, tipo, IVA do fornecedor, promoção, depósito→artigo. */
+  meta?: LineReadingMeta;
+  /** Categoria sugerida para a linha (subcategoria do catálogo da organização) — sugestão, nunca aplicada sem revisão. */
+  suggestedCostCenterCategoryId?: string | null;
+  classificationSource?: "line_kind" | "history_code" | "history_description" | "keyword" | "ai" | "supplier_default" | "recurrence" | "none";
+  classificationEvidence?: string;
+  /** Histórico em conflito: decisão humana. */
+  classificationConflict?: boolean;
+}
+
+/** Como foi lido o documento importado (E3). */
+export interface ImportReadingDTO {
+  source: "deterministic" | "ai";
+  layout: string | null;
+  qrRead: boolean;
+  status: "ready" | "needs_attention" | "unsupported";
+  issues: { code: string; blocking: boolean; detail: string }[];
+  aiCalls: number;
+  ms: number;
 }
 
 export interface InvoiceImportResultDTO {
@@ -164,6 +192,12 @@ export interface InvoiceImportResultDTO {
   reused?: "same_file" | "same_fiscal_identity";
   /** Identidade fiscal do documento extraído (avisos na revisão). */
   fiscal?: { kind: string; existingInvoiceId?: string | null; identityId?: string; candidates?: { invoiceId: string | null; seriesNumber: string }[]; missing?: string[] };
+  /** Leitor usado (QR + texto do PDF, ou IA) e problemas encontrados (E3). */
+  reading?: ImportReadingDTO;
+  /** E3b: logótipo encontrado na fatura para um fornecedor ainda sem logótipo — só é usado se a pessoa confirmar. */
+  logoSuggestion?: { url: string; width: number; height: number };
+  /** Documento de pagamento com várias faturas fiscais: os outros rascunhos criados do mesmo PDF (um por QR), para rever a seguir. */
+  siblings?: InvoiceImportResultDTO[];
 }
 
 export interface InvoiceAlertsDTO {
@@ -203,6 +237,8 @@ export interface CreateInvoiceLineCommand {
   grossCentsPrinted?: number | null;
   /** Desconto comercial da linha: % (value = 10 → 10%) ou € (value em cêntimos). */
   discount?: AmountDiscountCommand | null;
+  /** Metadados do leitor determinístico (E3), guardados com a linha. */
+  reading?: LineReadingMeta | null;
 }
 
 export type FinancialModeName = "single" | "by_item" | "by_values";
@@ -446,6 +482,8 @@ export interface ConfirmImportedInvoiceCommand {
   notADuplicate?: boolean;
   /** Completar o documento que já existe só no Stock (identidade fiscal indicada). */
   completeStockIdentityId?: string;
+  /** F3c: a pessoa aceitou descartar a revisão de Stock por aplicar ao mudar as linhas. */
+  confirmRemoveStockReview?: boolean;
   amounts?: DocumentAmountsCommand;
   /** F2 §2.2: modo financeiro; omitido = «Por artigo» se houver linhas, senão «Única». */
   financialMode?: FinancialModeName;
@@ -470,6 +508,15 @@ export interface AddInvoiceLineCommand {
   affectsProfitability?: boolean;
   /** Loja a que este custo é alocado (spec B2 D4) — opcional; ausente/null = custo da organização. */
   locationId?: string | null;
+  /** Fatura em Compras por rever por aplicar: confirma descartar essa revisão (ver `UpdateInvoiceCommand.confirmRemoveStockReview`). */
+  confirmRemoveStockReview?: boolean;
+  actor?: string;
+}
+
+/** Ver `AddInvoiceLineCommand.confirmRemoveStockReview` — mesma semântica ao apagar uma linha. */
+export interface DeleteInvoiceLineOptions {
+  confirmRemoveStockReview?: boolean;
+  actor?: string;
 }
 
 // ── Input ports ───────────────────────────────────────────────────────────────
@@ -571,7 +618,7 @@ export interface UpdateInvoiceLinePort {
 }
 
 export interface DeleteInvoiceLinePort {
-  execute(organizationId: OrganizationId, invoiceId: string, lineId: string): Promise<void>;
+  execute(organizationId: OrganizationId, invoiceId: string, lineId: string, options?: DeleteInvoiceLineOptions): Promise<void>;
 }
 
 export interface SetInvoiceLineDeductibilityOverrideCommand {
@@ -585,4 +632,29 @@ export interface SetInvoiceLineDeductibilityOverrideCommand {
 
 export interface SetInvoiceLineDeductibilityOverridePort {
   execute(command: SetInvoiceLineDeductibilityOverrideCommand): Promise<InvoiceLineDTO>;
+}
+
+// ── F3c: importar a fatura diretamente no Stock ───────────────────────────
+
+export interface ImportInvoiceForStockCommand {
+  organizationId: OrganizationId;
+  fileBuffer: Buffer;
+  filename: string;
+  mimeType: string;
+  /** A fatura já está lançada no Financeiro sem ir ao Stock: a pessoa escolheu encaminhá-la. */
+  routeExisting?: boolean;
+  actor: string;
+}
+
+export interface ImportInvoiceForStockResultDTO {
+  /** `created` = rascunho novo (aguarda o Financeiro); `routed` = fatura já lançada enviada para o Stock. */
+  kind: "created" | "routed";
+  invoiceId: string;
+  reviewId: string | null;
+  validationIssues: string[];
+  reading: ImportReadingDTO | null;
+}
+
+export interface ImportInvoiceForStockPort {
+  execute(command: ImportInvoiceForStockCommand): Promise<ImportInvoiceForStockResultDTO>;
 }

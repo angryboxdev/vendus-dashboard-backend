@@ -5,7 +5,13 @@ import type { StockCatalogWritePort } from "../../domain/ports/out/stock-catalog
 import type { StockReviewLearnedMappingPort } from "../../domain/ports/out/stock-review-learned-mapping.port.js";
 import type { StockReviewAuditLogPort } from "../../domain/ports/out/stock-review-audit-log.port.js";
 import { validateConversion } from "../../domain/services/unit-conversion.service.js";
-import { toStockPurchaseReviewDTO, normalizeDescription } from "./shared.js";
+import type { LocationReadPort } from "../../domain/ports/out/location-read.port.js";
+import type { CostCenterCategoryReadPort } from "../../domain/ports/out/cost-center-category-read.port.js";
+import { conferenceFor, toStockPurchaseReviewDTO, normalizeDescription , withCategoryLabels } from "./shared.js";
+import { PurchasePresentation } from "../../domain/entities/purchase-presentation.js";
+import type { StockReviewLine } from "../../domain/entities/stock-review-line.js";
+import { unitFactor } from "../../domain/services/presentation-conversion.service.js";
+import { withPackaging, type PackagingDeps } from "./shared-packaging.js";
 
 export class ResolveReviewLineUseCase implements ResolveReviewLinePort {
   constructor(
@@ -13,6 +19,11 @@ export class ResolveReviewLineUseCase implements ResolveReviewLinePort {
     private readonly stockCatalogWrite: StockCatalogWritePort,
     private readonly learnedMapping: StockReviewLearnedMappingPort,
     private readonly auditLog: StockReviewAuditLogPort,
+    /** F3a: valida as lojas da divisão (ativas na organização). */
+    private readonly locationRead?: LocationReadPort,
+    private readonly categoryRead?: CostCenterCategoryReadPort,
+    /** Embalagem de compra de cada linha (opcional nos testes antigos). */
+    private readonly packaging?: PackagingDeps,
   ) {}
 
   async execute(command: ResolveReviewLineCommand): Promise<StockPurchaseReviewDTO> {
@@ -30,7 +41,7 @@ export class ResolveReviewLineUseCase implements ResolveReviewLinePort {
       if (p.decisionSupplierId) {
         await this.learnedMapping.learn(command.organizationId, {
           supplierId: p.decisionSupplierId,
-          supplierReference: null,
+          supplierReference: line.supplierItemCode,
           normalizedDescription: normalizeDescription(resolvedLine.toProps().description),
           resolutionType: "no_stock_effect",
         });
@@ -57,12 +68,20 @@ export class ResolveReviewLineUseCase implements ResolveReviewLinePort {
         baseUnit = item.baseUnit;
       }
 
+      const splits = command.locationSplits && command.locationSplits.length > 0 ? command.locationSplits : null;
+      if (splits && this.locationRead) {
+        const active = new Set((await this.locationRead.listActive(command.organizationId)).map((l) => l.id));
+        const unknown = splits.find((sp) => !active.has(sp.locationId));
+        if (unknown) throw new InvalidReviewLineResolutionError(`a loja "${unknown.locationId}" não existe ou está inativa`);
+      }
+
       const conversionCheck = validateConversion(line.toProps().purchaseUnit, baseUnit);
       resolvedLine = line.resolveToStockItem(
         {
           stockItemId,
           conversionFactor,
           ...(command.locationId !== undefined && { locationId: command.locationId }),
+          ...(splits && { locationSplits: splits }),
           isItemActive: true,
           flaggedSuspiciousConversion: conversionCheck.flagged,
           flagReason: conversionCheck.reason,
@@ -75,7 +94,7 @@ export class ResolveReviewLineUseCase implements ResolveReviewLinePort {
       if (p.decisionSupplierId && command.resolution === "existing_item") {
         await this.learnedMapping.learn(command.organizationId, {
           supplierId: p.decisionSupplierId,
-          supplierReference: null,
+          supplierReference: line.supplierItemCode,
           normalizedDescription: normalizeDescription(resolvedLine.toProps().description),
           resolutionType: "existing_item",
           stockItemId,
@@ -86,6 +105,7 @@ export class ResolveReviewLineUseCase implements ResolveReviewLinePort {
     }
 
     await this.repository.saveLine(command.organizationId, resolvedLine);
+    await this.followHumanCorrection(command, review.toProps().decisionSupplierId, line, resolvedLine);
 
     const updatedLines = lines.map((l) => (l.id === resolvedLine.id ? resolvedLine : l));
     const allResolved = updatedLines.every((l) => l.resolutionType !== "unresolved");
@@ -104,6 +124,48 @@ export class ResolveReviewLineUseCase implements ResolveReviewLinePort {
       after: resolvedLine.toProps(),
     });
 
-    return toStockPurchaseReviewDTO(updatedReview, updatedLines);
+    const conference = this.categoryRead ? await conferenceFor(command.organizationId, updatedReview, updatedLines, this.categoryRead) : undefined;
+    return withCategoryLabels(command.organizationId, await withPackaging(command.organizationId, toStockPurchaseReviewDTO(updatedReview, updatedLines, conference), this.packaging), this.categoryRead);
+  }
+
+  /**
+   * Correção humana prevalece nas próximas faturas: a embalagem confirmada para esta linha segue o
+   * artigo escolhido (versão nova, mesma embalagem) ou é desativada se a linha deixou de ser stock.
+   * Nunca mexe no passado (as versões anteriores ficam).
+   */
+  private async followHumanCorrection(command: ResolveReviewLineCommand, supplierId: string | null, line: StockReviewLine, resolved: StockReviewLine): Promise<void> {
+    if (!this.packaging || !supplierId) return;
+    const key = PurchasePresentation.matchKey(line.supplierItemCode, normalizeDescription(line.description));
+    const active = await this.packaging.presentations.findActive(command.organizationId, supplierId, key);
+    if (!active) return;
+    const r = resolved.toProps();
+    if (r.resolutionType === "no_stock_effect") {
+      await this.packaging.presentations.supersede(command.organizationId, active);
+      return;
+    }
+    if (!r.stockItemId || r.stockItemId === active.stockItemId) return;
+    const item = await this.packaging.catalog.findById(command.organizationId, r.stockItemId);
+    const a = active.toProps();
+    if (!item || unitFactor(a.contentUnit, item.baseUnit) === null) {
+      await this.packaging.presentations.supersede(command.organizationId, active);
+      return;
+    }
+    const next = PurchasePresentation.create({
+      organizationId: a.organizationId,
+      supplierId: a.supplierId,
+      supplierReference: a.supplierReference,
+      description: a.description,
+      stockItemId: item.id,
+      packageUnit: a.packageUnit,
+      contentQuantity: a.contentQuantity,
+      contentUnit: a.contentUnit,
+      invoicedBy: a.invoicedBy,
+      minOrderPackages: a.minOrderPackages,
+      orderIncrementPackages: a.orderIncrementPackages,
+      source: "user",
+      confidence: 1,
+      createdBy: command.actor,
+    });
+    await this.packaging.presentations.replaceActive(command.organizationId, key, next, active);
   }
 }

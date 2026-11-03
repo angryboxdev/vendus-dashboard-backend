@@ -35,6 +35,12 @@ export class RecordInvoiceFinalizedForStockUseCase implements RecordInvoiceFinal
     if (command.lines.length === 0) {
       return;
     }
+    // Nota de crédito / devolução (valores negativos): não é uma compra. Não gera revisão, movimento
+    // nem observação de preço (task V5 §4.3) — a retificação do Stock faz-se ligada ao documento
+    // original. Antes falhava em silêncio na base (quantidade > 0) e a varredura repetia para sempre.
+    if ((command.totalWithVat ?? 0) < 0 || command.lines.some((l) => l.quantity <= 0 || l.totalWithVat < 0)) {
+      return;
+    }
 
     const categoryIds = [...new Set(command.lines.map((l) => l.costCenterCategoryId).filter((id): id is string => id !== null))];
     const categoryPolicies = await Promise.all(
@@ -46,14 +52,20 @@ export class RecordInvoiceFinalizedForStockUseCase implements RecordInvoiceFinal
       ? (await this.supplierRead.getDefaultStockPolicy(command.organizationId, command.supplierId)) ?? "inherit"
       : "inherit";
 
-    const decision = decideStockReview({
-      override: command.override,
-      overrideReason: command.overrideReason,
-      lineCategoryPolicies,
-      supplierDefaultPolicy,
-    });
+    // F3c: importada diretamente no Stock → a pessoa já decidiu que é para o Stock.
+    const decision =
+      command.origin === "stock"
+        ? ({ outcome: "create", source: "override", policyUsed: "stock_import" } as const)
+        : decideStockReview({
+            override: command.override,
+            overrideReason: command.overrideReason,
+            lineCategoryPolicies,
+            supplierDefaultPolicy,
+          });
 
     if (decision.outcome === "skip") {
+      // O documento pode já ter revisão nascida no Stock: o lançamento no Financeiro tem de acabar a pendência.
+      if (command.origin !== "stock") await this.stockMovementWrite.finishFinancePending?.(command.organizationId, command.invoiceId);
       return;
     }
 
@@ -85,6 +97,10 @@ export class RecordInvoiceFinalizedForStockUseCase implements RecordInvoiceFinal
       supplierName: command.supplierName,
       invoiceNumber: command.invoiceNumber,
       invoiceDate: command.invoiceDate,
+      invoiceNetCents: command.subtotalWithoutVat ?? null,
+      invoiceVatCents: command.totalVat ?? null,
+      invoiceTotalCents: command.totalWithVat ?? null,
+      origin: command.origin ?? "finance",
       lines: command.lines.map((l) => ({
         invoiceLineId: l.id,
         description: l.description,
@@ -92,6 +108,10 @@ export class RecordInvoiceFinalizedForStockUseCase implements RecordInvoiceFinal
         purchaseUnit: l.unit ?? "un",
         unitCostWithoutVat: l.unitCostWithoutVat,
         totalWithVat: l.totalWithVat,
+        vatAmount: l.vatAmount ?? null,
+        supplierItemCode: l.supplierItemCode ?? null,
+        costCenterCategoryId: l.costCenterCategoryId,
+        locationId: l.locationId,
       })),
     });
   }
