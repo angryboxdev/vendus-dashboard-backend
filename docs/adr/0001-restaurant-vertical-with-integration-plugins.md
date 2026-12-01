@@ -1,5 +1,7 @@
 # Restaurant vertical is the product; integrations are the only plugin axis
 
+> **Parcialmente substituída pela [ADR-0046](0046-nucleo-financeiro-generico-pacotes-por-ramo.md)** (2026-12-01): o financeiro passa a núcleo genérico + pacotes por ramo; o resto do produto mantém-se vertical.
+
 The multi-tenancy design forked between a restaurant-vertical back-office
 (core is allowed restaurant opinions) and a horizontal SMB back-office (core
 stays domain-neutral, verticals are packs). Decided: the restaurant vertical.
