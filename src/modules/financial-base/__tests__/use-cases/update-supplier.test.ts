@@ -4,7 +4,7 @@ import { mintOrganizationId } from "../../../../kernel/organization-id.js";
 import { CreateSupplierUseCase } from "../../application/use-cases/create-supplier.use-case.js";
 import { UpdateSupplierUseCase } from "../../application/use-cases/update-supplier.use-case.js";
 import { FakeSupplierRepository } from "../fakes/fake-supplier-repository.js";
-import { SupplierNotFoundError } from "../../domain/errors.js";
+import { SupplierNotFoundError, SupplierNifAlreadyExistsError } from "../../domain/errors.js";
 
 const ORG_ID = mintOrganizationId("org-test");
 
@@ -62,5 +62,16 @@ describe("UpdateSupplierUseCase", () => {
     await expect(
       update.execute({ organizationId: ORG_ID, id: "nao-existe", data: { name: "X" } }),
     ).rejects.toThrow(SupplierNotFoundError);
+  });
+
+  it("um NIF = um fornecedor: recusa mudar o NIF para o de outro fornecedor", async () => {
+    await create.execute({ organizationId: ORG_ID, name: "Makro", nif: "500123456" });
+    const other = await create.execute({ organizationId: ORG_ID, name: "Recheio" });
+    await expect(update.execute({ organizationId: ORG_ID, id: other.id, data: { nif: "500-123-456" } })).rejects.toThrow(SupplierNifAlreadyExistsError);
+  });
+
+  it("guardar o próprio fornecedor sem mudar o NIF não colide consigo mesmo", async () => {
+    const makro = await create.execute({ organizationId: ORG_ID, name: "Makro", nif: "500123456" });
+    await expect(update.execute({ organizationId: ORG_ID, id: makro.id, data: { nif: "500123456", name: "Makro PT" } })).resolves.toBeDefined();
   });
 });

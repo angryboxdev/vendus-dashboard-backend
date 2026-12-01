@@ -2,8 +2,8 @@ import type { OrganizationId } from "../../../../../kernel/organization-id.js";
 
 export interface InvoiceReconciliationWritePort {
   /**
-   * Marca a fatura como totalmente conciliada e, se ainda não estiver paga,
-   * marca-a como paga com a data do movimento bancário.
+   * Marca a fatura como totalmente conciliada. Na composição real, o decorador
+   * `InvoicePaymentCascadeWrite` paga-a pelo módulo invoices (data do movimento).
    */
   markReconciled(organizationId: OrganizationId, invoiceId: string, movementDate: Date, bankAccountId?: string | null): Promise<void>;
 

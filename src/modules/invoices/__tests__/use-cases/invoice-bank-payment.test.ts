@@ -51,6 +51,26 @@ describe("Pagamento de faturas pela conciliação bancária", () => {
     expect(occurrenceSync.calls.map((c) => c.invoiceId)).toEqual([inv.id]);
   });
 
+  it("nota de crédito conciliada → fica paga pelo banco, sem pagar contas a pagar nem ocorrências", async () => {
+    const nc = Invoice.create({
+      supplierName: "Fornecedor Exemplo",
+      invoiceNumber: "NC-001",
+      invoiceDate: new Date("2026-09-01"),
+      subtotalWithoutVat: -10000,
+      totalVat: -2300,
+      totalWithVat: -12300,
+      documentType: "credit_note",
+    });
+    await invoiceRepo.save(ORG_ID, nc);
+    await settle.execute({ organizationId: ORG_ID, invoiceId: nc.id, paidAt: "2026-09-10", bankAccountId: "acc-1", paidByThisReconciliation: true });
+
+    const saved = (await invoiceRepo.findById(ORG_ID, nc.id))!;
+    expect(saved.status).toBe("paid");
+    expect(saved.isPaidByBank).toBe(true);
+    expect(payableWrite.markedPaid).toEqual([]);
+    expect(occurrenceSync.calls).toEqual([]);
+  });
+
   it("anular a conciliação → volta a por pagar, com a conta a pagar e a ocorrência", async () => {
     const inv = makeInvoice();
     await invoiceRepo.save(ORG_ID, inv);

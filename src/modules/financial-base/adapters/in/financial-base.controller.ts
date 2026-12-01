@@ -10,6 +10,7 @@ import {
   CostCenterCategoryCodeAlreadyExistsError,
   InvalidFinancialTypeError,
   SupplierNotFoundError,
+  SupplierNifAlreadyExistsError,
 } from "../../domain/errors.js";
 import { FINANCIAL_TYPES, type FinancialType, type StockReviewPolicy } from "../../domain/entities/cost-center-category.js";
 import type { DefaultStockPolicy } from "../../domain/entities/supplier.js";
@@ -942,6 +943,10 @@ export class FinancialBaseController {
         });
         res.status(201).json(result);
       } catch (e) {
+        if (e instanceof SupplierNifAlreadyExistsError) {
+          res.status(409).json(nifConflictBody(e));
+          return;
+        }
         if (isSupplierInputError(e)) {
           res.status(400).json({ error: (e as Error).message });
           return;
@@ -999,6 +1004,10 @@ export class FinancialBaseController {
       } catch (e) {
         if (e instanceof SupplierNotFoundError) {
           res.status(404).json({ error: e.message });
+          return;
+        }
+        if (e instanceof SupplierNifAlreadyExistsError) {
+          res.status(409).json(nifConflictBody(e));
           return;
         }
         if (isSupplierInputError(e)) {
@@ -1124,4 +1133,9 @@ export class FinancialBaseController {
       }
     });
   }
+}
+
+/** 409 «NIF já existe»: o ecrã propõe abrir/usar o fornecedor existente em vez de criar outro. */
+function nifConflictBody(e: SupplierNifAlreadyExistsError) {
+  return { error: e.message, code: "supplier_nif_exists", existingSupplierId: e.existingSupplierId, existingSupplierName: e.existingSupplierName };
 }

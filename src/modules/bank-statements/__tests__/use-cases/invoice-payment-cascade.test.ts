@@ -69,10 +69,10 @@ describe("Conciliação → fatura paga em cadeia", () => {
     expect(payment.settled[0]!.paidByThisReconciliation).toBe(false);
   });
 
-  it("notas de crédito não pagam nada", async () => {
+  it("notas de crédito também passam pelo módulo de faturas (que não paga contas ligadas) — ADR-0047", async () => {
     invoiceRead.setcandidates(organizationId, [invoice({ documentType: "credit_note", totalWithVat: -1_000 })]);
     await write.markReconciled(organizationId, "inv-1", new Date("2026-09-10T00:00:00.000Z"), "acc-1");
-    expect(payment.settled).toEqual([]);
+    expect(payment.settled).toEqual([{ invoiceId: "inv-1", paidAt: "2026-09-10", bankAccountId: "acc-1", paidByThisReconciliation: true }]);
   });
 
   it("anulada ou parcial → reabre (o módulo de faturas só desfaz o que a conciliação pagou)", async () => {

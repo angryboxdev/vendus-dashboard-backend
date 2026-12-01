@@ -1,5 +1,6 @@
 import type { OrganizationId } from "../../../../kernel/organization-id.js";
 import type { ScopedQueryFactory } from "../../../../infra/scoped-db/scoped-query.js";
+import { SupplierNifAlreadyExistsError } from "../../domain/errors.js";
 import { Supplier, type DefaultStockPolicy, type FinancialMode, type SupplierStatus } from "../../domain/entities/supplier.js";
 import type {
   SupplierFilter,
@@ -65,7 +66,7 @@ export class SupabaseSupplierRepository implements SupplierRepositoryPort {
       created_at: supplier.createdAt.toISOString(),
       updated_at: supplier.updatedAt.toISOString(),
     });
-    if (error) throw new Error(error.message);
+    if (error) throw await this.nifConflict(organizationId, supplier, error);
   }
 
   async findById(organizationId: OrganizationId, id: string): Promise<Supplier | null> {
@@ -77,6 +78,27 @@ export class SupabaseSupplierRepository implements SupplierRepositoryPort {
     if (error) throw new Error(error.message);
     if (!data) return null;
     return toEntity(data as unknown as Record<string, unknown>);
+  }
+
+  async findByNif(organizationId: OrganizationId, nif: string): Promise<Supplier | null> {
+    const { data, error } = await this.scopedQuery(organizationId)
+      .table("suppliers")
+      .select("*")
+      .eq("nif", nif)
+      .limit(1)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) return null;
+    return toEntity(data as unknown as Record<string, unknown>);
+  }
+
+  /** Violação de `suppliers_org_nif_unique` (dois pedidos em simultâneo) → o mesmo erro de domínio. */
+  private async nifConflict(organizationId: OrganizationId, supplier: Supplier, error: { code?: string; message: string }): Promise<Error> {
+    if (error.code === "23505" && supplier.nif && error.message.includes("suppliers_org_nif_unique")) {
+      const existing = await this.findByNif(organizationId, supplier.nif);
+      if (existing) return new SupplierNifAlreadyExistsError(supplier.nif, existing.id, existing.name);
+    }
+    return new Error(error.message);
   }
 
   async findAll(organizationId: OrganizationId, filter?: SupplierFilter): Promise<Supplier[]> {
@@ -117,6 +139,6 @@ export class SupabaseSupplierRepository implements SupplierRepositoryPort {
         updated_at: supplier.updatedAt.toISOString(),
       })
       .eq("id", supplier.id);
-    if (error) throw new Error(error.message);
+    if (error) throw await this.nifConflict(organizationId, supplier, error);
   }
 }

@@ -9,7 +9,8 @@ import type { InvoiceSnapshot, InvoiceReadPort } from "../../domain/ports/out/in
  * `SupabaseClient`: recebe o `ScopedQueryFactory` no construtor (D2) e
  * constrói um helper escopado por chamada.
  */
-export class SupabaseInvoiceReadAdapter implements InvoiceReadPort {
+/** Só leitura — pagar a fatura passa pelo módulo invoices (`InvoicesInvoiceGatewayAdapter`). */
+export class SupabaseInvoiceReadAdapter implements Pick<InvoiceReadPort, "findById"> {
   constructor(private readonly scopedQuery: ScopedQueryFactory) {}
 
   async findById(organizationId: OrganizationId, id: string): Promise<InvoiceSnapshot | null> {
@@ -32,18 +33,5 @@ export class SupabaseInvoiceReadAdapter implements InvoiceReadPort {
       totalWithVat: row.total_with_vat as number,
       status: row.status as string,
     };
-  }
-
-  async markPaid(organizationId: OrganizationId, invoiceId: string, paidAt: Date): Promise<void> {
-    const { error } = await this.scopedQuery(organizationId)
-      .table("invoices")
-      .update({
-        status: "paid",
-        paid_at: paidAt.toISOString().slice(0, 10),
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", invoiceId)
-      .neq("status", "cancelled");
-    if (error) throw new Error(error.message);
   }
 }

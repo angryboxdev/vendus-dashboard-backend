@@ -84,17 +84,17 @@ import type { ListSuppliersPort } from "../financial-base/domain/ports/in/suppli
 export function createBankStatementsModule(
   bankAccountRead: BankAccountReadPort,
   listSuppliers: ListSuppliersPort,
-  resolveStatementAccount?: ResolveStatementAccountPort,
+  resolveStatementAccount: ResolveStatementAccountPort | undefined,
   /** Portas do módulo payable-recurrences: pagar/reabrir a ocorrência ligada a um movimento. */
-  recurrencePayment?: {
+  recurrencePayment: {
     settle: SettleOccurrenceFromBankPort;
     reopen: ReopenOccurrenceFromBankPort;
     /** «Movimentos recorrentes» ligados a uma recorrência (rendas, salários). */
     settleRecurrence?: SettleRecurrenceFromBankPort;
     getRecurrence?: GetRecurrenceForBankRulePort;
-  },
+  } | undefined,
   /** Portas do módulo invoices: fatura conciliada por inteiro → paga em cadeia; anulada → reabre. */
-  invoicePayment?: { settle: SettleInvoiceFromBankPort; reopen: ReopenInvoiceFromBankPort },
+  invoicePayment: { settle: SettleInvoiceFromBankPort; reopen: ReopenInvoiceFromBankPort },
 ): { router: Router; describeMovement: DescribeMovementPort } {
   // V2 (F3): banco e conta encontrados ou criados a partir do extrato (módulo bank-accounts, D10).
   const accountResolver = resolveStatementAccount ? new BankAccountsStatementAccountAdapter(resolveStatementAccount) : undefined;
@@ -106,11 +106,10 @@ export function createBankStatementsModule(
   const payableRead = new SupabasePayableEntryMatchReadAdapter(createScopedQuery);
   const movementHint = new SupabaseMovementMatchHintAdapter(createScopedQuery);
   const entityLinkRepo = new SupabaseBankMovementEntityLinkRepository(createScopedQuery);
-  const invoicePaymentAdapter = invoicePayment ? new InvoicesInvoicePaymentAdapter(invoicePayment.settle, invoicePayment.reopen) : undefined;
+  // Obrigatório: conciliar uma fatura por inteiro é pagá-la, e só o módulo invoices o faz (ADR-0047).
+  const invoicePaymentAdapter = new InvoicesInvoicePaymentAdapter(invoicePayment.settle, invoicePayment.reopen);
   const baseInvoiceReconciliationWrite = new SupabaseInvoiceReconciliationWriteAdapter(createScopedQuery);
-  const invoiceReconciliationWrite = invoicePaymentAdapter
-    ? new InvoicePaymentCascadeWrite(baseInvoiceReconciliationWrite, invoiceRead, invoicePaymentAdapter)
-    : baseInvoiceReconciliationWrite;
+  const invoiceReconciliationWrite = new InvoicePaymentCascadeWrite(baseInvoiceReconciliationWrite, invoiceRead, invoicePaymentAdapter);
   const occurrenceRead = new SupabaseOccurrenceMatchReadAdapter(createScopedQuery);
   const baseGroupedSettlementWrite = new SupabaseGroupedSettlementWriteAdapter(createScopedQuery);
   const supplierNameRead = new FinancialBaseSupplierNameReadAdapter(listSuppliers);
@@ -165,9 +164,7 @@ export function createBankStatementsModule(
     entityLinkRepo,
     supplierNameRead,
   );
-  const groupedSettlementWrite = invoicePaymentAdapter
-    ? new GroupedSettlementPaymentCascadeWrite(baseGroupedSettlementWrite, invoiceRead, movementRepo, entityLinkRepo, invoicePaymentAdapter)
-    : baseGroupedSettlementWrite;
+  const groupedSettlementWrite = new GroupedSettlementPaymentCascadeWrite(baseGroupedSettlementWrite, invoiceRead, movementRepo, entityLinkRepo, invoicePaymentAdapter);
   const confirmGroupedSettlement = new ConfirmGroupedSettlementUseCase(groupedSettlementWrite);
 
   // Adapter in
