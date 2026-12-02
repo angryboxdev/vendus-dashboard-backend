@@ -1839,12 +1839,27 @@ const deliveryPlatformsModule = createDeliveryPlatformsModule({
   getRecipeCosting: recipeCostingModule.getRecipeCosting,
   getStockItemCosts: recipeCostingModule.getStockItemCosts,
 });
+// Análise de Vendas (hexagonal) — vendas por dia/hora/canal com cache de dias fechados. Antes do cash-flow:
+// o Mapa lê daí as vendas da AirMenu (só o que já está guardado).
+// AirMenu só a pedido (um mês de cada vez). Previsão do mês com o fornecedor de IA do Assistente.
+const salesAnalysisModule = createSalesAnalysisModule(vendusModule.getSummary, airMenuModule.getSummary, {
+  airMenuEnterpriseId: ENV.AIRMENU_SALES_SUMMARY_ENTERPRISE_ID,
+  forecast: {
+    provider: process.env.ASSISTANT_PROVIDER,
+    gemini: { apiKey: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || "gemini-2.5-flash" },
+    openai: { apiKey: ENV.OPENAI_API_KEY, model: process.env.ASSISTANT_MODEL || ENV.OPENAI_MODEL_TEXT },
+  },
+  // Busca diária do dia anterior da AirMenu (loja principal). SALES_ANALYSIS_AIRMENU_DAILY=false desliga.
+  dailyAirMenuSyncOrganizationId: process.env.SALES_ANALYSIS_AIRMENU_DAILY === "false" ? null : UNATTENDED_SCOPE.organizationId,
+});
+
 const cashFlowModule = createCashFlowModule({
   describeMovement: bankStatementsModule.describeMovement,
   getPayableSummary: payableEntriesModule.getPayableSummary,
   getInvoiceAlerts: invoicesModule.getInvoiceAlerts,
   vendusGetSummary: vendusModule.getSummary,
   deliveryMarginReport: deliveryPlatformsModule.getMarginReport,
+  salesAnalysisTotals: salesAnalysisModule.getStoredMonthTotals,
 });
 app.use("/api", cashFlowModule.router);
 app.use("/api", deliveryPlatformsModule.router);
@@ -1865,18 +1880,7 @@ const salesSummaryModule = createSalesSummaryModule(
 );
 app.use("/api", salesSummaryModule.router);
 
-// Análise de Vendas (hexagonal) — vendas por dia/hora/canal com cache de dias fechados;
-// AirMenu só a pedido (um mês de cada vez). Previsão do mês com o fornecedor de IA do Assistente.
-const salesAnalysisModule = createSalesAnalysisModule(vendusModule.getSummary, airMenuModule.getSummary, {
-  airMenuEnterpriseId: ENV.AIRMENU_SALES_SUMMARY_ENTERPRISE_ID,
-  forecast: {
-    provider: process.env.ASSISTANT_PROVIDER,
-    gemini: { apiKey: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || "gemini-2.5-flash" },
-    openai: { apiKey: ENV.OPENAI_API_KEY, model: process.env.ASSISTANT_MODEL || ENV.OPENAI_MODEL_TEXT },
-  },
-  // Busca diária do dia anterior da AirMenu (loja principal). SALES_ANALYSIS_AIRMENU_DAILY=false desliga.
-  dailyAirMenuSyncOrganizationId: process.env.SALES_ANALYSIS_AIRMENU_DAILY === "false" ? null : UNATTENDED_SCOPE.organizationId,
-});
+// Análise de Vendas: módulo instanciado antes do cash-flow (o Mapa lê daí as vendas da AirMenu).
 app.use("/api", salesAnalysisModule.router);
 
 // Sales Declaration (hexagonal) — Excel para o Mercado Bom Sucesso a partir dos SAF-T enviados

@@ -38,6 +38,19 @@ export interface DeliveryMonth {
   saft: DeliverySaft | null;
 }
 
+/**
+ * Vendas das plataformas do mês guardadas na Análise de Vendas (módulo `sales-analysis`, canais da
+ * AirMenu), só dos dias fechados já guardados: o Mapa só muda quando a Análise de Vendas é atualizada.
+ */
+export interface DeliverySalesAnalysis {
+  /** Dias fechados do mês (antes de hoje). */
+  closedDays: number;
+  /** Desses, quantos estão guardados na Análise de Vendas. */
+  storedDays: number;
+  /** Faturado por plataforma: com IVA (líquido de notas de crédito), sem IVA e n.º de pedidos. */
+  platforms: { platform: string; grossCents: number; netCents: number; orders: number }[];
+}
+
 export interface DeliveryStatementResult {
   platform: string;
   salesGrossCents: number;
@@ -55,21 +68,28 @@ export interface DeliveryStatementResult {
 }
 
 /**
- * Uma plataforma: pelos extratos importados (`source: "statements"`) ou reconstituída a partir do que
+ * Uma plataforma: pelos extratos importados (`source: "statements"`), pelas vendas guardadas na Análise
+ * de Vendas (`"sales_analysis"`), pelo SAF-T do AirMenu (`"saft"`) ou reconstituída a partir do que
  * liquidou no banco (`"bank"`, ver `platformGross`).
  */
 export interface DrePlatformRevenue {
   platform: string;
-  source: "statements" | "bank" | "saft";
+  source: "statements" | "sales_analysis" | "saft" | "bank";
   /** Liquidado no banco (já sem comissão nem marketing). */
   receivedCents: number;
   /** Marketing sem IVA: dos extratos, ou lançado à mão (banco). */
   marketingNetCents: number;
-  /** Venda com IVA (preço de tabela nos extratos; reconstituída pelo banco). */
+  /** Venda com IVA (preço de tabela nos extratos; faturado na Análise de Vendas e no SAF-T; reconstituída pelo banco). */
   grossCents: number;
-  /** Venda sem IVA (receita da DRE). */
+  /**
+   * Venda sem IVA (receita da DRE), a preço de tabela: sem extratos, é o faturado sem IVA mais a
+   * mercadoria oferecida lançada à mão (que sai logo a seguir como promoção).
+   */
   netCents: number;
-  /** Promoções pagas pelo restaurante, sem IVA (só pelos extratos; 0 pelo banco). */
+  /**
+   * Promoções pagas pelo restaurante, sem IVA: pelos extratos; sem extratos, a mercadoria oferecida
+   * lançada à mão (a preço de venda).
+   */
   promotionsNetCents: number;
   /** Outras taxas e reembolsos, sem IVA (só pelos extratos). */
   otherFeesNetCents: number;
@@ -93,6 +113,11 @@ export interface DreRevenue {
   platformsNetCents: number;
   platformsReceivedCents: number;
   byPlatform: DrePlatformRevenue[];
+  /**
+   * Cobertura da Análise de Vendas no mês (dias fechados guardados); null sem a ligação. Com dias
+   * guardados, as plataformas sem extrato vêm de lá; com dias em falta, o mês está incompleto.
+   */
+  salesAnalysis: { closedDays: number; storedDays: number } | null;
   totalNetCents: number;
 }
 

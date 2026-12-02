@@ -137,4 +137,29 @@ describe("GetDreUseCase", () => {
     const list = await entries.execute({ organizationId, year: 2026, month: 10 });
     expect(list.entries).toMatchObject([{ section: "cmv", paidOn: null, competenceDate: "2026-10-01", document: "Senhorio Teste · FT 3", netCents: 10_000, vatBasis: "real" }]);
   });
+
+  it("lê as vendas das plataformas guardadas na Análise de Vendas do mês pedido", async () => {
+    const asked: unknown[] = [];
+    const uc = new GetDreUseCase(
+      { listDebits: async () => [], listCredits: async () => [] },
+      { load: async () => emptySources() },
+      { load: async () => catalog },
+      { describe: () => ({ kind: "sales", platform: null }) },
+      { sales: async () => ({ netCents: 0, vatCents: 0, byPaymentGrossCents: { card: 0, cash: 0, other: 0 } }) },
+      { forMonth: async () => ({ own: null, previous: null }), save: async () => undefined },
+      { recentNetRatios: async () => new Map() },
+      { unpaidInvoices: async () => [] },
+      () => "2026-10-16",
+      null,
+      {
+        forMonth: async (_o, y, m) => (asked.push([y, m]), { closedDays: 15, storedDays: 14, platforms: [{ platform: "glovo", grossCents: 11_300, netCents: 10_000, orders: 5 }] }),
+      },
+    );
+
+    const report = await uc.execute({ organizationId, year: 2026, month: 10 });
+
+    expect(asked).toEqual([[2026, 10]]);
+    expect(report.revenue.salesAnalysis).toEqual({ closedDays: 15, storedDays: 14 });
+    expect(report.revenue.byPlatform).toEqual([expect.objectContaining({ platform: "glovo", source: "sales_analysis", netCents: 10_000 })]);
+  });
 });

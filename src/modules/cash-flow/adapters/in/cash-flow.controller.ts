@@ -3,7 +3,7 @@ import type { GetCashFlowPort } from "../../domain/ports/in/get-cash-flow.port.j
 import type { GetCashFlowToHandlePort } from "../../domain/ports/in/get-cash-flow-to-handle.port.js";
 import type { GetDrePort } from "../../domain/ports/in/get-dre.port.js";
 import type { GetSalesReconciliationPort } from "../../domain/ports/in/get-sales-reconciliation.port.js";
-import type { GetDreParametersPort, SaveDreParametersPort } from "../../domain/ports/in/dre-parameters.port.js";
+import type { GetDreParametersPort, SaveDreDeliveryExtrasPort, SaveDreParametersPort } from "../../domain/ports/in/dre-parameters.port.js";
 import type { GetDreRestaurantSalesPort } from "../../domain/ports/in/get-dre-restaurant-sales.port.js";
 import type { GetDreEntriesPort } from "../../domain/ports/in/get-dre-entries.port.js";
 import type { DreParameters } from "../../domain/entities/dre-parameters.js";
@@ -21,6 +21,7 @@ export class CashFlowController {
     private readonly saveDreParameters: SaveDreParametersPort,
     private readonly getDreRestaurantSales: GetDreRestaurantSalesPort,
     private readonly getDreEntries: GetDreEntriesPort,
+    private readonly saveDeliveryExtras: SaveDreDeliveryExtrasPort,
   ) {
     this.router = Router();
     this.registerRoutes();
@@ -82,6 +83,32 @@ export class CashFlowController {
           year: Number(req.query["year"]),
           month: Number(req.query["month"]),
           parameters: (req.body ?? {}) as DreParameters,
+          updatedBy: req.auth!.email ?? null,
+        }));
+      } catch (e: unknown) {
+        if (e instanceof InvalidCashFlowPeriodError || e instanceof InvalidDreParametersError) {
+          res.status(400).json({ error: e.message });
+          return;
+        }
+        const msg = e instanceof Error ? e.message : "Internal error";
+        res.status(500).json({ error: msg });
+      }
+    });
+
+    /**
+     * PUT /reports/dre/plataformas-extras?year=&month=
+     * Ads e mercadoria oferecida do mês por plataforma, lançados à mão no fim do mês (sem IVA, cêntimos).
+     * Body: { marketingNetCents: { uber_eats, glovo, bolt_food }, offeredNetCents: { … } }.
+     */
+    this.router.put("/reports/dre/plataformas-extras", async (req, res) => {
+      try {
+        const body = (req.body ?? {}) as { marketingNetCents?: Record<string, number>; offeredNetCents?: Record<string, number> };
+        res.json(await this.saveDeliveryExtras.execute({
+          organizationId: req.auth!.orgId,
+          year: Number(req.query["year"]),
+          month: Number(req.query["month"]),
+          marketingNetCents: body.marketingNetCents ?? {},
+          offeredNetCents: body.offeredNetCents ?? {},
           updatedBy: req.auth!.email ?? null,
         }));
       } catch (e: unknown) {

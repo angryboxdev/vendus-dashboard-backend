@@ -1,10 +1,10 @@
 # Matriz de autorização (perfil × endpoint)
 
-> Gerado por `npm run authz:matrix` em 2026-11-21. Não editar à mão.
+> Gerado por `npm run authz:matrix` em 2026-12-02. Não editar à mão.
 > Perfis de sistema com as permissões por defeito; exceções individuais não entram.
 > ✔ permitido · ✖ negado (403) · — montada antes da autenticação (quiosque, dispositivos, públicas, cron), fora do guarda.
 
-Endpoints: 776 · pré-autenticação: 20 · não classificados: 0
+Endpoints: 777 · pré-autenticação: 20 · não classificados: 0
 
 | Método | Endpoint | Regra | admin | manager | rh | financeiro | colaborador |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -686,6 +686,7 @@ Endpoints: 776 · pré-autenticação: 20 · não classificados: 0
 | GET | `/api/reports/dre/pagamentos` | permission:finance.banking:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/reports/dre/parametros` | permission:dre.statement:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | PUT | `/api/reports/dre/parametros` | permission:dre.statement:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
+| PUT | `/api/reports/dre/plataformas-extras` | permission:dre.statement:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/reports/dre/receita-bruta` | permission:dre.statement:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/reports/dre/resultado` | permission:dre.statement:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/reports/dre/vendas-restaurante` | permission:dre.statement:READ | ✔ | ✖ | ✖ | ✔ | ✖ |

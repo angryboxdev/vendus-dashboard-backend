@@ -1,5 +1,5 @@
 import type { OrganizationId } from "../../../../../kernel/organization-id.js";
-import type { AirMenuMonthStatus, DateRange, SalesAnalysisData, SalesForecast, SourceSelection } from "../../entities/sales-analysis.js";
+import type { AirMenuMonthStatus, DateRange, SalesAnalysisData, SalesForecast, SalesSource, SourceSelection, StoredMonthTotals } from "../../entities/sales-analysis.js";
 
 /** Dados da página para um período (máx. 12 meses). Nunca chama a AirMenu. */
 export interface GetSalesAnalysisPort {
@@ -14,4 +14,9 @@ export interface FetchAirMenuMonthPort {
 /** Previsão (IA) do resto do mês corrente. null = ainda não há histórico guardado suficiente. */
 export interface GetSalesForecastPort {
   execute(input: { organizationId: OrganizationId; source: SourceSelection }): Promise<{ status: "ready"; forecast: SalesForecast } | { status: "pending"; missingDays: number }>;
+}
+
+/** Totais guardados de um mês (AAAA-MM) por canal, só dos dias fechados já guardados. Nunca chama a fonte. */
+export interface GetStoredMonthTotalsPort {
+  execute(input: { organizationId: OrganizationId; source: SalesSource; month: string }): Promise<StoredMonthTotals>;
 }

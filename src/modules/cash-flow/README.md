@@ -1,7 +1,7 @@
 # Módulo: cash-flow
 
 > Status: active
-> Última atualização: 2026-10-28 (DRE: plataformas pelos extratos importados quando os há no mês — `delivery-platforms`, F3b; faturas do mês por pagar nos gastos; faturas do mês por pagar nos gastos; gastos pelo mês da fatura; bloco «Fora da operação»; pagamentos por rubrica em `GET /reports/dre/pagamentos`; comissão do TPA; juros dos empréstimos). Antes: 2026-10-27 (DRE: delivery em bruto sem AirMenu, parâmetros mensais, IVA estimado dos gastos; conferência de vendas Vendus × banco). Antes: 2026-10-26 (fluxo de caixa só a partir do banco; «Para tratar»; DRE F1 pela conciliação bancária)
+> Última atualização: 2026-12-02 (DRE: vendas do delivery pela Análise de Vendas — só o já guardado; ads e mercadoria oferecida lançados à mão no fim do mês, ADR-0048). Antes: 2026-10-28 (DRE: plataformas pelos extratos importados quando os há no mês — `delivery-platforms`, F3b; faturas do mês por pagar nos gastos; faturas do mês por pagar nos gastos; gastos pelo mês da fatura; bloco «Fora da operação»; pagamentos por rubrica em `GET /reports/dre/pagamentos`; comissão do TPA; juros dos empréstimos). Antes: 2026-10-27 (DRE: delivery em bruto sem AirMenu, parâmetros mensais, IVA estimado dos gastos; conferência de vendas Vendus × banco). Antes: 2026-10-26 (fluxo de caixa só a partir do banco; «Para tratar»; DRE F1 pela conciliação bancária)
 
 ---
 
@@ -86,6 +86,8 @@ tudo **sem IVA**; o objetivo é saber se a empresa dá lucro. Sem AirMenu.
 - **Só o extrato bancário (decisão do utilizador, 2026-10-27).** Os custos fixos/variáveis lançados à mão (`dre_custos_fixos` / `dre_custos_variaveis`) deixaram de entrar: duplicavam pagamentos do banco (os fixos foram apagados, com cópia). Gastos pelas **linhas da DRE** (`expenses.sections`): com fatura conciliada (ou categoria no movimento), o tipo financeiro da categoria — CMV, custos variáveis, pessoal, estrutura, administrativo, marketing, financeiro, CAPEX; sem fatura, a classificação genérica do extrato (`SECTION_BY_MOVEMENT_KIND`: mercadoria — Makro, Dream Plus — → CMV, com o IVA por apurar até à fatura; vencimentos → pessoal, energia/água/telecom → estrutura, seguros → administrativo, taxas bancárias → financeiro; o resto em «Outros gastos pelo extrato», pelo tipo do banco). **CAPEX** aparece mas fica fora do resultado.
 - **Resultado** = receita − custos das plataformas − comissão do TPA − gastos (sem CAPEX); antes de amortizações e IRC; **margem** = resultado ÷ receita. A cascata (receita bruta → líquida → lucro bruto → margem de contribuição → resultado operacional → lucro líquido) é montada no frontend com as secções.
 - **Plataformas sem extrato pelo SAF-T do AirMenu (2026-11-02):** sem extratos, a venda era reconstituída só pelo que já entrou no banco — no fim do mês faltam as liquidações que chegam no mês seguinte. Com o SAF-T do mês, as plataformas sem extrato ficam com o faturado menos o que os clientes pagaram nas que têm extrato, repartido pelo recebido no banco (`source: "saft"`); IVA pela taxa do SAF-T; comissão pela taxa dos parâmetros sobre essa venda. Com extratos que já cobrem o SAF-T (nada sobra), nada muda.
+- **Plataformas pela Análise de Vendas (2026-12-02, ADR-0048):** sem extrato, a venda de cada plataforma é o faturado da AirMenu **já guardado** na Análise de Vendas (`PlatformSalesReadPort`, dias fechados guardados; nunca chama a AirMenu — o Mapa só muda quando a Análise de Vendas é atualizada). Basta um dia guardado no mês para mandar sobre o SAF-T e o banco; prioridade: extratos → Análise de Vendas → SAF-T → banco (`source: "sales_analysis"`). IVA = faturado − líquido guardado; comissão pela taxa dos parâmetros sobre o faturado. `revenue.salesAnalysis` diz dias guardados / dias fechados (null sem a ligação).
+- **Ads e mercadoria oferecida (lançados à mão no fim do mês):** `PUT /reports/dre/plataformas-extras` (`SaveDreDeliveryExtrasPort`) grava, por plataforma, o marketing (ads, já existente) e a **mercadoria oferecida** (`offeredNetCents`, a preço de venda sem IVA) e marca o mês `deliveryExtrasConfirmed`; sem linha do mês, grava com as taxas herdadas. Não se herdam. Nas plataformas sem extrato, a oferecida soma-se à venda (preço de tabela) e sai como promoção (`promotionsNetCents`): o faturado já vem sem ela e o custo dos ingredientes está nas compras, por isso o resultado não muda. Gravar as taxas em `PUT /parametros` sem estes campos mantém os do mês. Migração `20261225100000_dre_delivery_extras`.
 - **Vendas do restaurante à parte** (`GET /reports/dre/vendas-restaurante`, `GetDreRestaurantSalesPort`): só o Vendus do mês (sem IVA, por cartão/dinheiro/outros) — o Mapa pede-o em paralelo com a DRE rápida e mostra cada parte quando chega.
 - **Pedido rápido** (`?restaurante=0`, `withRestaurantSales: false`): sem as vendas do Vendus (≈ 4 s em vez de até um minuto); `restaurantSalesLoaded: false`, `resultCents` e `marginPct` = null. O Mapa pede os dois em paralelo e mostra os custos enquanto as vendas carregam.
 - **IVA:** das vendas (Vendus + plataformas reconstituídas) − dedutível (gastos real + estimado, comissões e marketing) = estimativa a entregar; `purchasesEstimatedCents` diz quanto é estimado.
@@ -111,12 +113,14 @@ restaurante tem competência no Vendus; o banco serve para conferir, e um dia de
 - `GetDreParametersPort` / `SaveDreParametersPort` — parâmetros mensais da DRE (ler resolvidos; gravar validados).
 - `GetDreRestaurantSalesPort` — só as vendas do restaurante do mês (Vendus) para a DRE.
 - `GetDreEntriesPort` — os pagamentos por trás de cada rubrica da DRE do mês.
+- `SaveDreDeliveryExtrasPort` — ads e mercadoria oferecida do mês por plataforma (marca o mês como lançado).
 
 - `GetCashFlowPort` — relatório do mês (`{ organizationId, year, month }`).
 - `GetCashFlowToHandlePort` — painel «Para tratar» (`{ organizationId }`).
 
 ### Saída (dependências do domínio)
 
+- `PlatformSalesReadPort` — vendas das plataformas do mês guardadas na Análise de Vendas (dias fechados / guardados e faturado com e sem IVA por plataforma).
 - `DeliveryStatementsReadPort` — resultados das plataformas no mês pelos extratos importados (vazio sem extratos) e o SAF-T do AirMenu do mês (`DeliveryMonth.saft`: faturado com IVA menos notas de crédito e a taxa de IVA; null sem ele).
 - `BankMovementReadPort` — débitos (com ligações a documentos) e créditos de todas as contas da organização num intervalo.
 - `ExpenseSourceReadPort` — categoria das faturas, contas a pagar e ocorrências referidas.
@@ -134,10 +138,11 @@ restaurante tem competência no Vendus; o banco serve para conferir, e um dia de
 
 ### Entrada
 
-- `CashFlowController` → `GET /reports/dre/fluxo-caixa`, `GET /reports/dre/resultado`, `GET /reports/dre/conferencia-vendas`, `GET /reports/dre/vendas-restaurante` e `GET /reports/dre/parametros` (permissão `dre.statement`, READ), `PUT /reports/dre/parametros` (`dre.statement`, MANAGE) `GET /reports/dre/fluxo-caixa/para-tratar` (permissão `finance.payables`, READ) e `GET /reports/dre/pagamentos` (permissão `finance.banking`, READ).
+- `CashFlowController` → `GET /reports/dre/fluxo-caixa`, `GET /reports/dre/resultado`, `GET /reports/dre/conferencia-vendas`, `GET /reports/dre/vendas-restaurante` e `GET /reports/dre/parametros` (permissão `dre.statement`, READ), `PUT /reports/dre/parametros` e `PUT /reports/dre/plataformas-extras` (`dre.statement`, MANAGE) `GET /reports/dre/fluxo-caixa/para-tratar` (permissão `finance.payables`, READ) e `GET /reports/dre/pagamentos` (permissão `finance.banking`, READ).
 
 ### Saída
 
+- `SalesAnalysisPlatformSalesAdapter` → `GetStoredMonthTotalsPort` do módulo `sales-analysis` (canais da AirMenu; ligado em `server.ts`, que instancia a Análise de Vendas antes do cash-flow).
 - `DeliveryPlatformsStatementsAdapter` → `GetPlatformMarginReportPort` do módulo `delivery-platforms` (ligado em `server.ts`).
 - `SupabaseBankMovementReadAdapter` → `bank_movements` (paginado) + `bank_movement_entity_links`.
 - `SupabaseExpenseSourceReadAdapter` → `invoices`, `invoice_lines`, `invoice_allocations`, `payable_entries`, `recurring_occurrences`, `recurring_contracts`; implementa também `UnpaidInvoicesReadPort` (valores das faturas em cêntimos).
@@ -158,6 +163,7 @@ restaurante tem competência no Vendus; o banco serve para conferir, e um dia de
 - **Categoria calculada na leitura, não gravada no movimento.** Conciliar uma saída muda logo a categoria no relatório, vale para os meses já conciliados e não exige migração. Desfazer uma conciliação também se reflete sem sincronização.
 - **Leitura direta das tabelas de outros módulos (só leitura).** É uma vista de relatório que cruza banco, faturas, recorrências e catálogo; ler por portas de entrada exigiria quatro portas novas só para isto. Segue o precedente de `payable-recurrences` (lê `bank_movements`). Nunca escreve nessas tabelas.
 - **Tipo genérico pelo `bank-statements`.** As regras do descritivo vivem num só sítio (`normalizeMovement`); este módulo recebe-as pela porta `DescribeMovementPort` e devolve só a chave (`transfer_out`, `sales`…). O nome legível fica no frontend (`MOVEMENT_KIND_LABELS`).
+- **Delivery pela Análise de Vendas (ADR-0048, 2026-12-02)** — substitui, para as plataformas sem extrato, a regra seguinte: a AirMenu volta a contar, mas só pelo que a Análise de Vendas já guardou (nunca em direto).
 - **Delivery em bruto pelo banco, sem AirMenu (decisão do utilizador, 2026-10-27).** O AirMenu deixa de alimentar a DRE: o banco é a fonte do que entra e as taxas (comissão, IVA) são parâmetros do mês, editáveis. O bruto é uma reconstituição — fica tão certo quanto as taxas; quando a fatura de comissão da plataforma for conciliada, o real pode substituir a estimativa (ainda não feito).
 - **IVA estimado em vez de um botão «teórico / aproximado».** Cada saída conta sempre pelo melhor IVA disponível (real → média da categoria → teórico → por confirmar) e o relatório diz quanto é estimado; não há modos a alternar.
 - **% justificada por valor, não por número de movimentos** (ao contrário de `reconciledPercent` em `bank-statements`): uma saída grande por explicar pesa mais do que muitas pequenas.
