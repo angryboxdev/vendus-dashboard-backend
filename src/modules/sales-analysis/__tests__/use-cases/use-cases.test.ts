@@ -1,6 +1,6 @@
 import { AirMenuFetchCoordinator, DailyAirMenuSync, VendusFillCoordinator } from "../../application/background-fills.js";
 import {
-  FetchAirMenuMonthUseCase, GetSalesAnalysisUseCase, GetSalesForecastUseCase, TodayVendusCache,
+  FetchAirMenuMonthUseCase, GetSalesAnalysisUseCase, GetSalesForecastUseCase, GetStoredMonthTotalsUseCase, TodayVendusCache,
 } from "../../application/use-cases/sales-analysis.use-cases.js";
 import { SalesAnalysisValidationError } from "../../domain/entities/sales-analysis.js";
 import { eachDay } from "../../domain/services/dates.js";
@@ -235,5 +235,31 @@ describe("DailyAirMenuSync (busca diária do dia anterior)", () => {
     store.seed("airmenu", { from: "2026-11-21", to: "2026-11-21" }, "glovo");
     expect(await sync.tick()).toBeNull();
     expect(air.calls).toHaveLength(0);
+  });
+});
+
+describe("GetStoredMonthTotalsUseCase", () => {
+  it("soma por canal só os dias fechados guardados; nunca pede à fonte", async () => {
+    const { store, air, clock } = setup("2026-11-21");
+    store.seed("airmenu", { from: "2026-11-01", to: "2026-11-10" }, "uber_eats", 10_000);
+    store.seed("airmenu", { from: "2026-11-11", to: "2026-11-12" }, "glovo", 3_000);
+    // Hoje (21) não conta, mesmo que tenha blocos.
+    store.seed("airmenu", { from: "2026-11-21", to: "2026-11-21" }, "uber_eats", 99_999);
+    const totals = new GetStoredMonthTotalsUseCase(store, clock);
+
+    const r = await totals.execute({ organizationId: ORG, source: "airmenu", month: "2026-11" });
+
+    expect(r).toMatchObject({ month: "2026-11", closedDays: 20, storedDays: 12 });
+    expect(r.channels.find((c) => c.channel === "uber_eats")).toMatchObject({ grossCents: 100_000, count: 40 });
+    expect(r.channels.find((c) => c.channel === "glovo")).toMatchObject({ grossCents: 6_000 });
+    expect(air.calls).toEqual([]);
+  });
+
+  it("mês futuro ou sem dias fechados → zeros; mês inválido recusado", async () => {
+    const { store, clock } = setup("2026-11-01");
+    const totals = new GetStoredMonthTotalsUseCase(store, clock);
+    expect(await totals.execute({ organizationId: ORG, source: "airmenu", month: "2026-11" })).toEqual({ month: "2026-11", closedDays: 0, storedDays: 0, channels: [] });
+    expect(await totals.execute({ organizationId: ORG, source: "airmenu", month: "2026-12" })).toMatchObject({ closedDays: 0 });
+    await expect(totals.execute({ organizationId: ORG, source: "airmenu", month: "2026-13" })).rejects.toBeInstanceOf(SalesAnalysisValidationError);
   });
 });

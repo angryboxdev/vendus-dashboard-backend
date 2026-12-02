@@ -22,6 +22,7 @@ describe("Tabela rota → permissão", () => {
     ["PATCH", "/api/cash-closings/abc", "sales.cash_closings:MANAGE"],
     ["POST", "/api/air-menu/webhook/register", "sales.air_menu:MANAGE"],
     ["GET", "/api/reports/dre/kpis", "dre.statement:READ"],
+    ["PUT", "/api/reports/dre/plataformas-extras", "dre.statement:MANAGE"],
     ["DELETE", "/api/reports/dre/custos-fixos/1", "dre.fixed_costs:MANAGE"],
     // Financeiro
     ["GET", "/api/financial-base/suppliers/1/statement-pdf", "finance.suppliers:READ"],

@@ -8,6 +8,7 @@ import type { DeliveryStatementsReadPort } from "../../domain/ports/out/delivery
 import type { DreParametersRepositoryPort } from "../../domain/ports/out/dre-parameters-repository.port.js";
 import type { ExpenseSourceReadPort } from "../../domain/ports/out/expense-source-read.port.js";
 import type { MovementKindPort } from "../../domain/ports/out/movement-kind.port.js";
+import type { PlatformSalesReadPort } from "../../domain/ports/out/platform-sales-read.port.js";
 import type { RestaurantSalesReadPort } from "../../domain/ports/out/restaurant-sales-read.port.js";
 import type { UnpaidInvoicesReadPort } from "../../domain/ports/out/unpaid-invoices-read.port.js";
 import type { OrganizationId } from "../../../../kernel/organization-id.js";
@@ -34,6 +35,7 @@ class DreInputLoader {
     private readonly unpaid: UnpaidInvoicesReadPort,
     private readonly today: () => string,
     private readonly deliveryStatements: DeliveryStatementsReadPort | null = null,
+    private readonly platformSales: PlatformSalesReadPort | null = null,
   ) {}
 
   async load({ organizationId, year, month }: DreQuery, withRestaurantSales: boolean): Promise<BuildDreInput> {
@@ -41,7 +43,7 @@ class DreInputLoader {
     const { from, to, monthEnd, isCurrentMonth } = cashFlowPeriod(year, month, today);
     const window = drePaymentsWindow(year, month, today);
 
-    const [catalog, storedDebits, storedCredits, restaurant, stored, categoryNetRatios, unpaidInvoices, deliveryStatements] = await Promise.all([
+    const [catalog, storedDebits, storedCredits, restaurant, stored, categoryNetRatios, unpaidInvoices, deliveryStatements, salesAnalysis] = await Promise.all([
       this.catalog.load(organizationId),
       this.bankMovements.listDebits(organizationId, window.from, window.to),
       this.bankMovements.listCredits(organizationId, from, to),
@@ -50,6 +52,7 @@ class DreInputLoader {
       this.categoryVatRatios.recentNetRatios(organizationId, to, CATEGORY_VAT_SAMPLE),
       this.unpaid.unpaidInvoices(organizationId, from, monthEnd),
       this.deliveryStatements ? this.deliveryStatements.forMonth(organizationId, year, month) : Promise.resolve({ platforms: [], saft: null }),
+      this.platformSales ? this.platformSales.forMonth(organizationId, year, month) : Promise.resolve(null),
     ]);
     const debits = storedDebits.map(({ description, ...d }) => {
       const n = this.movementKind.describe(description, "debit");
@@ -71,6 +74,7 @@ class DreInputLoader {
       unpaidInvoices,
       deliveryStatements: deliveryStatements.platforms,
       deliverySaft: deliveryStatements.saft,
+      deliverySalesAnalysis: salesAnalysis,
     };
   }
 }
@@ -91,6 +95,8 @@ export class GetDreUseCase implements GetDrePort {
     today: () => string = () => new Date().toISOString().slice(0, 10),
     /** Extratos das plataformas (módulo `delivery-platforms`); sem eles, as plataformas vêm do banco. */
     deliveryStatements: DeliveryStatementsReadPort | null = null,
+    /** Vendas das plataformas guardadas na Análise de Vendas (módulo `sales-analysis`). */
+    platformSales: PlatformSalesReadPort | null = null,
   ) {
     this.loader = new DreInputLoader(
       bankMovements,
@@ -103,6 +109,7 @@ export class GetDreUseCase implements GetDrePort {
       unpaidInvoices,
       today,
       deliveryStatements,
+      platformSales,
     );
   }
 

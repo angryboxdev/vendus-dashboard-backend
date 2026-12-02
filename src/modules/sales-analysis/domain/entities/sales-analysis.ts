@@ -119,6 +119,19 @@ export interface SalesForecast {
   note?: string | undefined;
 }
 
+/**
+ * Totais guardados de um mês por canal, só de dias fechados já guardados (nunca pede à fonte). Usado
+ * pelo Mapa de rentabilidade (`cash-flow`): o Mapa só muda quando a Análise de Vendas é atualizada.
+ */
+export interface StoredMonthTotals {
+  month: string; // AAAA-MM
+  /** Dias fechados do mês (antes de hoje). */
+  closedDays: number;
+  /** Desses, quantos estão guardados. */
+  storedDays: number;
+  channels: { channel: SalesChannel; grossCents: number; netCents: number; count: number }[];
+}
+
 export class SalesAnalysisValidationError extends Error {
   constructor(message: string) {
     super(message);

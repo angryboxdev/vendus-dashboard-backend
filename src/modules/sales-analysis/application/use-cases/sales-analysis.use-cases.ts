@@ -2,9 +2,9 @@ import type { OrganizationId } from "../../../../kernel/organization-id.js";
 import {
   ALL_CHANNELS, AIRMENU_CHANNELS, VENDUS_CHANNELS, SalesAnalysisValidationError, compact,
   type AirMenuMonthStatus, type DateRange, type IsoDate, type SalesAnalysisData, type SalesBucket,
-  type SalesChannel, type SalesForecast, type SalesSource, type SourceSelection,
+  type SalesChannel, type SalesForecast, type SalesSource, type SourceSelection, type StoredMonthTotals,
 } from "../../domain/entities/sales-analysis.js";
-import type { FetchAirMenuMonthPort, GetSalesAnalysisPort, GetSalesForecastPort } from "../../domain/ports/in/sales-analysis.ports.js";
+import type { FetchAirMenuMonthPort, GetSalesAnalysisPort, GetSalesForecastPort, GetStoredMonthTotalsPort } from "../../domain/ports/in/sales-analysis.ports.js";
 import type { ClockPort, ForecastModelPort, SalesBucketStorePort, VendusSalesSourcePort } from "../../domain/ports/out/sales-analysis.ports.js";
 import { dailyByChannel, dailyTotals } from "../../domain/services/buckets.service.js";
 import { addDays, dayCount, eachDay, intersect, isIsoDate, monthOf, monthRange, monthsOf, shiftRange, shiftYear } from "../../domain/services/dates.js";
@@ -244,5 +244,33 @@ export class GetSalesForecastUseCase implements GetSalesForecastPort {
     for (const k of this.cache.keys()) if (!k.endsWith(`|${today}`)) this.cache.delete(k);
     this.cache.set(key, forecast);
     return { status: "ready" as const, forecast };
+  }
+}
+
+/**
+ * Totais guardados de um mês por canal (para o Mapa de rentabilidade). Só lê a cache: dias fechados
+ * (antes de hoje) que já foram guardados. Nunca pede nada à Vendus nem à AirMenu.
+ */
+export class GetStoredMonthTotalsUseCase implements GetStoredMonthTotalsPort {
+  constructor(private readonly store: SalesBucketStorePort, private readonly clock: ClockPort) {}
+
+  async execute({ organizationId, source, month }: { organizationId: OrganizationId; source: SalesSource; month: string }): Promise<StoredMonthTotals> {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new SalesAnalysisValidationError("Mês inválido (AAAA-MM).");
+    const closed = intersect(monthRange(month), { from: "0000-01-01", to: addDays(this.clock.today(), -1) });
+    if (!closed) return { month, closedDays: 0, storedDays: 0, channels: [] };
+    const [covered, buckets] = await Promise.all([
+      this.store.coveredDays(organizationId, source, closed),
+      this.store.buckets(organizationId, source, closed),
+    ]);
+    const byChannel = new Map<SalesChannel, { channel: SalesChannel; grossCents: number; netCents: number; count: number }>();
+    for (const b of buckets) {
+      if (b.hour < 0 || !covered.has(b.date)) continue;
+      const t = byChannel.get(b.channel) ?? { channel: b.channel, grossCents: 0, netCents: 0, count: 0 };
+      t.grossCents += b.grossCents;
+      t.netCents += b.netCents;
+      t.count += b.count;
+      byChannel.set(b.channel, t);
+    }
+    return { month, closedDays: dayCount(closed), storedDays: covered.size, channels: [...byChannel.values()] };
   }
 }

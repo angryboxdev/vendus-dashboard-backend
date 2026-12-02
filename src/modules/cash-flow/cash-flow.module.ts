@@ -4,6 +4,7 @@ import type { DescribeMovementPort } from "../bank-statements/domain/ports/in/de
 import type { GetPayableSummaryPort } from "../payable-entries/domain/ports/in/payable-entry.ports.js";
 import type { GetInvoiceAlertsPort } from "../invoices/domain/ports/in/invoice.ports.js";
 import type { GetSummaryPort as VendusGetSummaryPort } from "../vendus/domain/ports/in/get-summary.port.js";
+import type { GetStoredMonthTotalsPort } from "../sales-analysis/domain/ports/in/sales-analysis.ports.js";
 import type { GetPlatformMarginReportPort } from "../delivery-platforms/domain/ports/in/platform-margin-report.port.js";
 
 import { SupabaseBankMovementReadAdapter } from "./adapters/out/supabase-bank-movement-read.adapter.js";
@@ -15,13 +16,14 @@ import { InvoiceAlertsToReviewAdapter } from "./adapters/out/invoice-alerts-to-r
 import { VendusRestaurantSalesAdapter } from "./adapters/out/vendus-restaurant-sales.adapter.js";
 import { VendusDailyPaymentsAdapter } from "./adapters/out/vendus-daily-payments.adapter.js";
 import { DeliveryPlatformsStatementsAdapter } from "./adapters/out/delivery-platforms-statements.adapter.js";
+import { SalesAnalysisPlatformSalesAdapter } from "./adapters/out/sales-analysis-platform-sales.adapter.js";
 import { SupabaseDreParametersRepository } from "./adapters/out/supabase-dre-parameters.repository.js";
 import { SupabaseCategoryVatRatioReadAdapter } from "./adapters/out/supabase-category-vat-ratio-read.adapter.js";
 import { GetCashFlowUseCase } from "./application/use-cases/get-cash-flow.use-case.js";
 import { GetCashFlowToHandleUseCase } from "./application/use-cases/get-cash-flow-to-handle.use-case.js";
 import { GetDreEntriesUseCase, GetDreUseCase } from "./application/use-cases/get-dre.use-case.js";
 import { GetSalesReconciliationUseCase } from "./application/use-cases/get-sales-reconciliation.use-case.js";
-import { GetDreParametersUseCase, SaveDreParametersUseCase } from "./application/use-cases/dre-parameters.use-case.js";
+import { GetDreParametersUseCase, SaveDreDeliveryExtrasUseCase, SaveDreParametersUseCase } from "./application/use-cases/dre-parameters.use-case.js";
 import { GetDreRestaurantSalesUseCase } from "./application/use-cases/get-dre-restaurant-sales.use-case.js";
 import { CashFlowController } from "./adapters/in/cash-flow.controller.js";
 
@@ -36,6 +38,8 @@ export interface CashFlowModuleDeps {
   vendusGetSummary: VendusGetSummaryPort;
   /** Margem por plataforma pelos extratos importados (módulo `delivery-platforms`): a DRE usa-a quando há extratos. */
   deliveryMarginReport?: GetPlatformMarginReportPort;
+  /** Totais guardados na Análise de Vendas (módulo `sales-analysis`): a DRE lê daí as vendas da AirMenu. */
+  salesAnalysisTotals?: GetStoredMonthTotalsPort;
 }
 
 /**
@@ -70,6 +74,7 @@ export function createCashFlowModule(deps: CashFlowModuleDeps): CashFlowModule {
     expenseSources,
     undefined,
     deps.deliveryMarginReport ? new DeliveryPlatformsStatementsAdapter(deps.deliveryMarginReport) : null,
+    deps.salesAnalysisTotals ? new SalesAnalysisPlatformSalesAdapter(deps.salesAnalysisTotals) : null,
   );
   const getSalesReconciliation = new GetSalesReconciliationUseCase(
     bankMovements,
@@ -86,6 +91,7 @@ export function createCashFlowModule(deps: CashFlowModuleDeps): CashFlowModule {
     new SaveDreParametersUseCase(parameters),
     new GetDreRestaurantSalesUseCase(restaurantSales, parameters),
     new GetDreEntriesUseCase(bankMovements, expenseSources, catalog, movementKind, parameters, categoryVatRatios, expenseSources),
+    new SaveDreDeliveryExtrasUseCase(parameters),
   );
   return { router: controller.router };
 }

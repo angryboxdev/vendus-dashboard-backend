@@ -421,4 +421,90 @@ describe("buildDreReport", () => {
     ]);
     expect(entries[1]!.description).toBe("Compra com cartão — Mercado");
   });
+
+  describe("vendas das plataformas pela Análise de Vendas", () => {
+    const analysis = {
+      closedDays: 31,
+      storedDays: 31,
+      platforms: [
+        { platform: "uber_eats", grossCents: 113_000, netCents: 100_000, orders: 40 },
+        { platform: "glovo", grossCents: 56_500, netCents: 50_000, orders: 20 },
+      ],
+    };
+
+    it("com dias guardados, mandam nas plataformas sem extrato (o SAF-T e o banco deixam de contar para a venda)", () => {
+      const report = buildDreReport(
+        input({
+          credits: [credit({ id: "u", amountCents: 30_000, platform: "uber_eats" })],
+          deliverySaft: { invoicedCents: 999_999, vatRate: 0.13 },
+          deliverySalesAnalysis: analysis,
+        }),
+      );
+      const uber = report.revenue.byPlatform.find((p) => p.platform === "uber_eats")!;
+      expect(uber).toMatchObject({ source: "sales_analysis", grossCents: 113_000, netCents: 100_000, salesVatCents: 13_000, receivedCents: 30_000 });
+      // Comissão pela taxa dos parâmetros (30% sobre o faturado com IVA, por omissão).
+      expect(uber.commissionNetCents).toBe(33_900);
+      expect(report.revenue.byPlatform.find((p) => p.platform === "glovo")).toMatchObject({ source: "sales_analysis", grossCents: 56_500 });
+      expect(report.revenue.platformsNetCents).toBe(150_000);
+      expect(report.revenue.salesAnalysis).toEqual({ closedDays: 31, storedDays: 31 });
+    });
+
+    it("o extrato importado continua a mandar na sua plataforma", () => {
+      const report = buildDreReport(
+        input({
+          deliverySalesAnalysis: analysis,
+          deliveryStatements: [
+            { platform: "uber_eats", salesGrossCents: 120_000, salesNetCents: 106_000, salesVatCents: 12_000, promotionsNetCents: 6_000, commissionNetCents: 30_000, commissionVatCents: 6_900, marketingNetCents: 0, marketingVatCents: 0, otherNetCents: 0 },
+          ],
+        }),
+      );
+      expect(report.revenue.byPlatform.find((p) => p.platform === "uber_eats")).toMatchObject({ source: "statements", grossCents: 120_000 });
+      expect(report.revenue.byPlatform.find((p) => p.platform === "glovo")).toMatchObject({ source: "sales_analysis" });
+    });
+
+    it("sem dias guardados no mês, tudo como antes (SAF-T / banco) e a cobertura diz 0", () => {
+      const report = buildDreReport(
+        input({
+          credits: [credit({ id: "u", amountCents: 300_000, platform: "uber_eats" })],
+          deliverySaft: { invoicedCents: 800_000, vatRate: 0.1325 },
+          deliverySalesAnalysis: { closedDays: 31, storedDays: 0, platforms: [] },
+        }),
+      );
+      expect(report.revenue.byPlatform[0]).toMatchObject({ source: "saft", grossCents: 800_000 });
+      expect(report.revenue.salesAnalysis).toEqual({ closedDays: 31, storedDays: 0 });
+    });
+
+    it("ads e mercadoria oferecida lançados à mão: o ads abate; a oferecida soma à venda e sai como promoção (resultado igual)", () => {
+      const base = input({ deliverySalesAnalysis: analysis });
+      const withExtras = input({
+        deliverySalesAnalysis: analysis,
+        parameters: {
+          ...base.parameters,
+          marketingNetCents: { uber_eats: 5_000, glovo: 0, bolt_food: 0 },
+          offeredNetCents: { uber_eats: 8_000, glovo: 0, bolt_food: 0 },
+          deliveryExtrasConfirmed: true,
+        },
+      });
+      const before = buildDreReport(base);
+      const after = buildDreReport(withExtras);
+      const uber = after.revenue.byPlatform.find((p) => p.platform === "uber_eats")!;
+      expect(uber).toMatchObject({ netCents: 108_000, promotionsNetCents: 8_000, marketingNetCents: 5_000, marketingVatCents: 1_150 });
+      expect(uber.contributionCents).toBe(100_000 - 33_900 - 5_000);
+      expect(after.platformCosts).toMatchObject({ promotionsNetCents: 8_000, marketingNetCents: 5_000 });
+      // A oferecida não mexe no resultado (o faturado já vinha sem ela; o custo está nas compras); o ads sim.
+      expect(after.resultCents).toBe(before.resultCents! - 5_000);
+      // O IVA das vendas não muda com a oferecida.
+      expect(after.vat.salesCents).toBe(before.vat.salesCents);
+    });
+
+    it("sem extrato nem vendas guardadas, a mercadoria oferecida também aparece (pelo banco)", () => {
+      const report = buildDreReport(
+        input({
+          parameters: { ...resolveDreParameters(null, null), offeredNetCents: { uber_eats: 0, glovo: 0, bolt_food: 2_000 } },
+        }),
+      );
+      expect(report.revenue.byPlatform).toEqual([expect.objectContaining({ platform: "bolt_food", source: "bank", netCents: 2_000, promotionsNetCents: 2_000 })]);
+      expect(report.revenue.salesAnalysis).toBeNull();
+    });
+  });
 });
