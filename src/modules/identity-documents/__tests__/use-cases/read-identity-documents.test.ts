@@ -1,7 +1,7 @@
 import { mintOrganizationId } from "../../../../kernel/organization-id.js";
 import { ReadIdentityDocumentsUseCase } from "../../application/use-cases/read-identity-documents.use-case.js";
 import type { RawDocumentReading } from "../../domain/entities/identity-document.js";
-import { IdentityDocumentsValidationError, IdentityReaderUnavailableError } from "../../domain/errors.js";
+import { IdentityDocumentsValidationError, IdentityReadFailedError, IdentityReaderUnavailableError } from "../../domain/errors.js";
 import { FakeAudit, FakeIdentityReader, FixedClock } from "../fakes/fake-identity-ports.js";
 
 const ORG = mintOrganizationId("00000000-0000-4000-8000-000000000001");
@@ -48,6 +48,15 @@ describe("ReadIdentityDocumentsUseCase", () => {
     const r = await run([pdf("erro"), pdf("cc")]);
     expect(r.documents[0]).toMatchObject({ fileIndex: 0, kind: null, warnings: [expect.stringMatching(/Não foi possível ler/)] });
     expect(r.suggested.firstName).toBe("Ana");
+  });
+
+  it("o motivo da falha do leitor chega à pessoa (ex.: chave recusada)", async () => {
+    const { run, reader } = setup();
+    reader.read = async () => {
+      throw new IdentityReadFailedError("auth");
+    };
+    const r = await run([pdf("cc")]);
+    expect(r.documents[0]!.warnings).toEqual(["A leitura automática está indisponível: a chave da IA foi recusada — avise o administrador."]);
   });
 
   it("ficheiro sem documentos de identificação → aviso", async () => {

@@ -1,7 +1,7 @@
 # Module: identity-documents
 
 > Status: active
-> Last updated: 2026-12-03
+> Last updated: 2026-12-03 (fotos, frente/verso, motivo das falhas)
 
 ---
 
@@ -56,8 +56,9 @@ chamados pelo frontend depois de a pessoa confirmar.
 
 - `RawDocumentReading` — o que o leitor devolve, tal como impresso.
 - `parseMrz` (`services/mrz.ts`) — TD3 (passaporte, 2×44) e TD1 (cartões, 3×30), ICAO 9303: dígitos de controlo (7-3-1), número longo nos dados opcionais (TD1), século da data de nascimento (nunca no futuro).
+- `kindFromMrz` — tipo pelo código da MRZ quando a IA não o reconhece (ex.: só o verso numa foto): `P…` passaporte; TD1 emitido por PRT: `IR` Título de Residência, `I`/`ID` Cartão de Cidadão.
 - `normalizeReading` — valida datas, NIF português (módulo 11), NISS (11 dígitos), código de país → alfa-2 (`toAlpha2`, incl. `D`, `GBD`, `RKS`), nomes com maiúscula inicial e partículas em minúsculas («João da Silva»). **MRZ que confere prevalece** sobre a zona visual em número, datas, sexo e nacionalidade (com aviso); os nomes ficam os da zona visual (têm acentos), com aviso se não conferirem. Avisa documento caducado e ficheiro que não é CC/TR/Passaporte. Valores inválidos não são sugeridos.
-- `mergeReadings` — junta vários documentos: cada campo vem do documento mais fiável (MRZ verificada, depois CC > Passaporte > TR); o **número de identificação** segue CC > TR > Passaporte (para estrangeiros, o TR). Valores diferentes → `conflicts` (nomes comparados sem acentos/maiúsculas; o número de identificação nunca é conflito).
+- `mergeReadings` — junta vários documentos: cada campo vem do documento mais fiável (MRZ verificada, depois CC > Passaporte > TR); o **número de identificação** segue CC > TR > Passaporte (para estrangeiros, o TR). Valores diferentes → `conflicts` (nomes comparados sem acentos/maiúsculas; o número de identificação nunca é conflito). **Nomes**: primeiro os impressos (`namesFromPrint`) e, entre grafias iguais, a com acentos — a MRZ do verso não os tem. Frente e verso em ficheiros separados são duas leituras do mesmo documento e juntam-se aqui (nome/validade da frente, NIF/NISS/MRZ do verso).
 
 ## Ports
 
@@ -79,13 +80,14 @@ chamados pelo frontend depois de a pessoa confirmar.
 
 ### Output
 
-- `OpenAiIdentityReaderAdapter` — OpenAI Chat Completions com imagens (`OPENAI_MODEL_VISION`, por omissão `gpt-4o`), `response_format: json_object`, temperatura 0. PDF → PNG por página com `pdf-to-img` (no máximo 4 páginas), em memória.
+- `OpenAiIdentityReaderAdapter` — OpenAI Chat Completions com imagens, modelo `gpt-4o` (o mesmo das faturas; `IDENTITY_DOCUMENTS_MODEL` só para trocar de propósito), `response_format: json_object`, `max_completion_tokens` e sem `temperature` (aceites por todos os modelos). PDF → PNG por página com `pdf-to-img` (no máximo 4 páginas), em memória. Falhas → `IdentityReadFailedError` com motivo (`auth` 401/403, `rate_limit` 429, `refused`, `unreadable` 400/JSON/PDF, `service`), mensagem própria para a pessoa e uma linha de log `identity_documents.read_failed` com etapa, estado e código da API — nunca conteúdo.
 - Relógio: `OrganizationTimezoneClock` (settings); auditoria: `auditModule.recorder` — ligados no `server.ts`.
 
 ## Design decisions (ADR summary)
 
 - **IA da OpenAI, como as faturas** (decisão do utilizador, 2026-12-03): funciona com digitalizações e fotos, sem dependências novas. Implica enviar a imagem do documento de identificação à OpenAI (dados pessoais — RGPD): o ficheiro só passa em memória, não é guardado nem registado em logs, e a auditoria não leva valores. Alternativa rejeitada: OCR local (dependência nova, muito menos fiável em digitalizações).
 - **Guardar os PDFs na ficha** (decisão do utilizador, 2026-12-03): feito pelo frontend no endpoint já existente `POST /api/novo-rh/people/:id/documents` (categoria `cartao_cidadao` / `titulo_residencia` / `passaporte`, `mandatory=true`, validade lida) — cumpre o requisito «Documento de identificação» e ativa os avisos de validade. Desmarcável no resumo.
+- **Fotos de telemóvel e frente/verso separados** (2026-12-03, a pedido do utilizador após o primeiro teste real falhar): o documento pode chegar por foto ou PDF, junto ou separado. A instrução da IA descreve o verso do TR/CC; o tipo também se deduz da MRZ; o erro deixou de ser genérico para se saber a causa.
 - **Rota fora de `/novo-rh/people`**: esse prefixo exige `Idempotency-Key` e guarda a resposta na tabela de idempotência; aqui a resposta tem dados pessoais e não deve ficar guardada.
 - **MRZ como verificação, não como fonte única**: a IA transcreve a MRZ e o domínio confere os dígitos; só uma MRZ que confere corrige a zona visual. Nomes da MRZ não têm acentos (e são cortados), por isso nunca substituem os impressos.
 - **Sem gravação aqui**: ler ≠ criar. A ficha e os documentos continuam a passar pelas regras e permissões dos módulos `people` e `documents`.

@@ -1,5 +1,5 @@
 import type { IdentityImportResult, ReadDocument } from "../../domain/entities/identity-document.js";
-import { IdentityDocumentsValidationError, IdentityReaderUnavailableError } from "../../domain/errors.js";
+import { IdentityDocumentsValidationError, IdentityReadFailedError, IdentityReaderUnavailableError } from "../../domain/errors.js";
 import type { ReadIdentityDocumentsCommand, ReadIdentityDocumentsPort } from "../../domain/ports/in/read-identity-documents.port.js";
 import type { IdentityClockPort, IdentityDocumentReaderPort, IdentityReadAuditPort } from "../../domain/ports/out/identity-documents.ports.js";
 import { mergeReadings, normalizeReading } from "../../domain/services/identity-reading.service.js";
@@ -30,8 +30,8 @@ export class ReadIdentityDocumentsUseCase implements ReadIdentityDocumentsPort {
           const raws = await this.reader.read({ buffer: file.buffer, mimeType: file.mimeType });
           if (raws.length === 0) return [failed(index, file.name, "Não foi encontrado nenhum documento de identificação neste ficheiro.")];
           return raws.map((raw) => normalizeReading(raw, { index, name: file.name }, today));
-        } catch {
-          return [failed(index, file.name, "Não foi possível ler este ficheiro — tente outra digitalização ou preencha à mão.")];
+        } catch (e) {
+          return [failed(index, file.name, (e instanceof IdentityReadFailedError ? e : new IdentityReadFailedError("unreadable")).message)];
         }
       }),
     );
@@ -58,6 +58,7 @@ function failed(fileIndex: number, fileName: string, warning: string): ReadDocum
     kind: null,
     fields: { firstName: null, lastName: null, documentNumber: null, birthDate: null, sex: null, nationality: null, expiryDate: null, nif: null, niss: null },
     mrzVerified: false,
+    namesFromPrint: false,
     warnings: [warning],
   };
 }

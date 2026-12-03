@@ -1,6 +1,7 @@
 import type { RawDocumentReading } from "../../domain/entities/identity-document.js";
 import { toAlpha2 } from "../../domain/services/country-codes.js";
-import { isValidPtNif, mergeReadings, normalizeReading, titleCaseName } from "../../domain/services/identity-reading.service.js";
+import { isValidPtNif, kindFromMrz, mergeReadings, normalizeReading, titleCaseName } from "../../domain/services/identity-reading.service.js";
+import { checkDigit } from "../../domain/services/mrz.js";
 import { buildTd3 } from "../fakes/mrz-builder.js";
 
 const TODAY = "2026-12-03";
@@ -152,5 +153,49 @@ describe("mergeReadings — vários documentos de uma vez", () => {
   it("documento desconhecido não dá número de identificação", () => {
     const unknown = normalizeReading(raw({ documentNumber: "AB12345" }), file(0), TODAY);
     expect(mergeReadings([unknown]).suggested.idCardNumber).toBeUndefined();
+  });
+});
+
+describe("kindFromMrz — tipo pelo código da MRZ (ex.: só o verso numa foto)", () => {
+  it("reconhece passaporte, Título de Residência e Cartão de Cidadão portugueses", () => {
+    expect(kindFromMrz({ format: "TD3", documentCode: "P", issuingState: "NP" })).toBe("passaporte");
+    expect(kindFromMrz({ format: "TD1", documentCode: "IR", issuingState: "PT" })).toBe("titulo_residencia");
+    expect(kindFromMrz({ format: "TD1", documentCode: "I", issuingState: "PT" })).toBe("cartao_cidadao");
+    expect(kindFromMrz({ format: "TD1", documentCode: "ID", issuingState: "ES" })).toBeNull();
+  });
+});
+
+describe("Título de Residência em duas fotos (frente e verso em ficheiros separados)", () => {
+  // MRZ sintética no formato do TR português (código «IR», emissor PRT) — dados fictícios.
+  const trBackMrz = () => {
+    const pad = (x: string, n: number) => (x + "<".repeat(n)).slice(0, n);
+    const num = "9X1234A56";
+    const l1 = pad(`IRPRT${num}${checkDigit(num)}`, 30);
+    const head = `950302${checkDigit("950302")}M300101${checkDigit("300101")}BRA${"<".repeat(11)}`;
+    const composite = l1.slice(5, 30) + head.slice(0, 7) + head.slice(8, 15) + head.slice(18, 29);
+    return [l1, head + String(checkDigit(composite)), pad("DOS<SANTOS<SILVA<<JOAO", 30)];
+  };
+
+  it("o verso sem tipo reconhecido pela IA passa a TR pela MRZ e junta-se à frente", () => {
+    const front = normalizeReading(
+      raw({ kind: "titulo_residencia", givenNames: "João", surname: "DOS SANTOS SILVA", documentNumber: "9X1234A56", birthDate: "1995-03-02", sex: "M", nationality: "BRA", expiryDate: "2030-01-01" }),
+      file(0),
+      TODAY,
+    );
+    const back = normalizeReading(raw({ kind: null, nif: "123456789", niss: "12345678901", mrz: trBackMrz() }), file(1), TODAY);
+    expect(back).toMatchObject({ kind: "titulo_residencia", mrzVerified: true, warnings: [] });
+    const r = mergeReadings([front, back]);
+    expect(r.suggested).toEqual({ firstName: "João", lastName: "dos Santos Silva", birthDate: "1995-03-02", gender: "M", nationality: "BR", idCardNumber: "9X1234A56", nif: "123456789", niss: "12345678901" });
+    expect(r.conflicts).toEqual([]);
+  });
+});
+
+describe("nomes iguais com e sem acentos", () => {
+  it("fica a grafia com acentos, mesmo que a outra venha de um documento mais fiável", () => {
+    const back = normalizeReading(raw({ kind: "titulo_residencia", givenNames: "ANDRE", surname: "DO CARMO" }), file(1), TODAY);
+    const front = normalizeReading(raw({ kind: "titulo_residencia", givenNames: "André", surname: "DO CARMO" }), file(0), TODAY);
+    const r = mergeReadings([{ ...back, mrzVerified: true }, front]);
+    expect(r.suggested.firstName).toBe("André");
+    expect(r.conflicts).toEqual([]);
   });
 });
