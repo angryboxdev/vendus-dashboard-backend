@@ -65,7 +65,7 @@ describe("OpenAiIdentityReaderAdapter.read (API simulada)", () => {
   it("chave recusada → motivo «auth», sem dados pessoais no log", async () => {
     mockCreate.mockRejectedValue(Object.assign(new Error("Incorrect API key"), { status: 401, code: "invalid_api_key" }));
     await expect(reader().read(jpg)).rejects.toMatchObject({ reason: "auth" });
-    expect((console.error as jest.Mock).mock.calls[0][0]).toBe('{"event":"identity_documents.read_failed","stage":"openai","status":401,"code":"invalid_api_key"}');
+    expect((console.error as jest.Mock).mock.calls[0][0]).toBe('{"event":"identity_documents.read_failed","provider":"openai","stage":"request","status":401,"code":"invalid_api_key"}');
   });
 
   it("recusa do modelo → motivo «refused»", async () => {

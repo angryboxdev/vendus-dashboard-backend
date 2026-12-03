@@ -744,6 +744,8 @@ const peopleModule = createPeopleModule({
 app.use("/api", peopleModule.router);
 // Novo colaborador → «Importar documento»: lê CC/TR/Passaporte (IA de visão, como as faturas) e pré-preenche a ficha.
 const identityDocumentsModule = createIdentityDocumentsModule({
+  // Gemini primeiro (a mesma chave/modelo do assistente); OpenAI como alternativa se o Gemini falhar ou não estiver configurado.
+  gemini: { apiKey: process.env.GEMINI_API_KEY ?? "", model: process.env.GEMINI_MODEL || "gemini-2.5-flash" },
   // Mesmo modelo da leitura de faturas (comprovado em produção); IDENTITY_DOCUMENTS_MODEL só para trocar de propósito.
   openai: { apiKey: ENV.OPENAI_API_KEY, model: process.env.IDENTITY_DOCUMENTS_MODEL || "gpt-4o" },
   clock: new OrganizationTimezoneClock(createScopedQuery),
