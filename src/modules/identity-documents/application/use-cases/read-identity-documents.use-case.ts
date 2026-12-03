@@ -28,7 +28,7 @@ export class ReadIdentityDocumentsUseCase implements ReadIdentityDocumentsPort {
       files.map(async (file, index): Promise<ReadDocument[]> => {
         try {
           const raws = await this.reader.read({ buffer: file.buffer, mimeType: file.mimeType });
-          if (raws.length === 0) return [failed(index, file.name, "Não foi encontrado nenhum documento de identificação neste ficheiro.")];
+          if (raws.length === 0) return [failed(index, file.name, "Não encontrei um documento de identificação neste ficheiro — use uma foto nítida do verso do cartão (com as linhas «<») ou da página do passaporte.")];
           return raws.map((raw) => normalizeReading(raw, { index, name: file.name }, today));
         } catch (e) {
           return [failed(index, file.name, (e instanceof IdentityReadFailedError ? e : new IdentityReadFailedError("unreadable")).message)];

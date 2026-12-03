@@ -63,7 +63,7 @@ describe("ReadIdentityDocumentsUseCase", () => {
     const { run } = setup();
     const r = await run([pdf("fatura")]);
     expect(r.documents).toHaveLength(1);
-    expect(r.documents[0]!.warnings[0]).toMatch(/Não foi encontrado/);
+    expect(r.documents[0]!.warnings[0]).toMatch(/Não encontrei um documento de identificação/);
     expect(r.suggested).toEqual({});
   });
 

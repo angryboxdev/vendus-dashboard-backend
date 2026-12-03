@@ -53,11 +53,11 @@ describe("toAlpha2", () => {
 describe("normalizeReading", () => {
   it("normaliza a zona visual do Cartão de Cidadão (NIF e NISS do verso)", () => {
     const d = normalizeReading(
-      raw({ kind: "cartao_cidadao", givenNames: "JOÃO PEDRO", surname: "DA SILVA", documentNumber: "12345678 9 ZZ1", birthDate: "1990-01-15", sex: "M", nationality: "PRT", expiryDate: "2031-01-01", nif: "123 456 789", niss: "12345678901" }),
+      raw({ kind: "cartao_cidadao", givenNames: "JOÃO PEDRO", surname: "DA SILVA", documentNumber: "12345678 9 ZZ1", birthDate: "1990-01-15", sex: "M", nationality: "PRT", expiryDate: "2031-01-01", nif: "123 456 789", niss: "12345678902" }),
       file(0),
       TODAY,
     );
-    expect(d.fields).toEqual({ firstName: "João Pedro", lastName: "da Silva", documentNumber: "123456789ZZ1", birthDate: "1990-01-15", sex: "M", nationality: "PT", expiryDate: "2031-01-01", nif: "123456789", niss: "12345678901" });
+    expect(d.fields).toEqual({ firstName: "João Pedro", lastName: "da Silva", documentNumber: "123456789ZZ1", birthDate: "1990-01-15", sex: "M", nationality: "PT", expiryDate: "2031-01-01", nif: "123456789", niss: "12345678902" });
     expect(d.warnings).toEqual([]);
   });
 
@@ -182,10 +182,10 @@ describe("Título de Residência em duas fotos (frente e verso em ficheiros sepa
       file(0),
       TODAY,
     );
-    const back = normalizeReading(raw({ kind: null, nif: "123456789", niss: "12345678901", mrz: trBackMrz() }), file(1), TODAY);
+    const back = normalizeReading(raw({ kind: null, nif: "123456789", niss: "12345678902", mrz: trBackMrz() }), file(1), TODAY);
     expect(back).toMatchObject({ kind: "titulo_residencia", mrzVerified: true, warnings: [] });
     const r = mergeReadings([front, back]);
-    expect(r.suggested).toEqual({ firstName: "João", lastName: "dos Santos Silva", birthDate: "1995-03-02", gender: "M", nationality: "BR", idCardNumber: "9X1234A56", nif: "123456789", niss: "12345678901" });
+    expect(r.suggested).toEqual({ firstName: "João", lastName: "dos Santos Silva", birthDate: "1995-03-02", gender: "M", nationality: "BR", idCardNumber: "9X1234A56", nif: "123456789", niss: "12345678902" });
     expect(r.conflicts).toEqual([]);
   });
 });
