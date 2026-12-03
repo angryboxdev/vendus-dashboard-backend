@@ -69,6 +69,7 @@ import { createAuditModule } from "./modules/audit/audit.module.js";
 import { createOrgStructureModule } from "./modules/org-structure/org-structure.module.js";
 import { createNotificationsModule } from "./modules/notifications/notifications.module.js";
 import { createPeopleModule } from "./modules/people/people.module.js";
+import { createIdentityDocumentsModule } from "./modules/identity-documents/identity-documents.module.js";
 import { createTimeBaseModule } from "./modules/time-base/time-base.module.js";
 import { createAttendanceModule } from "./modules/attendance/attendance.module.js";
 import { createAbsencesModule } from "./modules/absences/absences.module.js";
@@ -741,6 +742,13 @@ const peopleModule = createPeopleModule({
   },
 });
 app.use("/api", peopleModule.router);
+// Novo colaborador → «Importar documento»: lê CC/TR/Passaporte (IA de visão, como as faturas) e pré-preenche a ficha.
+const identityDocumentsModule = createIdentityDocumentsModule({
+  openai: { apiKey: ENV.OPENAI_API_KEY, model: ENV.OPENAI_MODEL_VISION },
+  clock: new OrganizationTimezoneClock(createScopedQuery),
+  audit: auditModule.recorder,
+});
+app.use("/api", identityDocumentsModule.router);
 const settingsModule = createSettingsModule({
   canRetroactive: (req) => !!req.access && can(req.access, "governance.settings_retroactive", "MANAGE"),
   audit: auditModule.recorder,

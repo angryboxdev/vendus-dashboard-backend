@@ -144,6 +144,8 @@ export const ROUTE_RULES: RouteRule[] = [
   { pattern: /^\/api\/novo-rh\/documents\/(overview|archive|pending)$/, target: p("hr.documents") },
   { pattern: /^\/api\/novo-rh\/payslips(\/|$)/, target: p("hr.payslip_import") },
   { pattern: /^\/api\/novo-rh\/people(\/|$)/, target: p("hr.employees") },
+  // Novo colaborador → «Importar documento» (só lê; POST = MANAGE, como criar a ficha).
+  { pattern: /^\/api\/novo-rh\/identity-documents\/read$/, target: p("hr.employees") },
   { pattern: /^\/api\/novo-rh\/org-chart$/, methods: GET, target: p("hr.employees") },
   { pattern: /^\/api\/novo-rh\/time\/(holiday-calendars|holidays)(\/|$)/, target: p("company.holidays") },
   { pattern: /^\/api\/novo-rh\/time\/vacation-calendars(\/|$)/, target: p("hr.leave") },

@@ -1,10 +1,10 @@
 # Matriz de autorização (perfil × endpoint)
 
-> Gerado por `npm run authz:matrix` em 2026-12-02. Não editar à mão.
+> Gerado por `npm run authz:matrix` em 2026-12-03. Não editar à mão.
 > Perfis de sistema com as permissões por defeito; exceções individuais não entram.
 > ✔ permitido · ✖ negado (403) · — montada antes da autenticação (quiosque, dispositivos, públicas, cron), fora do guarda.
 
-Endpoints: 777 · pré-autenticação: 20 · não classificados: 0
+Endpoints: 778 · pré-autenticação: 20 · não classificados: 0
 
 | Método | Endpoint | Regra | admin | manager | rh | financeiro | colaborador |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -404,6 +404,7 @@ Endpoints: 777 · pré-autenticação: 20 · não classificados: 0
 | PUT | `/api/novo-rh/google-reviews/locations/:id` | permission:company.locations:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
 | GET | `/api/novo-rh/google-reviews/locations/:id/reviews` | permission:hr.overview:READ | ✔ | ✔ | ✔ | ✖ | ✖ |
 | GET | `/api/novo-rh/google-reviews/search` | permission:company.locations:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| POST | `/api/novo-rh/identity-documents/read` | permission:hr.employees:MANAGE | ✔ | ✖ | ✔ | ✖ | ✖ |
 | GET | `/api/novo-rh/inbox` | base | ✔ | ✔ | ✔ | ✔ | ✖ |
 | POST | `/api/novo-rh/inbox/decide` | base | ✔ | ✔ | ✔ | ✔ | ✖ |
 | GET | `/api/novo-rh/invitations` | permission:hr.employees:READ | ✔ | ✔ | ✔ | ✖ | ✖ |
