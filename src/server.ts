@@ -5,6 +5,7 @@ import cors from "cors";
 import { documentsRoutes } from "./routes/documentsRoutes.js";
 import { dreRoutes } from "./routes/dreRoutes.js";
 import express from "express";
+import path from "node:path";
 import { createInternalCronRouter } from "./routes/internalCronRoutes.js";
 import { pizzaRoutes } from "./routes/pizzaRoutes.js";
 import { preparationRoutes } from "./routes/preparationRoutes.js";
@@ -176,6 +177,14 @@ app.use((req, res, next) => {
 
 // `commit` (fornecido pelo Render) confirma qual versão está no ar depois de um deploy.
 app.get("/api/health", (_req, res) => res.json({ ok: true, commit: (process.env.RENDER_GIT_COMMIT ?? "").slice(0, 7) || null }));
+
+// TEMPORÁRIO (branch margem-angrybox): relatório estático de margem da Angry Box
+// servido por link sem login. Remover assim que deixar de ser necessário.
+app.get("/relatorios/angrybox-margem", (_req, res) => {
+  res.set("X-Robots-Tag", "noindex, nofollow");
+  res.set("Cache-Control", "no-store");
+  res.sendFile(path.resolve(process.cwd(), "public/relatorios/angrybox-out-nov-2026.html"));
+});
 
 // populateAuth runs for ALL routes (populates req.auth from Bearer token if present)
 app.use(populateAuth);
