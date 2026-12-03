@@ -74,6 +74,19 @@ export function isValidPtNif(nif: string): boolean {
   return (check >= 10 ? 0 : check) === Number(nif[8]);
 }
 
+/**
+ * Tipo pelo código da MRZ, quando a IA não o reconheceu (ex.: só o verso numa
+ * foto): passaporte «P…»; cartões portugueses — Título de Residência «IR»,
+ * Cartão de Cidadão «I»/«ID».
+ */
+export function kindFromMrz(mrz: { documentCode: string; issuingState: string | null; format: "TD1" | "TD3" }): IdentityDocumentKind | null {
+  if (mrz.documentCode.startsWith("P")) return "passaporte";
+  if (mrz.format !== "TD1" || mrz.issuingState !== "PT") return null;
+  if (mrz.documentCode === "IR") return "titulo_residencia";
+  if (mrz.documentCode === "I" || mrz.documentCode === "ID") return "cartao_cidadao";
+  return null;
+}
+
 const ddmmyyyy = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 
 /**
@@ -86,7 +99,7 @@ export function normalizeReading(raw: RawDocumentReading, file: { index: number;
   const warnings: string[] = [];
   const mrz = parseMrz(raw.mrz, today);
   let kind: IdentityDocumentKind | null = isIdentityDocumentKind(raw.kind) ? raw.kind : null;
-  if (!kind && mrz?.valid && mrz.documentCode.startsWith("P")) kind = "passaporte";
+  if (!kind && mrz?.valid) kind = kindFromMrz(mrz);
 
   const fields: IdentityFields = {
     firstName: titleCaseName(raw.givenNames),
@@ -138,7 +151,8 @@ export function normalizeReading(raw: RawDocumentReading, file: { index: number;
   if (fields.expiryDate && fields.expiryDate < today) warnings.push(`Documento caducado desde ${ddmmyyyy(fields.expiryDate)}.`);
   if (!kind) warnings.push("Não parece um Cartão de Cidadão, Título de Residência ou Passaporte.");
 
-  return { fileIndex: file.index, fileName: file.name, kind, fields, mrzVerified: mrz?.valid === true, warnings };
+  const namesFromPrint = !!(titleCaseName(raw.givenNames) || titleCaseName(raw.surname));
+  return { fileIndex: file.index, fileName: file.name, kind, fields, mrzVerified: mrz?.valid === true, namesFromPrint, warnings };
 }
 
 /** Qual documento manda em cada campo quando há mais de um. */
@@ -157,6 +171,8 @@ const value = (d: ReadDocument, f: SuggestedField): string | null => {
       return x[f];
   }
 };
+/** Quantas letras acentuadas — entre grafias iguais, a com acentos é a impressa. */
+const accents = (s: string) => (s.normalize("NFD").match(/[̀-ͯ]/g) ?? []).length;
 const sameValue = (f: SuggestedField, a: string, b: string) =>
   f === "firstName" || f === "lastName" ? foldName(a) === foldName(b) : a === b;
 
@@ -183,9 +199,11 @@ export function mergeReadings(documents: ReadDocument[]): IdentityImportResult {
     const candidates = documents
       .filter((d) => value(d, f) !== null && (f !== "idCardNumber" || order.includes(d.kind)))
       .sort((a, b) =>
-        f === "idCardNumber"
+        // Nomes: primeiro os impressos (têm acentos); a MRZ não os tem e corta-os.
+        ((f === "firstName" || f === "lastName") && (Number(b.namesFromPrint) - Number(a.namesFromPrint) || accents(value(b, f)!) - accents(value(a, f)!))) ||
+        (f === "idCardNumber"
           ? byRank(a) - byRank(b) || Number(b.mrzVerified) - Number(a.mrzVerified) || a.fileIndex - b.fileIndex
-          : Number(b.mrzVerified) - Number(a.mrzVerified) || byRank(a) - byRank(b) || a.fileIndex - b.fileIndex,
+          : Number(b.mrzVerified) - Number(a.mrzVerified) || byRank(a) - byRank(b) || a.fileIndex - b.fileIndex),
       );
     const best = candidates[0];
     if (!best) continue;

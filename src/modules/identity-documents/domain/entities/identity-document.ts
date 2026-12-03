@@ -56,6 +56,8 @@ export interface ReadDocument {
   fields: IdentityFields;
   /** A MRZ foi lida e os dígitos de controlo conferem. */
   mrzVerified: boolean;
+  /** O nome veio da zona impressa (com acentos) e não só da MRZ (sem acentos, cortada). */
+  namesFromPrint: boolean;
   warnings: string[];
 }
 

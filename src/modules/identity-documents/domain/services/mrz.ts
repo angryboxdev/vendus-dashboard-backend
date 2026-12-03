@@ -10,6 +10,8 @@ import { toAlpha2 } from "./country-codes.js";
 export interface MrzData {
   format: "TD1" | "TD3";
   documentCode: string;
+  /** Estado emissor (alfa-2), ex.: PT no CC e no Título de Residência. */
+  issuingState: string | null;
   documentNumber: string;
   surname: string;
   givenNames: string;
@@ -88,6 +90,7 @@ function parseTd3(l1: string, l2: string, today: string): MrzData {
   return {
     format: "TD3",
     documentCode: trimFill(l1.slice(0, 2)),
+    issuingState: toAlpha2(l1.slice(2, 5)),
     documentNumber: trimFill(docNumber),
     ...names(l1.slice(5)),
     birthDate: mrzDate(birth, "birth", today),
@@ -115,6 +118,7 @@ function parseTd1(l1: string, l2: string, l3: string, today: string): MrzData {
   return {
     format: "TD1",
     documentCode: trimFill(l1.slice(0, 2)),
+    issuingState: toAlpha2(l1.slice(2, 5)),
     documentNumber: trimFill(docNumber),
     ...names(l3),
     birthDate: mrzDate(birth, "birth", today),
