@@ -87,6 +87,14 @@ export function kindFromMrz(mrz: { documentCode: string; issuingState: string | 
   return null;
 }
 
+/** NISS português: 11 dígitos; o último é 9 − (Σ dígito × peso mod 10), pesos 29,23,19,17,13,11,7,5,3,2. */
+export function isValidPtNiss(niss: string): boolean {
+  if (!/^\d{11}$/.test(niss)) return false;
+  const weights = [29, 23, 19, 17, 13, 11, 7, 5, 3, 2];
+  const sum = weights.reduce((acc, w, i) => acc + w * Number(niss[i]), 0);
+  return 9 - (sum % 10) === Number(niss[10]);
+}
+
 const ddmmyyyy = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 
 /**
@@ -120,7 +128,7 @@ export function normalizeReading(raw: RawDocumentReading, file: { index: number;
   }
   const niss = (raw.niss ?? "").replace(/\D/g, "");
   if (niss) {
-    if (/^\d{11}$/.test(niss)) fields.niss = niss;
+    if (isValidPtNiss(niss)) fields.niss = niss;
     else warnings.push("O número de Segurança Social lido não é válido — confirme-o à mão.");
   }
 

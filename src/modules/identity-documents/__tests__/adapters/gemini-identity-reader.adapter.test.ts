@@ -83,8 +83,10 @@ describe("FallbackIdentityReaderAdapter", () => {
     expect(new FallbackIdentityReaderAdapter([a]).available).toBe(false);
   });
 
-  it("se todos falharem, fica o erro do último", async () => {
-    const r = new FallbackIdentityReaderAdapter([new StubReader(true, new IdentityReadFailedError("rate_limit")), new StubReader(true, new IdentityReadFailedError("auth"))]);
-    await expect(r.read(jpg)).rejects.toMatchObject({ reason: "auth" });
+  it("se todos falharem, fica o erro mais útil: o do ficheiro antes de «chave recusada»", async () => {
+    const r = new FallbackIdentityReaderAdapter([new StubReader(true, new IdentityReadFailedError("unreadable")), new StubReader(true, new IdentityReadFailedError("auth"))]);
+    await expect(r.read(jpg)).rejects.toMatchObject({ reason: "unreadable" });
+    const onlyAuth = new FallbackIdentityReaderAdapter([new StubReader(true, new IdentityReadFailedError("auth"))]);
+    await expect(onlyAuth.read(jpg)).rejects.toMatchObject({ reason: "auth" });
   });
 });
