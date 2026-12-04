@@ -1,7 +1,7 @@
 # Módulo: invoices
 
 > Status: ativo
-> Última atualização: 2026-10-26 (QR em vetor noutras páginas e vários por página; linhas da IA conferidas com o QR; fornecedor por dica/nome com NIF ≠ QR recusado; documento de pagamento → uma fatura por QR com `payment_group_id`; associação automática à recorrência ao lançar — ADR-0041)
+> Última atualização: 2026-12-04 (estado de pagamento derivado — ADR-0047 — e conferência «página atual × novo Financeiro», fase 0 do novo ecrã de Faturas)
 
 ---
 
@@ -409,6 +409,23 @@ O módulo exporta `markInvoicePaid` (a mesma instância do router) para o `payab
 (`bank_statements_grouped_settlement_rpc`). Notas de crédito conciliadas ficam pagas pelo banco
 (`settleInvoiceFromBank`), mas não pagam contas a pagar nem ocorrências.
 
+### Estado de pagamento derivado e conferência do novo Financeiro (2026-12-04)
+
+`domain/services/payment-state.service.ts` — `derivePaymentState`: o estado único do ADR-0047 (Por
+pagar / Em atraso / Paga parcialmente / Paga · a confirmar no banco / Paga / Paga fora do banco / Paga
+por compensação), a mesma regra do protótipo `finance-v2` do frontend. Dados antigos: uma fatura
+`paid` é um pagamento registado à mão (`legacyManualPayment`; numerário = fora do banco, o resto =
+conta da empresa, a confirmar pelo extrato). Ainda não é exposto pela API (fase 1 do plano
+`.scratch/faturas-v2-principal/spec.md`).
+
+`buildLedgerDocuments` (em `payables-summary.service.ts`) é a construção do razão do «Total a pagar»,
+extraída do `GetPayablesSummaryUseCase` sem mudar o comportamento, para a conferência usar a mesma conta.
+
+`GetInvoiceConferenceUseCase` + `invoice-conference.service.ts` + job `npm run invoices:conference:dev`
+(`ORG_ID` opcional, `OUT_DIR` para gravar): **só leitura**, compara mês a mês o valor em dívida da
+página atual com a regra nova e mostra como as faturas se vão ver (estados, pagas sem prova do banco,
+totais por categoria). Relatório só com valores agregados (sem fornecedores nem pessoas).
+
 ## SQL — alterações às tabelas
 
 ```sql
@@ -479,6 +496,7 @@ apenas faz o código passar a escrever/ler através do `ScopedQuery` e a aceitar
 
 - Domínio/use cases: `npx jest --testPathPattern="src/modules/invoices" --no-coverage`
 - Leitor determinístico: `npx jest --testPathPattern="src/modules/invoices/__tests__/domain/reading"`; prova com faturas reais (fora do repo, só local): `npx tsx "C:/Users/Bruno Fontes/faturas-teste-privado/verify-reader.mts"` (`--all <pasta>` para lotes).
+- Conferência (só leitura, dados reais da `.env`): `OUT_DIR=.scratch/faturas-v2-principal/conferencia npm run invoices:conference:dev`.
 - Adapters: integração com Supabase (requer env vars `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `OPENAI_API_KEY`).
 
 ## Alertas operacionais (GetInvoiceAlertsUseCase)
