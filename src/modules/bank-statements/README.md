@@ -255,6 +255,7 @@ ou nada, o `execute()` passou a tomar um objecto nomeado.
 - `ApplyAutoRulesPort` — aplica todas as regras ativas aos movimentos não resolvidos de um import. `ApplyAutoRulesCommand = { organizationId, statementImportId }` (antes `execute(statementImportId)`).
 - `SuggestMatchesPort` — gera sugestões de correspondência por valor + data + nome do fornecedor. `SuggestMatchesQuery = { organizationId, statementImportId }` (antes `execute(statementImportId)`).
 - `FindMovementCandidatesPort` — devolve candidatos pontuados (fatura + conta a pagar) para um movimento específico; usado pelo drawer de classificação. Cada candidato inclui `openBalanceCents` (saldo em aberto da entidade). **Filtro por saldo:** entidades com `openBalanceCents = 0` (totalmente alocadas a outros movimentos) são excluídas; entidades com alocação parcial são incluídas com o saldo residual. Payable entries associadas a uma fatura que já aparece na lista de candidatos são omitidas (evita dupla contagem). `FindMovementCandidatesQuery = { organizationId, movementId }` (antes `execute(movementId)`).
+- `SuggestInvoicePaymentsPort` — «Possíveis pagamentos no banco» a partir da fatura (só leitura). Recebe ids de faturas e devolve, por fatura, até 3 débitos sem documento que podem ser o pagamento. Só considera faturas com **mais de 30 dias de atraso** e saldo em aberto. `SuggestInvoicePaymentsQuery = { organizationId, invoiceIds, today }`.
 - `CreateReconciliationRulePort` — cria regra automática. `CreateReconciliationRuleCommand` inclui `organizationId`.
 - `ListReconciliationRulesPort` — lista regras. `ListReconciliationRulesQuery = { organizationId, activeOnly? }` (antes `execute(activeOnly?)`).
 - `DeleteReconciliationRulePort` — remove regra. `DeleteReconciliationRuleCommand = { organizationId, id }` (antes `execute(id)`).
@@ -351,6 +352,7 @@ PATCH  /api/bank-statements/movements/:movId/classify     classificação manual
 POST   /api/bank-statements/movements/:movId/document     upload de comprovativo → { documentUrl }
 GET    /api/bank-statements/movements/:movId/candidates   candidatos pontuados para um movimento
 GET    /api/bank-statements/invoices/open-balances?ids=   saldo em aberto em batch (Record<invoiceId, cents>)
+GET    /api/bank-statements/invoices/payment-suggestions?ids=[&today=]   possíveis pagamentos no banco (faturas > 30 dias em atraso)
 GET    /api/bank-statements/invoices/:invoiceId/movements movimentos conciliados a uma fatura
 GET    /api/bank-statements/rules                         listar «movimentos recorrentes» (?activeOnly=true), com usage (n.º de movimentos, última data)
 POST   /api/bank-statements/rules                         criar regra (bankAccountId, amountCents?, supplierId?, vatRate?, applyToExisting?) → appliedCount
@@ -436,6 +438,17 @@ POST   /api/bank-statements/movements/:movId/grouped-settlement              "Li
 **Candidatos incluem faturas parcialmente conciliadas por saldo em aberto** — `FindMovementCandidatesUseCase` faz um segundo passe sobre todos os links de faturas (`findAllByEntityType("invoice")`), calcula o saldo em aberto de cada uma (`totalWithVat − sum(allocatedAmountCents)`) e inclui as que não foram encontradas pela query principal mas cujo saldo em aberto ≈ `movement.amount`. O scoring destas usa `openBalanceCents` como `candidateAmount`; os candidatos da lista principal continuam a ser pontuados pelo `totalWithVat`. Assim o drawer de conciliação sugere automaticamente o pagamento residual de uma fatura paga em parcelas.
 
 **`GetInvoiceOpenBalancesUseCase` para pesquisa manual** — quando o utilizador pesquisa uma fatura manualmente no drawer (fora das auto-sugestões), o frontend não tem o `openBalanceCents` da fatura porque este não vem da query de listagem de faturas. Para resolver sem N+1 queries, o drawer faz uma única chamada a `GET /invoices/open-balances?ids=...` para todas as faturas desconhecidas nos resultados de pesquisa. O saldo mostrado é assim sempre correcto, mesmo para faturas parcialmente pagas por outros movimentos.
+
+**«Possíveis pagamentos no banco» a partir da fatura (2026-12-04)** — pedido do utilizador: as faturas por pagar devem mostrar movimentos do banco que coincidem, primeiro por data + valor e depois só pelo valor. `invoice-payment-suggestions.service.ts` (puro) usa **a mesma pontuação** da conciliação (`scoreCandidate`). Assim, o par fatura ↔ movimento é o mesmo que aparece no painel do movimento na aba de conciliação bancária. Há três níveis:
+- 1: nome + valor com confiança ≥ 70% (= `isStrongSuggestion`);
+- 2: valor com data a ≤ 30 dias do vencimento ou da data da fatura;
+- 3: só o valor.
+
+O valor compara-se com o **saldo em aberto**, com tolerância de 1 €. Movimentos com mais de 3 dias antes da data da fatura ficam de fora. Cada movimento só é proposto a uma fatura, a do melhor par, porque só pelo valor há falsos positivos (ex.: EDP 344,40 € × transferência de outro fornecedor). Os movimentos vêm de `findDebitsWithoutDocument`: débitos sem entidade conciliada.
+
+Decisões do utilizador:
+- Na fatura, a opção só aparece nas faturas **com mais de 30 dias de atraso** (`isEligibleForPaymentSuggestions`), para não haver informação a mais.
+- Nunca concilia sozinho. Confirmar = `POST /movements/:movId/reconcile` normal, e a fatura fica paga (ADR-0047).
 
 **Anulação de conciliação repõe estado de todas as faturas afectadas** — `UnreconcileMovementUseCase` apaga os links do movimento e, para cada fatura anteriormente ligada, verifica se restam alocações de outros movimentos. O resultado pode ser `none`, `partially_reconciled` ou `reconciled` consoante as alocações remanescentes — nunca se assume que a fatura volta a "none" automaticamente (pode ainda ter pagamentos parciais de outros movimentos).
 

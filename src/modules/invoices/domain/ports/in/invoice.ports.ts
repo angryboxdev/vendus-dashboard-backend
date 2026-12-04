@@ -1,3 +1,5 @@
+import type { PaymentChannel } from "../../entities/invoice.js";
+import type { PaymentState } from "../../services/payment-state.service.js";
 import type { OrganizationId } from "../../../../../kernel/organization-id.js";
 import type { LineReadingMeta } from "../../entities/ai-extraction-result.js";
 import type {
@@ -45,6 +47,9 @@ export interface InvoiceLineDTO {
   deductiblePercentage: number | null;
   deductibilityOverrideReason: string | null;
 }
+
+/** Estado de pagamento derivado (ADR-0047) com o rótulo a mostrar. */
+export type PaymentStateDTO = PaymentState & { label: string };
 
 export interface InvoiceDTO {
   id: string;
@@ -102,6 +107,12 @@ export interface InvoiceDTO {
   intakeSource: "email" | null;
   /** Documento de pagamento com várias faturas fiscais (ex.: águas + resíduos) — as do mesmo documento partilham o id. */
   paymentGroupId: string | null;
+  /** Fase 1 (ADR-0047): soma dos pagamentos parciais registados à mão (cêntimos). */
+  manualPaidCents: number | null;
+  /** Fase 1 (ADR-0047): meio do pagamento à mão (null = inferido, dados antigos). */
+  paymentChannel: PaymentChannel | null;
+  /** Estado de pagamento derivado (ADR-0047). Só na listagem, quando o razão está ligado. */
+  paymentState?: PaymentStateDTO;
   createdAt: string;
   updatedAt: string;
   /** Versão atual — enviar como `expectedVersion` ao editar/confirmar (409 `version_conflict` se mudou). */
@@ -372,6 +383,10 @@ export interface MarkInvoicePaidCommand {
   bankAccountId?: string | null;
   paymentMethod?: string | null;
   paymentNotes?: string | null;
+  /** Fase 1: valor pago agora (cêntimos). Ausente ou ≥ ao que falta = paga tudo (comportamento antigo). */
+  amountCents?: number;
+  /** Fase 1: meio — conta da empresa (espera pelo extrato) ou fora do banco. */
+  channel?: PaymentChannel;
 }
 
 export interface SetLineDetailModeCommand {

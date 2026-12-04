@@ -54,6 +54,8 @@ function toEntity(row: Record<string, unknown>): Invoice {
     importOrigin: row.import_origin === "stock" ? "stock" : null,
     intakeSource: row.intake_source === "email" ? "email" : null,
     paymentGroupId: (row.payment_group_id as string | null) ?? null,
+    manualPaidCents: row.manual_paid_cents == null ? null : Number(row.manual_paid_cents),
+    paymentChannel: row.payment_channel === "company_account" || row.payment_channel === "off_bank" ? row.payment_channel : null,
     obligation:
       row.document_kind === "tax_obligation" || row.document_kind === "contribution_obligation"
         ? { kind: row.document_kind, paymentReference: (row.payment_reference as string | null) ?? null, mbEntity: (row.mb_entity as string | null) ?? null, period: (row.obligation_period as string | null) ?? null }
@@ -106,6 +108,9 @@ function toRow(invoice: Invoice): Record<string, unknown> {
     document_kind: invoice.obligation?.kind ?? "purchase",
     // Migração 20261112150000: só escrita quando definida (não depende da coluna nas faturas normais).
     ...(invoice.importOrigin && { import_origin: invoice.importOrigin }),
+    // Migração 20261227100000 (fase 1, ADR-0047): só escrita quando definida.
+    ...(invoice.manualPaidCents != null && { manual_paid_cents: invoice.manualPaidCents }),
+    ...(invoice.paymentChannel && { payment_channel: invoice.paymentChannel }),
     payment_reference: invoice.obligation?.paymentReference ?? null,
     mb_entity: invoice.obligation?.mbEntity ?? null,
     obligation_period: invoice.obligation?.period ?? null,

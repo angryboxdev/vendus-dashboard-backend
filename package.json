@@ -16,6 +16,8 @@
     "stock:adjust-excluded-sales:dev": "tsx src/jobs/runStockAdjustmentFromLines.ts",
     "org:provision": "node dist/jobs/runOrganizationProvisioning.js",
     "org:provision:dev": "tsx src/jobs/runOrganizationProvisioning.ts",
+    "invoices:conference": "node dist/jobs/runInvoiceConference.js",
+    "invoices:conference:dev": "tsx src/jobs/runInvoiceConference.ts",
     "vendus:credentials-cutover": "node dist/jobs/runVendusCredentialsCutover.js",
     "vendus:credentials-cutover:dev": "tsx src/jobs/runVendusCredentialsCutover.ts",
     "airmenu:cutover-credentials": "node dist/jobs/runAirMenuCredentialsCutover.js",

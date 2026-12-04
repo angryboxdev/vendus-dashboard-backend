@@ -1,3 +1,6 @@
+import type { Invoice } from "../entities/invoice.js";
+import type { LedgerPayable } from "../ports/out/payables-ledger-read.port.js";
+
 /**
  * Resumo «Total a pagar | Em atraso» da barra de filtros de Faturas (F2 v1.2
  * §2.3). Função pura. Saldo aberto do razão (não o valor original): total da
@@ -59,6 +62,81 @@ export interface PayablesSummary {
   unappliedCreditCents: number;
   /** Outras moedas presentes e não somadas (sem conversão autorizada). */
   otherCurrencies: string[];
+}
+
+const ymd = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+/** Estados que ainda não são dívida (por rever) ou já não são (canceladas). */
+export const NOT_IN_LEDGER = new Set(["draft_ai", "pending_review", "cancelled"]);
+
+export interface LedgerInputs {
+  invoices: readonly Invoice[];
+  payables: readonly LedgerPayable[];
+  allocated: { invoice: Map<string, number>; payable: Map<string, number> };
+  /** Só para o filtro de loja (podem vir vazias). */
+  lines?: ReadonlyArray<{ invoiceId: string; locationId: string | null }>;
+  allocations?: ReadonlyArray<{ invoiceId: string; locationId: string | null }>;
+}
+
+/**
+ * Razão de «A pagar» da página de Faturas: faturas lançadas (uma obrigação por documento — várias
+ * contas a pagar da mesma fatura nunca somam duas vezes) e obrigações sem fatura. Função pura,
+ * partilhada pelo resumo da página e pela conferência do novo Financeiro (mesma conta nos dois).
+ */
+export function buildLedgerDocuments({ invoices, payables, allocated, lines = [], allocations = [] }: LedgerInputs): LedgerDocument[] {
+  const locations = new Map<string, Set<string>>();
+  const addLoc = (invoiceId: string, loc: string | null) => {
+    if (!loc) return;
+    const set = locations.get(invoiceId) ?? new Set<string>();
+    set.add(loc);
+    locations.set(invoiceId, set);
+  };
+  for (const l of lines) addLoc(l.invoiceId, l.locationId);
+  for (const a of allocations) addLoc(a.invoiceId, a.locationId);
+
+  const payablesByInvoice = new Map<string, LedgerPayable[]>();
+  for (const p of payables) if (p.invoiceId) payablesByInvoice.set(p.invoiceId, [...(payablesByInvoice.get(p.invoiceId) ?? []), p]);
+
+  const docs: LedgerDocument[] = [];
+  for (const inv of invoices) {
+    if (NOT_IN_LEDGER.has(inv.status)) continue;
+    const own = payablesByInvoice.get(inv.id) ?? [];
+    const allocatedCents = Math.abs(allocated.invoice.get(inv.id) ?? 0) + own.reduce((s, p) => s + Math.abs(allocated.payable.get(p.id) ?? 0), 0);
+    docs.push({
+      id: inv.id,
+      kind: "invoice",
+      documentType: inv.documentType,
+      settled: inv.status === "paid" || (own.length > 0 && own.every((p) => p.status === "paid")),
+      totalCents: Math.abs(inv.totalWithVat),
+      allocatedCents,
+      dueDate: ymd(inv.dueDate) ?? own.find((p) => p.dueDate)?.dueDate ?? ymd(inv.directDebitDate),
+      listingDate: ymd(inv.invoiceDate),
+      currency: inv.currency || "EUR",
+      supplierId: inv.supplierId,
+      searchText: `${inv.supplierName} ${inv.invoiceNumber}`,
+      locationIds: locations.get(inv.id) ?? new Set(),
+      duplicateWarning: own.length > 1,
+    });
+  }
+  // Obrigações sem fatura (mesmo razão): contam uma vez, pelo seu saldo.
+  for (const p of payables) {
+    if (p.invoiceId) continue;
+    docs.push({
+      id: p.id,
+      kind: "obligation",
+      documentType: "invoice",
+      settled: p.status === "paid",
+      totalCents: Math.abs(p.amountCents),
+      allocatedCents: Math.abs(allocated.payable.get(p.id) ?? 0),
+      dueDate: p.dueDate,
+      listingDate: p.dueDate,
+      currency: "EUR",
+      supplierId: p.supplierId,
+      searchText: `${p.supplierName} ${p.description}`,
+      locationIds: new Set(),
+      duplicateWarning: false,
+    });
+  }
+  return docs;
 }
 
 /** Data civil (YYYY-MM-DD) num fuso horário IANA. */

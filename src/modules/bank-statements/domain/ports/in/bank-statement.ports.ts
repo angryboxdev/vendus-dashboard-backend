@@ -1,3 +1,4 @@
+import type { InvoicePaymentSuggestion } from "../../services/invoice-payment-suggestions.service.js";
 import type { OrganizationId } from "../../../../../kernel/organization-id.js";
 import type {
   JustificationType,
@@ -659,6 +660,21 @@ export interface GetInvoiceOpenBalancesQuery {
  */
 export interface GetInvoiceOpenBalancesPort {
   execute(query: GetInvoiceOpenBalancesQuery): Promise<Record<string, number>>;
+}
+
+export interface SuggestInvoicePaymentsQuery {
+  organizationId: OrganizationId;
+  invoiceIds: string[];
+  /** YYYY-MM-DD (data civil da organização). */
+  today: string;
+}
+
+/**
+ * «Possíveis pagamentos no banco» das faturas com mais de 30 dias de atraso (as outras são ignoradas).
+ * Só leitura; resultado por id de fatura. Ver `invoice-payment-suggestions.service.ts`.
+ */
+export interface SuggestInvoicePaymentsPort {
+  execute(query: SuggestInvoicePaymentsQuery): Promise<Record<string, InvoicePaymentSuggestion[]>>;
 }
 
 // ─── Grouped settlement ("Liquidação agrupada") ───────────────────────────────

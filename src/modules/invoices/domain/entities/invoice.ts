@@ -44,6 +44,8 @@ export type InvoiceLineType =
   | "other";
 
 export type InvoiceSource = "manual" | "pdf_import" | "image_import";
+/** Meio de um pagamento registado à mão (ADR-0047): `company_account` espera pelo extrato; `off_bank` é final. */
+export type PaymentChannel = "company_account" | "off_bank";
 
 /** Fatura = aumenta o valor devido ao fornecedor. Nota de crédito = reduz (totais guardados sempre negativos, ver normalizeAmountSign). */
 export type InvoiceDocumentType = "invoice" | "credit_note";
@@ -115,6 +117,10 @@ interface InvoiceProps {
   intakeSource?: "email" | null;
   /** Documento de pagamento com várias faturas fiscais (ex.: águas + resíduos): as faturas do mesmo documento partilham este id. Gravado à parte (`setPaymentGroup`). */
   paymentGroupId?: string | null;
+  /** Fase 1 (ADR-0047): soma dos pagamentos PARCIAIS registados à mão (cêntimos). Null = nenhum. */
+  manualPaidCents?: number | null;
+  /** Fase 1 (ADR-0047): meio do pagamento à mão — conta da empresa (espera pelo banco) ou fora do banco. */
+  paymentChannel?: PaymentChannel | null;
   createdAt: Date;
   updatedAt: Date;
   /** Versão para bloqueio otimista (F1 §1.4) — incrementada pelo repositório a cada escrita. */
@@ -214,6 +220,8 @@ export class Invoice {
   readonly importOrigin: "stock" | null;
   readonly intakeSource: "email" | null;
   readonly paymentGroupId: string | null;
+  readonly manualPaidCents: number | null;
+  readonly paymentChannel: PaymentChannel | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
   readonly version: number;
@@ -259,6 +267,8 @@ export class Invoice {
     this.importOrigin = props.importOrigin ?? null;
     this.intakeSource = props.intakeSource ?? null;
     this.paymentGroupId = props.paymentGroupId ?? null;
+    this.manualPaidCents = props.manualPaidCents ?? null;
+    this.paymentChannel = props.paymentChannel ?? null;
     this.createdAt = props.createdAt;
     this.updatedAt = props.updatedAt;
     this.version = props.version ?? 1;
@@ -476,15 +486,37 @@ export class Invoice {
     return new Invoice(p);
   }
 
-  markPaid(paidAt: Date, bankAccountId?: string | null, paymentMethod?: string | null, paymentNotes?: string | null): Invoice {
+  markPaid(paidAt: Date, bankAccountId?: string | null, paymentMethod?: string | null, paymentNotes?: string | null, channel?: PaymentChannel): Invoice {
     if (this.status === "cancelled") {
       throw new Error(`Cannot mark a cancelled invoice as paid: ${this.id}`);
     }
     return new Invoice({
       ...this.toProps(),
       paidAt,
+      paymentChannel: channel ?? this.paymentChannel,
       status: "paid",
       reconciliationStatus: "pending_reconciliation",
+      paymentBankAccountId: bankAccountId ?? this.paymentBankAccountId,
+      paymentMethod: paymentMethod !== undefined ? paymentMethod : this.paymentMethod,
+      paymentNotes: paymentNotes !== undefined ? paymentNotes : this.paymentNotes,
+      updatedAt: new Date(),
+    });
+  }
+
+  /**
+   * Pagamento PARCIAL registado à mão (fase 1, ADR-0047): soma-se aos anteriores e a fatura continua
+   * por pagar — o estado derivado mostra «Paga parcialmente» e o que falta. Quem decide se o valor
+   * fecha a fatura é o caso de uso (que conhece o que o banco já cobriu); aqui só se valida o valor.
+   */
+  recordPartialPayment(paidAt: Date, amountCents: number, channel: PaymentChannel, bankAccountId?: string | null, paymentMethod?: string | null, paymentNotes?: string | null): Invoice {
+    if (this.status === "cancelled") throw new Error(`Cannot register a payment on a cancelled invoice: ${this.id}`);
+    if (this.status === "paid") throw new Error(`Invoice ${this.id} is already paid`);
+    if (!Number.isInteger(amountCents) || amountCents <= 0) throw new Error("O valor pago tem de ser positivo.");
+    return new Invoice({
+      ...this.toProps(),
+      paidAt,
+      manualPaidCents: (this.manualPaidCents ?? 0) + amountCents,
+      paymentChannel: channel,
       paymentBankAccountId: bankAccountId ?? this.paymentBankAccountId,
       paymentMethod: paymentMethod !== undefined ? paymentMethod : this.paymentMethod,
       paymentNotes: paymentNotes !== undefined ? paymentNotes : this.paymentNotes,
@@ -612,6 +644,8 @@ export class Invoice {
       importOrigin: this.importOrigin,
       intakeSource: this.intakeSource,
       paymentGroupId: this.paymentGroupId,
+      manualPaidCents: this.manualPaidCents,
+      paymentChannel: this.paymentChannel,
       createdAt: this.createdAt,
       updatedAt: this.updatedAt,
       version: this.version,

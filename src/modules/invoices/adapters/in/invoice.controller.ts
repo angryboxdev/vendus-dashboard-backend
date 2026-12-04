@@ -24,7 +24,7 @@ import type {
   SetInvoiceLineDeductibilityOverridePort,
 } from "../../domain/ports/in/invoice.ports.js";
 import type { InvoiceStatus, InvoiceLineType, LineDetailMode } from "../../domain/entities/invoice.js";
-import {
+import { InvalidManualPaymentError,
   InvoiceNotFoundError,
   InvoiceLineNotFoundError,
   InvoiceAlreadyCancelledError,
@@ -97,6 +97,10 @@ interface InvoicePorts {
 }
 
 function handleError(res: import("express").Response, err: unknown): void {
+  if (err instanceof InvalidManualPaymentError) {
+    res.status(400).json({ error: err.message, code: "invalid_manual_payment" });
+    return;
+  }
   if (err instanceof InvoiceNotFoundError || err instanceof InvoiceLineNotFoundError) {
     res.status(404).json({ error: (err as Error).message });
     return;
@@ -363,7 +367,7 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
   // PATCH /invoices/:id/paid
   router.patch("/invoices/:id/paid", async (req, res) => {
     try {
-      const { paidAt, bankAccountId, paymentMethod, paymentNotes } = req.body as { paidAt?: string; bankAccountId?: string | null; paymentMethod?: string | null; paymentNotes?: string | null };
+      const { paidAt, bankAccountId, paymentMethod, paymentNotes, amountCents, channel } = req.body as { paidAt?: string; bankAccountId?: string | null; paymentMethod?: string | null; paymentNotes?: string | null; amountCents?: number; channel?: "company_account" | "off_bank" };
       const paidCmd: Parameters<typeof ports.markInvoicePaid.execute>[0] = {
         organizationId: req.auth!.orgId,
         id: req.params.id,
@@ -372,6 +376,8 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
       if (bankAccountId !== undefined) paidCmd.bankAccountId = bankAccountId;
       if (paymentMethod !== undefined) paidCmd.paymentMethod = paymentMethod;
       if (paymentNotes !== undefined) paidCmd.paymentNotes = paymentNotes;
+      if (amountCents !== undefined) paidCmd.amountCents = amountCents;
+      if (channel !== undefined) paidCmd.channel = channel;
       const invoice = await ports.markInvoicePaid.execute(paidCmd);
       res.json(invoice);
     } catch (err) {

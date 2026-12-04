@@ -49,6 +49,7 @@ import { GetAccountCalendarUseCase } from "./application/use-cases/get-account-c
 import { GetAccountMonthDetailUseCase } from "./application/use-cases/get-account-month-detail.use-case.js";
 import { GetMovementsLinkedToInvoiceUseCase } from "./application/use-cases/get-movements-linked-to-invoice.use-case.js";
 import { GetInvoiceOpenBalancesUseCase } from "./application/use-cases/get-invoice-open-balances.use-case.js";
+import { SuggestInvoicePaymentsUseCase } from "./application/use-cases/suggest-invoice-payments.use-case.js";
 import { UnreconcileMovementUseCase } from "./application/use-cases/unreconcile-movement.use-case.js";
 import { SearchOccurrenceCandidatesUseCase } from "./application/use-cases/search-occurrence-candidates.use-case.js";
 import { GetMonthlySuggestionsUseCase } from "./application/use-cases/get-monthly-suggestions.use-case.js";
@@ -197,6 +198,7 @@ export function createBankStatementsModule(
     new ReadStatementPdfUseCase(new PdfjsStatementTextAdapter()),
     accountResolver ? new PreviewStatementAccountUseCase(accountResolver) : undefined,
     updateRule,
+    new SuggestInvoicePaymentsUseCase(invoiceRead, entityLinkRepo, movementRepo, movementHint),
   );
 
   // Para o módulo cash-flow (ligado em server.ts): tipo genérico de um movimento.

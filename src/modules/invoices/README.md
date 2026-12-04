@@ -1,7 +1,7 @@
 # Módulo: invoices
 
 > Status: ativo
-> Última atualização: 2026-10-26 (QR em vetor noutras páginas e vários por página; linhas da IA conferidas com o QR; fornecedor por dica/nome com NIF ≠ QR recusado; documento de pagamento → uma fatura por QR com `payment_group_id`; associação automática à recorrência ao lançar — ADR-0041)
+> Última atualização: 2026-12-04 (estado de pagamento derivado — ADR-0047 — e conferência «página atual × novo Financeiro», fase 0 do novo ecrã de Faturas)
 
 ---
 
@@ -262,7 +262,7 @@ módulo não importa `@supabase/supabase-js` em lado nenhum — só o folder
 | Método | Rota | Descrição |
 |--------|------|-----------|
 | GET | `/api/invoices/lines` | Todas as linhas (para analytics por CC) |
-| GET | `/api/invoices` | Lista faturas (query: `supplierId`, `costCenterId`, `status`, `from`, `to`, `isDirectDebit`) |
+| GET | `/api/invoices` | Lista faturas (query: `supplierId`, `costCenterId`, `status`, `from`, `to`, `isDirectDebit`); cada fatura traz `paymentState` (ADR-0047) |
 | GET | `/api/invoices/alerts` | **Novo** — KPIs de alertas operacionais |
 | GET | `/api/invoices/suggest-classification/:supplierId?description=...` | Sugestão de classificação (com match por descrição) |
 | GET | `/api/invoices/:id` | Detalhe com linhas |
@@ -270,7 +270,7 @@ módulo não importa `@supabase/supabase-js` em lado nenhum — só o folder
 | POST | `/api/invoices/import` | **Novo** — importar PDF/imagem via IA (multipart `file`) |
 | POST | `/api/invoices/:id/confirm` | **Novo** — confirmar fatura importada |
 | PATCH | `/api/invoices/:id` | Actualizar cabeçalho — body aceita `confirmRemoveStockReview?: boolean` (ver "Decisões de design") |
-| PATCH | `/api/invoices/:id/paid` | Marcar como paga — body: `{ paidAt?, bankAccountId?, paymentMethod?, paymentNotes? }` |
+| PATCH | `/api/invoices/:id/paid` | Registar pagamento à mão — body: `{ paidAt?, bankAccountId?, paymentMethod?, paymentNotes?, amountCents?, channel? }`; valor menor do que falta = parcial (fase 1, ADR-0047); 400 `invalid_manual_payment` |
 | PATCH | `/api/invoices/:id/reconcile` | **Novo** — marcar como conciliada (requer `status=paid`) |
 | PATCH | `/api/invoices/:id/line-detail-mode` | **Novo** — alternar modo de linhas — body: `{ mode: "simple"\|"detailed", confirmRemoveStockReview?: boolean }` |
 | PATCH | `/api/invoices/:id/status` | Forçar estado |
@@ -409,6 +409,30 @@ O módulo exporta `markInvoicePaid` (a mesma instância do router) para o `payab
 (`bank_statements_grouped_settlement_rpc`). Notas de crédito conciliadas ficam pagas pelo banco
 (`settleInvoiceFromBank`), mas não pagam contas a pagar nem ocorrências.
 
+### Estado de pagamento derivado e conferência do novo Financeiro (2026-12-04)
+
+`domain/services/payment-state.service.ts` — `derivePaymentState`: o estado único do ADR-0047 (Por
+pagar / Em atraso / Paga parcialmente / Paga · a confirmar no banco / Paga / Paga fora do banco / Paga
+por compensação), a mesma regra do protótipo `finance-v2` do frontend. Dados antigos: uma fatura
+`paid` é um pagamento registado à mão (`legacyManualPayment`; numerário = fora do banco, o resto =
+conta da empresa, a confirmar pelo extrato).
+
+**Fase 1 (exposto pela API).**
+- `GET /api/invoices` traz `paymentState` (`kind` + `label` + `remainingCents`/`paidOn`) em cada fatura (não nas notas de crédito). Calcula-se com `invoicePaymentState`, sobre o mesmo razão do «Total a pagar» (`buildLedgerDocuments`: alocações do banco da fatura e das contas a pagar ligadas).
+- `PATCH /:id/paid` aceita `amountCents` e `channel` (`company_account` | `off_bank`):
+  - valor **menor** do que falta (total − banco − parciais anteriores) → pagamento **parcial**: `invoices.manual_paid_cents` soma-se e a fatura continua por pagar;
+  - sem valor, ou valor que fecha o resto → paga, como sempre, com o meio em `invoices.payment_channel`.
+- Sem `channel`, os dados antigos inferem o meio do texto livre (`manualPaymentOf`).
+- A página atual não conhece os parciais: continua a mostrar em dívida o total menos o banco. A diferença aparece na conferência como esperada.
+
+`buildLedgerDocuments` (em `payables-summary.service.ts`) é a construção do razão do «Total a pagar»,
+extraída do `GetPayablesSummaryUseCase` sem mudar o comportamento, para a conferência usar a mesma conta.
+
+`GetInvoiceConferenceUseCase` + `invoice-conference.service.ts` + job `npm run invoices:conference:dev`
+(`ORG_ID` opcional, `OUT_DIR` para gravar): **só leitura**, compara mês a mês o valor em dívida da
+página atual com a regra nova e mostra como as faturas se vão ver (estados, pagas sem prova do banco,
+totais por categoria). Relatório só com valores agregados (sem fornecedores nem pessoas).
+
 ## SQL — alterações às tabelas
 
 ```sql
@@ -475,10 +499,14 @@ apenas faz o código passar a escrever/ler através do `ScopedQuery` e a aceitar
 ### `20261130110000_invoice_payment_group`
 `invoices.payment_group_id uuid` + índice `(org_id, payment_group_id)` parcial. Rollback em `docs/migrations/rollback/`.
 
+### `20261227100000_invoices_manual_payment`
+`invoices.manual_paid_cents bigint` (> 0) e `invoices.payment_channel text` (`company_account` | `off_bank`), ambas opcionais. Só aditiva: as faturas antigas ficam com NULL. O repositório só as escreve quando estão definidas. Rollback em `docs/migrations/rollback/20261227100000_invoices_manual_payment.sql`.
+
 ## Como testar
 
 - Domínio/use cases: `npx jest --testPathPattern="src/modules/invoices" --no-coverage`
 - Leitor determinístico: `npx jest --testPathPattern="src/modules/invoices/__tests__/domain/reading"`; prova com faturas reais (fora do repo, só local): `npx tsx "C:/Users/Bruno Fontes/faturas-teste-privado/verify-reader.mts"` (`--all <pasta>` para lotes).
+- Conferência (só leitura, dados reais da `.env`): `OUT_DIR=.scratch/faturas-v2-principal/conferencia npm run invoices:conference:dev`.
 - Adapters: integração com Supabase (requer env vars `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `OPENAI_API_KEY`).
 
 ## Alertas operacionais (GetInvoiceAlertsUseCase)
