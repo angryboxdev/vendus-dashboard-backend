@@ -1,3 +1,6 @@
+import type { InvoiceReadingView, OriginChannel } from "../../services/invoice-origin.service.js";
+import type { HistoryEvent } from "../../services/invoice-history.service.js";
+import type { InvoiceSettings } from "../out/invoice-settings.port.js";
 import type { PaymentChannel } from "../../entities/invoice.js";
 import type { PaymentState } from "../../services/payment-state.service.js";
 import type { OrganizationId } from "../../../../../kernel/organization-id.js";
@@ -111,6 +114,10 @@ export interface InvoiceDTO {
   manualPaidCents: number | null;
   /** Fase 1 (ADR-0047): meio do pagamento à mão (null = inferido, dados antigos). */
   paymentChannel: PaymentChannel | null;
+  /** Fase 2 (B4): como foi lida (QR da AT / modelo / IA / sem registo) e o IVA por taxa do QR. */
+  reading: InvoiceReadingView;
+  /** Fase 2 (B4): como entrou (email / fotografia / carregada / à mão) e quando. Quem: no histórico. */
+  origin: { channel: OriginChannel; at: string };
   /** Estado de pagamento derivado (ADR-0047). Só na listagem, quando o razão está ligado. */
   paymentState?: PaymentStateDTO;
   createdAt: string;
@@ -387,6 +394,8 @@ export interface MarkInvoicePaidCommand {
   amountCents?: number;
   /** Fase 1: meio — conta da empresa (espera pelo extrato) ou fora do banco. */
   channel?: PaymentChannel;
+  /** Fase 2: quem registou (auditoria). */
+  actor?: string;
 }
 
 export interface SetLineDetailModeCommand {
@@ -674,4 +683,19 @@ export interface ImportInvoiceForStockResultDTO {
 
 export interface ImportInvoiceForStockPort {
   execute(command: ImportInvoiceForStockCommand): Promise<ImportInvoiceForStockResultDTO>;
+}
+
+/** Fase 2 (B5): histórico da fatura. */
+export interface GetInvoiceHistoryPort {
+  execute(organizationId: OrganizationId, invoiceId: string): Promise<HistoryEvent[]>;
+}
+
+/** Fase 2 (B6): Configurações › Faturas. */
+export interface GetInvoiceSettingsPort {
+  execute(organizationId: OrganizationId): Promise<InvoiceSettings>;
+}
+
+export interface UpdateInvoiceSettingsPort {
+  /** Recusa (InvalidInvoiceSettingsError) valores que não sejam booleanos. */
+  execute(organizationId: OrganizationId, patch: { autoConfirmWithQr?: unknown }, actor: string): Promise<InvoiceSettings>;
 }

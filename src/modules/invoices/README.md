@@ -270,6 +270,9 @@ módulo não importa `@supabase/supabase-js` em lado nenhum — só o folder
 | POST | `/api/invoices/import` | **Novo** — importar PDF/imagem via IA (multipart `file`) |
 | POST | `/api/invoices/:id/confirm` | **Novo** — confirmar fatura importada |
 | PATCH | `/api/invoices/:id` | Actualizar cabeçalho — body aceita `confirmRemoveStockReview?: boolean` (ver "Decisões de design") |
+| GET | `/api/invoices/:id/history` | Histórico da fatura (auditoria + banco + reconstruído); fase 2 |
+| GET | `/api/invoices/settings` | Configurações › Faturas (`{ autoConfirmWithQr, updatedAt, updatedBy }`) |
+| PUT | `/api/invoices/settings` | Gravar — body `{ autoConfirmWithQr: boolean }`; 400 `invalid_invoice_settings` |
 | PATCH | `/api/invoices/:id/paid` | Registar pagamento à mão — body: `{ paidAt?, bankAccountId?, paymentMethod?, paymentNotes?, amountCents?, channel? }`; valor menor do que falta = parcial (fase 1, ADR-0047); 400 `invalid_manual_payment` |
 | PATCH | `/api/invoices/:id/reconcile` | **Novo** — marcar como conciliada (requer `status=paid`) |
 | PATCH | `/api/invoices/:id/line-detail-mode` | **Novo** — alternar modo de linhas — body: `{ mode: "simple"\|"detailed", confirmRemoveStockReview?: boolean }` |
@@ -425,6 +428,19 @@ conta da empresa, a confirmar pelo extrato).
 - Sem `channel`, os dados antigos inferem o meio do texto livre (`manualPaymentOf`).
 - A página atual não conhece os parciais: continua a mostrar em dívida o total menos o banco. A diferença aparece na conferência como esperada.
 
+**Fase 2 (B4 + B5 + B6, só API).**
+- **Como entrou e como foi lida** (`invoice-origin.service.ts`): cada fatura do `GET` traz `origin` e `reading`.
+  - `origin` = `{ channel: email | photo | upload | manual, at }`.
+  - `reading` = `{ source: qr_at | layout | ai | unknown, qrVat }`. Lê `reading_source`/`fiscal_qr` já gravados. O IVA por taxa sai do QR guardado (`qrVatRows`).
+  - Nada é inventado: sem registo, `unknown`.
+- **Histórico** (`invoice-history.service.ts`, `GET /api/invoices/:id/history`) junta três fontes:
+  - a auditoria (`invoice_audit_logs`: criada, confirmada, alterada e agora também os pagamentos à mão, ação `payment`, com quem registou);
+  - os movimentos do banco associados (`InvoiceBankLinksReadPort`, leitura direta das tabelas do banco, padrão D10);
+  - nas faturas antigas, o que se sabe pela própria fatura (entrada e «Marcada como paga»), marcado `reconstructed` e sem autor.
+- **Configurações › Faturas** (`GET`/`PUT /api/invoices/settings`, tabela `invoice_settings`): «confirmar automaticamente as faturas lidas pelo QR da AT», desligado por defeito.
+  - Por agora só se guarda; quem a aplica é a fila de leitura (fase 3).
+  - O envio ao Stock e o email de entrada já têm sítio próprio (categorias / `invoice-email-intake`).
+
 `buildLedgerDocuments` (em `payables-summary.service.ts`) é a construção do razão do «Total a pagar»,
 extraída do `GetPayablesSummaryUseCase` sem mudar o comportamento, para a conferência usar a mesma conta.
 
@@ -501,6 +517,11 @@ apenas faz o código passar a escrever/ler através do `ScopedQuery` e a aceitar
 
 ### `20261227100000_invoices_manual_payment`
 `invoices.manual_paid_cents bigint` (> 0) e `invoices.payment_channel text` (`company_account` | `off_bank`), ambas opcionais. Só aditiva: as faturas antigas ficam com NULL. O repositório só as escreve quando estão definidas. Rollback em `docs/migrations/rollback/20261227100000_invoices_manual_payment.sql`.
+
+### `20261228100000_invoices_history_settings`
+- `invoice_audit_logs.action` passa a aceitar `payment`. A restrição só fica mais larga; os valores antigos continuam válidos.
+- Tabela `invoice_settings`: uma linha por empresa, com RLS por organização (registada em `table-registry.ts`).
+- Só aditiva. Rollback em `docs/migrations/rollback/20261228100000_invoices_history_settings.sql`.
 
 ## Como testar
 

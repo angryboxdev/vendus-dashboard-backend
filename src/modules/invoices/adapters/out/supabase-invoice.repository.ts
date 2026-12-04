@@ -56,6 +56,9 @@ function toEntity(row: Record<string, unknown>): Invoice {
     paymentGroupId: (row.payment_group_id as string | null) ?? null,
     manualPaidCents: row.manual_paid_cents == null ? null : Number(row.manual_paid_cents),
     paymentChannel: row.payment_channel === "company_account" || row.payment_channel === "off_bank" ? row.payment_channel : null,
+    // Só leitura (escritos à parte pelo adapter de leitura; `toRow` não os toca).
+    readingSource: row.reading_source === "deterministic" || row.reading_source === "ai" ? row.reading_source : null,
+    fiscalQrFields: row.fiscal_qr && typeof row.fiscal_qr === "object" ? (row.fiscal_qr as Record<string, string>) : null,
     obligation:
       row.document_kind === "tax_obligation" || row.document_kind === "contribution_obligation"
         ? { kind: row.document_kind, paymentReference: (row.payment_reference as string | null) ?? null, mbEntity: (row.mb_entity as string | null) ?? null, period: (row.obligation_period as string | null) ?? null }

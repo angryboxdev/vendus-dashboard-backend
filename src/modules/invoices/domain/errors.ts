@@ -282,3 +282,11 @@ export class InvalidManualPaymentError extends Error {
     this.name = "InvalidManualPaymentError";
   }
 }
+
+/** Definições de faturas inválidas (fase 2, B6). */
+export class InvalidInvoiceSettingsError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidInvoiceSettingsError";
+  }
+}

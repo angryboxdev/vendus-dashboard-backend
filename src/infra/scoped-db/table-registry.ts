@@ -169,6 +169,8 @@ export const TABLE_REGISTRY = {
   // (idempotência antes de se saber a empresa) e só se lê/escreve em inbound-email-store.ts.
   invoice_inbound_addresses: { organizationColumn: "org_id", locationBearing: false },
   invoice_email_intake_settings: { organizationColumn: "org_id", locationBearing: false },
+  // Fase 2 do novo Financeiro (migração 20261228100000): definições de faturas por empresa.
+  invoice_settings: { organizationColumn: "org_id", locationBearing: false },
   invoice_inbound_attachments: { organizationColumn: "org_id", locationBearing: false },
   // spec E ticket 01: pairing codes and location tokens, both keyed by
   // (org_id, location_id) — see supabase/migrations/20260903072439_create_location_credentials_tables.sql.
