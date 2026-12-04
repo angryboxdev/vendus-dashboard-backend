@@ -3,6 +3,8 @@ import { GetInvoiceConferenceUseCase } from "../../application/use-cases/get-inv
 import { Invoice } from "../../domain/entities/invoice.js";
 import type { LedgerPayable, PayablesLedgerReadPort } from "../../domain/ports/out/payables-ledger-read.port.js";
 import { FakeCostCenterCategoryReader } from "../fakes/fake-cost-center-category-reader.js";
+import { FakeInvoiceAllocationRepository } from "../fakes/fake-invoice-allocation-repository.js";
+import { FakeInvoiceLineRepository } from "../fakes/fake-invoice-line-repository.js";
 import { FakeInvoiceRepository } from "../fakes/fake-invoice-repository.js";
 import { FakeOrganizationIdentityRead } from "../fakes/fake-organization-identity-read.port.js";
 
@@ -29,7 +31,7 @@ describe("GetInvoiceConferenceUseCase", () => {
     await repo.save(ORG, a);
     ledger.invoiceAlloc.set(a.id, 2_500);
 
-    const uc = new GetInvoiceConferenceUseCase(repo, ledger, new FakeOrganizationIdentityRead(), categories);
+    const uc = new GetInvoiceConferenceUseCase(repo, ledger, new FakeOrganizationIdentityRead(), categories, new FakeInvoiceLineRepository(), new FakeInvoiceAllocationRepository());
     const { report, categoryNames } = await uc.execute(ORG, new Date("2026-12-04T23:30:00Z")); // já é 4/12 em Lisboa
 
     expect(report.today).toBe("2026-12-04");

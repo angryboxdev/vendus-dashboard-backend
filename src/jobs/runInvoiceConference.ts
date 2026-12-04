@@ -4,8 +4,8 @@
  *
  * Para cada organização (ou só a de `ORG_ID`), compara mês a mês o valor em dívida da página atual
  * com a regra nova do estado de pagamento (ADR-0047) e mostra como as faturas se vão ver no novo
- * ecrã. O relatório só tem valores agregados e nomes de categorias (nada de fornecedores nem
- * pessoas); ids de faturas só aparecem se houver diferenças a explicar.
+ * ecrã. Valores agregados por mês e categoria; as listas «para corrigir» (por categorizar, datas
+ * suspeitas) dizem fornecedor e número. Relatório interno: gravar fora do git (`.scratch/`).
  *
  * Uso:
  *   npm run invoices:conference:dev                         # todas as organizações
@@ -18,6 +18,8 @@ import "../config/env.js";
 import { listOrganizations } from "../infra/scoped-db/organization-listing.js";
 import { createScopedQuery } from "../infra/scoped-db/scoped-query.js";
 import { SupabaseCostCenterCategoryReaderAdapter } from "../modules/invoices/adapters/out/supabase-cost-center-category-reader.adapter.js";
+import { SupabaseInvoiceAllocationRepository } from "../modules/invoices/adapters/out/supabase-invoice-allocation.repository.js";
+import { SupabaseInvoiceLineRepository } from "../modules/invoices/adapters/out/supabase-invoice-line.repository.js";
 import { SupabaseInvoiceRepository } from "../modules/invoices/adapters/out/supabase-invoice.repository.js";
 import { SupabaseOrganizationIdentityReadAdapter } from "../modules/invoices/adapters/out/supabase-organization-identity-read.adapter.js";
 import { SupabasePayablesLedgerReadAdapter } from "../modules/invoices/adapters/out/supabase-payables-ledger-read.adapter.js";
@@ -32,6 +34,8 @@ async function main(): Promise<void> {
     new SupabasePayablesLedgerReadAdapter(createScopedQuery),
     new SupabaseOrganizationIdentityReadAdapter(createScopedQuery),
     new SupabaseCostCenterCategoryReaderAdapter(createScopedQuery),
+    new SupabaseInvoiceLineRepository(createScopedQuery),
+    new SupabaseInvoiceAllocationRepository(createScopedQuery),
   );
 
   const orgs = (await listOrganizations()).filter((o) => !only || o.organizationId === only);

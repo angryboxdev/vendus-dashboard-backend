@@ -19,6 +19,14 @@ describe("derivePaymentState (ADR-0047)", () => {
     expect(derivePaymentState({ ...base, manualPayment: { method: "off_bank", date: "2026-12-01" } }, TODAY)).toEqual({ kind: "paid_off_bank", paidOn: "2026-12-01" });
   });
 
+  test("data de corte: pago à mão pela conta da empresa antes do corte é histórico; depois, espera pelo banco", () => {
+    const facts = { ...base, historicalBefore: "2026-12-01" };
+    expect(derivePaymentState({ ...facts, manualPayment: { method: "company_account", date: "2026-11-30" } }, TODAY)).toEqual({ kind: "paid_historical", paidOn: "2026-11-30" });
+    expect(derivePaymentState({ ...facts, manualPayment: { method: "company_account", date: "2026-12-01" } }, TODAY).kind).toBe("paid_pending_bank");
+    expect(derivePaymentState({ ...facts, manualPayment: { method: "off_bank", date: "2026-11-30" } }, TODAY).kind).toBe("paid_off_bank");
+    expect(derivePaymentState({ ...facts, bankMatchedCents: 10_000, manualPayment: { method: "company_account", date: "2026-11-30" } }, TODAY).kind).toBe("paid_confirmed");
+  });
+
   test("pagamento parcial à mão e compensação por nota de crédito", () => {
     expect(derivePaymentState({ ...base, manualPayment: { method: "company_account", date: TODAY, amountCents: 3_000 } }, TODAY)).toEqual({ kind: "partially_paid", remainingCents: 7_000 });
     expect(derivePaymentState({ ...base, compensatedCents: 10_000 }, TODAY).kind).toBe("paid_compensated");

@@ -9,6 +9,9 @@
  * 3. pagamento registado à mão que fecha o que falta → fora do banco (final) ou a confirmar no banco;
  * 4. pago só em parte (banco, compensação ou valor parcial à mão) → Paga parcialmente, falta o resto;
  * 5. senão Por pagar / Em atraso (vencimento antes de hoje; vence hoje não está atrasado).
+ * Data de corte (decisão de 2026-12-04): um pagamento à mão pela conta da empresa ANTES de
+ * `historicalBefore`, sem movimento que o prove, fica «Paga (histórico)» — final, não fica à espera
+ * do extrato. A partir da data de corte, a regra nova vale sem exceções.
  * Valores em cêntimos (magnitudes).
  */
 
@@ -31,7 +34,12 @@ export interface PaymentFacts {
   dueDate: string | null;
   /** Notas de crédito aplicadas (compensação, sem dinheiro a sair). */
   compensatedCents?: number;
+  /** YYYY-MM-DD: data de corte do histórico (ver `HISTORICAL_CUTOFF`). */
+  historicalBefore?: string;
 }
+
+/** Data de corte do histórico (decisão de 2026-12-04): pagamentos à mão antes dela não esperam pelo banco. */
+export const HISTORICAL_CUTOFF = "2026-12-01";
 
 export type PaymentState =
   | { kind: "to_pay"; remainingCents: number }
@@ -40,7 +48,8 @@ export type PaymentState =
   | { kind: "paid_pending_bank"; paidOn: string }
   | { kind: "paid_confirmed" }
   | { kind: "paid_off_bank"; paidOn: string }
-  | { kind: "paid_compensated" };
+  | { kind: "paid_compensated" }
+  | { kind: "paid_historical"; paidOn: string };
 
 export type PaymentStateKind = PaymentState["kind"];
 
@@ -52,6 +61,7 @@ export const PAYMENT_STATE_LABEL: Record<PaymentStateKind, string> = {
   paid_confirmed: "Paga",
   paid_off_bank: "Paga fora do banco",
   paid_compensated: "Paga por compensação",
+  paid_historical: "Paga (histórico)",
 };
 
 export function derivePaymentState(facts: PaymentFacts, today: string): PaymentState {
@@ -67,7 +77,9 @@ export function derivePaymentState(facts: PaymentFacts, today: string): PaymentS
   if (manual) {
     const paidByHand = Math.min(manual.amountCents ?? total - covered, total - covered);
     if (covered + paidByHand >= total) {
-      return manual.method === "off_bank" ? { kind: "paid_off_bank", paidOn: manual.date } : { kind: "paid_pending_bank", paidOn: manual.date };
+      if (manual.method === "off_bank") return { kind: "paid_off_bank", paidOn: manual.date };
+      if (facts.historicalBefore && manual.date < facts.historicalBefore) return { kind: "paid_historical", paidOn: manual.date };
+      return { kind: "paid_pending_bank", paidOn: manual.date };
     }
     return { kind: "partially_paid", remainingCents: total - covered - paidByHand };
   }
@@ -90,6 +102,7 @@ const OFF_BANK_METHODS = new Set(["cash", "numerario", "dinheiro"]);
  * a confirmar pelo extrato). Sem status `paid` não há pagamento manual.
  */
 export function legacyManualPayment(settled: boolean, paidOn: string | null, paymentMethod: string | null, fallbackDate: string): ManualPayment | null {
+  // fallbackDate: sem data de pagamento guardada, usa-se a da fatura (nunca «hoje», que fugiria ao corte).
   if (!settled) return null;
   const norm = (paymentMethod ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase();
   return { method: OFF_BANK_METHODS.has(norm) ? "off_bank" : "company_account", date: paidOn ?? fallbackDate };

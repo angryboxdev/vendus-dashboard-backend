@@ -1,6 +1,6 @@
 import { Invoice } from "../../domain/entities/invoice.js";
 import type { LedgerPayable } from "../../domain/ports/out/payables-ledger-read.port.js";
-import { buildConference, conferenceMarkdown } from "../../domain/services/invoice-conference.service.js";
+import { buildConference, categoryShares, conferenceMarkdown } from "../../domain/services/invoice-conference.service.js";
 import { buildLedgerDocuments } from "../../domain/services/payables-summary.service.js";
 
 const TODAY = "2026-12-04";
@@ -48,7 +48,7 @@ describe("buildConference (página atual × regra nova)", () => {
     const { invoices, docs } = scenario();
     const [oct, nov] = buildConference(invoices, docs, TODAY).months;
     expect(nov!.states).toEqual({ partially_paid: 1, overdue: 1, paid_off_bank: 1 });
-    expect(oct!.states).toEqual({ paid_pending_bank: 1, paid_confirmed: 1 });
+    expect(oct!.states).toEqual({ paid_historical: 1, paid_confirmed: 1 }); // paga à mão antes da data de corte
     expect(oct!.paidWithoutBankProof + nov!.paidWithoutBankProof).toBe(2);
   });
 
@@ -71,6 +71,37 @@ describe("buildConference (página atual × regra nova)", () => {
     expect(md).toContain("| 2026-11 | 3 | 1 |");
     expect(md).toContain("Mercadorias 140,00 €");
     expect(md).toContain("Nenhuma: o valor em dívida é igual fatura a fatura.");
-    expect(md).not.toContain("Fornecedor");
+    expect(md).toContain("## Para corrigir: por categorizar (2, 70,00 €)");
+  });
+});
+
+describe("categorias (cabeçalho, linhas, repartições) e listas para corrigir", () => {
+  const line = (invoiceId: string, cat: string | null, totalWithVat: number) => ({ invoiceId, costCenterCategoryId: cat, totalWithVat });
+
+  test("«Por artigo» sem categoria no cabeçalho usa as linhas; a diferença de arredondamento fica na maior parcela", () => {
+    const a = inv("FT L", 1_000, "2026-11-01");
+    expect(categoryShares(a, { lines: [line(a.id, "cat-a", 700), line(a.id, "cat-b", 299)], allocations: [] })).toEqual([["cat-a", 701], ["cat-b", 299]]);
+    expect(categoryShares(a, { lines: [line(a.id, "cat-a", 600), line(a.id, null, 400)], allocations: [] })).toEqual([["cat-a", 600], ["sem categoria", 400]]);
+    expect(categoryShares(a, { lines: [], allocations: [] })).toEqual([["sem categoria", 1_000]]);
+  });
+
+  test("«Por valores» reparte o total pelas repartições, na proporção do líquido", () => {
+    const a = inv("FT V", 1_230, "2026-11-01", { cat: "cat-x" }).setLineDetailMode("by_values");
+    expect(categoryShares(a, { lines: [], allocations: [{ invoiceId: a.id, costCenterCategoryId: "cat-a", netCents: 750 }, { invoiceId: a.id, costCenterCategoryId: "cat-b", netCents: 250 }] })).toEqual([["cat-a", 923], ["cat-b", 307]]);
+  });
+
+  test("lista as faturas por categorizar e as datas suspeitas", () => {
+    const ok = inv("FT OK", 1_000, "2026-11-01");
+    const missing = inv("FT X", 500, "2026-11-02");
+    const old = inv("FT 2023", 700, "2023-04-03", { cat: "cat-a" });
+    const invoices = [ok, missing, old];
+    const r = buildConference(invoices, buildLedgerDocuments({ invoices, payables: [], allocated: { invoice: new Map(), payable: new Map() } }), TODAY, {
+      lines: [line(ok.id, "cat-a", 1_000), line(missing.id, null, 500)],
+      allocations: [],
+    });
+    expect(r.toCategorize.map((i) => [i.number, i.reason])).toEqual([["FT X", "1 de 1 linhas sem categoria"]]);
+    expect(r.months.find((m) => m.month === "2026-11")).toMatchObject({ uncategorized: 1, uncategorizedCents: 500 });
+    expect(r.suspiciousDates.map((i) => i.number)).toEqual(["FT 2023"]);
+    expect(r.suspiciousDates[0]!.reason).toMatch(/^data \d ano\(s\) antes de ser lançada/);
   });
 });
