@@ -290,3 +290,11 @@ export class InvalidInvoiceSettingsError extends Error {
     this.name = "InvalidInvoiceSettingsError";
   }
 }
+
+/** «Tentar de novo» só num documento da fila com erro final e com o ficheiro ainda guardado (fase 3). */
+export class ReceivedDocumentNotRetryableError extends Error {
+  constructor() {
+    super("Este documento não pode ser lido de novo (já foi tratado, ainda vai tentar sozinho, ou o ficheiro já não existe).");
+    this.name = "ReceivedDocumentNotRetryableError";
+  }
+}

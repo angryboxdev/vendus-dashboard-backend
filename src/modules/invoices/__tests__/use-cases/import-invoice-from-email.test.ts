@@ -35,6 +35,14 @@ describe("Importar uma fatura recebida por email", () => {
     expect(repo.intakeSources.get("inv-1")).toBe("email");
   });
 
+  it("fila de carregamentos (fase 3): tipo do ficheiro e autor de quem carregou, sem a marca «email»", async () => {
+    const { repo, calls, useCase } = build();
+    const r = await useCase.execute({ organizationId: ORG, destination: "finance", fileBuffer: PDF, filename: "foto.jpg", mimeType: "image/jpeg", actor: "ana@exemplo.pt", markEmailIntake: false });
+    expect(r).toEqual({ outcome: "imported", invoiceIds: ["inv-1"] });
+    expect(calls[0]).toMatchObject({ mimeType: "image/jpeg", actor: "ana@exemplo.pt" });
+    expect(repo.intakeSources.has("inv-1")).toBe(false);
+  });
+
   it("documento de pagamento com várias faturas → todas marcadas", async () => {
     const { repo, useCase } = build({ importResult: result("inv-1", { siblings: [result("inv-2"), result("inv-old", { reused: "same_file" })] }) });
     const r = await useCase.execute({ organizationId: ORG, destination: "finance", fileBuffer: PDF, filename: "agua.pdf" });
