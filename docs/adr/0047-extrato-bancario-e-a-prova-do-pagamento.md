@@ -15,7 +15,7 @@ diretamente.
 ## Decisão
 
 - O utilizador vê **um único Estado de pagamento**, derivado: Por pagar / Em atraso, Paga
-  parcialmente, Paga · a confirmar no banco, Paga ✓, Paga fora do banco.
+  parcialmente, Paga · a confirmar no banco, Paga ✓, Paga fora do banco, Paga por compensação.
 - **Associar o movimento bancário é pagar.** O caminho normal é importar o extrato e aceitar a sugestão.
 - O pagamento manual é **Registar pagamento** com meio obrigatório: conta da empresa → a confirmar
   no banco (alerta se o extrato que cobre a data chegar sem movimento compatível); meio sem extrato
@@ -34,3 +34,14 @@ diretamente.
 
 - Os dois campos podem continuar a existir internamente; o estado visível é calculado.
 - O «marcar paga» das contas a pagar e as escritas diretas da conciliação passam pela porta das faturas.
+
+## Adenda (2026-12-04, grilling de «A pagar»)
+
+- **Paga por compensação** — novo estado final: notas de crédito do mesmo fornecedor cobrem o total
+  da fatura, não sai dinheiro e não há movimento a esperar. Sem ele, uma fatura totalmente
+  compensada ficaria «por pagar» para sempre.
+- O mesmo Estado de pagamento aplica-se às **ocorrências de recorrência e aos compromissos
+  pontuais**: o movimento do extrato é a prova; uma ocorrência que exige fatura pode ficar paga
+  antes de ela chegar, com o aviso «falta a fatura» (débitos diretos).
+- «Registar pagamento» aceita **valor parcial** (nunca acima do que falta) e **lote**; as notas de
+  crédito incluídas fazem pagar o líquido, numa liquidação agrupada (ADR-0041).

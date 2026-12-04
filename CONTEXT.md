@@ -217,22 +217,39 @@ fatura, erro de leitura. A leitura acontece no servidor, independente de o utili
 _Avoid_: «import», «upload» (são o canal, não a coisa), «fila» (é a vista, não o termo).
 
 **A pagar**:
-Tudo o que a empresa deve e ainda não pagou: faturas por pagar e ocorrências de recorrência que
-ainda esperam fatura. É uma pergunta («o que vence e quando?»), distinta do registo de faturas
-(«que documentos tenho?»).
+Tudo o que a empresa deve e ainda não pagou: faturas em dívida (pelo valor em falta), ocorrências
+de recorrência por pagar (incluindo salários e impostos) e compromissos pontuais. É uma pergunta
+(«o que vence e quando?»), distinta do registo de faturas («que documentos tenho?»). Mostra sempre
+tudo o que está em aberto, sem período; agrupa por urgência (em atraso, sem vencimento, esta semana,
+próximos 30 dias, mais tarde) ou por fornecedor. O previsto (estimativas de ocorrências) nunca se
+soma ao confirmado. Por fornecedor: «Devo ao fornecedor» = faturas e compromissos em aberto −
+notas de crédito por aplicar (se negativo, «crédito a seu favor»). O pago à mão com a conta da
+empresa fica num separador próprio, «A confirmar no banco». Substitui as contas a pagar
+(`payable-entries`).
 _Avoid_: «conta a pagar» como conceito visível ao utilizador (é detalhe interno).
 
+**Compromisso pontual**:
+Algo a pagar que não tem fatura nem recorrência (caução, multa, adiantamento), lançado à mão: a
+quem (fornecedor ou texto livre, ex.: AT, Segurança Social, senhorio), valor, vencimento e
+categoria; documento opcional. Quando chega a fatura, associa-se a ela e deixa de contar a dobrar.
+Paga-se como uma fatura; cancela-se enquanto não estiver pago.
+_Avoid_: «conta a pagar manual»; «despesa avulsa».
+
 **Estado de pagamento**:
-O único estado de pagamento que o utilizador vê numa fatura, sempre derivado: Por pagar / Em
-atraso, Paga parcialmente (falta X €), Paga · a confirmar no banco, Paga ✓ (movimento do banco
-associado), Paga fora do banco (numerário ou meio sem extrato). O extrato bancário é a prova do
+O único estado de pagamento que o utilizador vê numa fatura (e numa ocorrência ou compromisso),
+sempre derivado: Por pagar / Em atraso, Paga parcialmente (falta X €), Paga · a confirmar no banco,
+Paga ✓ (movimento do banco associado), Paga fora do banco (numerário ou meio sem extrato), Paga por
+compensação (notas de crédito cobrem o total, sem dinheiro a sair). O extrato bancário é a prova do
 pagamento: associar o movimento **é** pagar. Anular a associação devolve a fatura ao estado anterior
 (Por pagar, ou a confirmar se o pagamento já tinha sido registado).
 _Avoid_: «marcar como paga» e «conciliar» como duas tarefas; «conciliada» nas faturas (o termo
 fica para os movimentos bancários).
 
 **Registar pagamento**:
-Declaração manual de que uma fatura foi paga, sempre com o meio. Conta da empresa → «a confirmar
+Declaração manual de que uma fatura foi paga, sempre com o meio. O valor vem preenchido com o
+que falta e pode baixar (pagamento parcial), nunca subir. Em lote: uma transferência para tudo (só
+do mesmo fornecedor; espera-se um movimento com a soma) ou uma por documento. Notas de crédito por
+aplicar do mesmo fornecedor podem entrar: paga-se o líquido. Conta da empresa → «a confirmar
 no banco» até o movimento aparecer; se o extrato que cobre a data chegar sem movimento compatível,
 há alerta. Meio sem extrato → «paga fora do banco», final.
 _Avoid_: «marcar paga» (sem meio).
