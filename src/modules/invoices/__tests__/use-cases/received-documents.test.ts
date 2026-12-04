@@ -1,0 +1,181 @@
+import { mintOrganizationId } from "../../../../kernel/organization-id.js";
+import { ListReceivedDocumentsUseCase, ProcessReceivedDocumentsUseCase, RetryReceivedDocumentUseCase, SubmitReceivedDocumentsUseCase, type AutoConfirmDeps } from "../../application/use-cases/received-documents.use-cases.js";
+import { Invoice } from "../../domain/entities/invoice.js";
+import { canAutoConfirm, checkIncomingFile, nextAttemptAfterFailure } from "../../domain/entities/received-document.js";
+import { ReceivedDocumentNotRetryableError } from "../../domain/errors.js";
+import type { ImportInvoiceFromEmailCommand, ImportInvoiceFromEmailPort, ImportInvoiceFromEmailResult } from "../../domain/ports/in/email-import.ports.js";
+import { DEFAULT_INVOICE_SETTINGS } from "../../domain/ports/out/invoice-settings.port.js";
+import { FakeInvoiceLineRepository } from "../fakes/fake-invoice-line-repository.js";
+import { FakeInvoiceRepository } from "../fakes/fake-invoice-repository.js";
+import { FakeReceivedDocumentFiles, FakeReceivedDocumentRepository } from "../fakes/fake-received-documents.js";
+
+const ORG = mintOrganizationId("org-test");
+const NOW = new Date("2026-12-04T10:00:00.000Z");
+const PDF = { contentType: "application/pdf", buffer: Buffer.from("%PDF-1.7 teste") };
+
+class FakeImporter implements ImportInvoiceFromEmailPort {
+  calls: ImportInvoiceFromEmailCommand[] = [];
+  next: Array<ImportInvoiceFromEmailResult | Error> = [];
+  async execute(c: ImportInvoiceFromEmailCommand) {
+    this.calls.push(c);
+    const r = this.next.shift() ?? { outcome: "imported", invoiceIds: ["inv-1"] };
+    if (r instanceof Error) throw r;
+    return r;
+  }
+}
+
+let seq = 0;
+function setup(auto?: AutoConfirmDeps) {
+  const repo = new FakeReceivedDocumentRepository();
+  const files = new FakeReceivedDocumentFiles();
+  const importer = new FakeImporter();
+  return {
+    repo,
+    files,
+    importer,
+    submit: new SubmitReceivedDocumentsUseCase(repo, files, () => `doc-${++seq}`),
+    process: new ProcessReceivedDocumentsUseCase(repo, files, importer, auto),
+    list: new ListReceivedDocumentsUseCase(repo),
+    retry: new RetryReceivedDocumentUseCase(repo),
+  };
+}
+
+describe("regras da fila (domínio)", () => {
+  it("só PDF, JPG ou PNG até 20 MB; tentativas com espera de 5, 30 e 120 min e a 4.ª final", () => {
+    expect(checkIncomingFile({ contentType: "image/png", sizeBytes: 10 })).toEqual({ ok: true });
+    expect(checkIncomingFile({ contentType: "application/zip", sizeBytes: 10 })).toEqual({ ok: false, reason: "type" });
+    expect(checkIncomingFile({ contentType: "application/pdf", sizeBytes: 21 * 1024 * 1024 })).toEqual({ ok: false, reason: "size" });
+    expect(nextAttemptAfterFailure(1, NOW)?.toISOString()).toBe("2026-12-04T10:05:00.000Z");
+    expect(nextAttemptAfterFailure(3, NOW)?.toISOString()).toBe("2026-12-04T12:00:00.000Z");
+    expect(nextAttemptAfterFailure(4, NOW)).toBeNull();
+  });
+
+  it("confirmação automática só com QR, fornecedor conhecido, categoria e sem possível duplicado", () => {
+    const qr = { A: "599999993", B: "999999990" };
+    const draft = { readingSource: "deterministic" as const, fiscalQrFields: qr, supplierId: "sup", costCenterCategoryId: "cat", status: "draft_ai" as const, documentType: "invoice" as const };
+    const opts = { enabled: true, possibleDuplicate: false, linesCategorized: false };
+    expect(canAutoConfirm(draft, opts)).toBe(true);
+    expect(canAutoConfirm(draft, { ...opts, enabled: false })).toBe(false);
+    expect(canAutoConfirm(draft, { ...opts, possibleDuplicate: true })).toBe(false);
+    expect(canAutoConfirm({ ...draft, readingSource: "ai" }, opts)).toBe(false);
+    expect(canAutoConfirm({ ...draft, fiscalQrFields: null }, opts)).toBe(false);
+    expect(canAutoConfirm({ ...draft, supplierId: null }, opts)).toBe(false);
+    expect(canAutoConfirm({ ...draft, costCenterCategoryId: null }, opts)).toBe(false);
+    expect(canAutoConfirm({ ...draft, costCenterCategoryId: null }, { ...opts, linesCategorized: true })).toBe(true);
+  });
+});
+
+describe("fila de documentos recebidos (fase 3)", () => {
+  it("carregar: aceita os válidos, recusa os outros, guarda o ficheiro e não lê nada", async () => {
+    const s = setup();
+    const r = await s.submit.execute(ORG, [{ ...PDF, filename: "a.pdf" }, { buffer: Buffer.from("x"), contentType: "text/plain", filename: "nota.txt" }, { ...PDF, filename: "b.pdf" }], "upload", "ana@exemplo.pt");
+    expect(r.accepted.map((d) => [d.filename, d.status])).toEqual([["a.pdf", "received"], ["b.pdf", "received"]]);
+    expect(r.rejected).toEqual([{ filename: "nota.txt", reason: "type" }]);
+    expect(s.files.files.size).toBe(2);
+    expect(s.importer.calls).toHaveLength(0);
+  });
+
+  it("ler: rascunho criado → pronto a rever; duplicado; não é fatura — e o ficheiro da fila é apagado", async () => {
+    const s = setup();
+    await s.submit.execute(ORG, [1, 2, 3].map((n) => ({ ...PDF, filename: `${n}.pdf` })), "upload", "ana@exemplo.pt");
+    s.importer.next = [{ outcome: "imported", invoiceIds: ["inv-1"] }, { outcome: "duplicate", invoiceId: "inv-0", message: "Já existe" }, { outcome: "rejected", code: "not_invoice", message: "Não é fatura" }];
+    await s.process.execute({ organizationId: ORG, now: NOW });
+    const rows = [...s.repo.rows.values()].map((r) => [r.filename, r.status, r.invoiceId, r.storagePath]);
+    expect(rows).toEqual([["1.pdf", "ready", "inv-1", null], ["2.pdf", "duplicate", "inv-0", null], ["3.pdf", "not_invoice", null, null]]);
+    expect(s.files.files.size).toBe(0);
+    expect(s.importer.calls[0]).toMatchObject({ destination: "finance", mimeType: "application/pdf", actor: "ana@exemplo.pt", markEmailIntake: false });
+  });
+
+  it("falha passageira volta a tentar com espera; à 4.ª fica final e pode tentar-se à mão (ficheiro guardado)", async () => {
+    const s = setup();
+    await s.submit.execute(ORG, [{ ...PDF, filename: "f.pdf" }], "photo", "ana@exemplo.pt");
+    const id = [...s.repo.rows.keys()][0]!;
+    s.importer.next = [new Error("boom"), { outcome: "retry_later", message: "IA esgotada" }, new Error("boom"), new Error("boom")];
+    let t = NOW.getTime();
+    for (let k = 0; k < 4; k += 1) {
+      await s.process.execute({ organizationId: ORG, now: new Date(t) });
+      t += 3 * 60 * 60_000;
+    }
+    const row = s.repo.rows.get(id)!;
+    expect(row).toMatchObject({ status: "read_error", attempts: 4, nextAttemptAt: null });
+    expect(s.files.files.size).toBe(1);
+    expect((await s.list.execute(ORG)).counts).toEqual({ pending: 0, ready: 0, needsAttention: 1 });
+
+    await s.retry.execute(ORG, id);
+    expect(s.repo.rows.get(id)).toMatchObject({ status: "received", attempts: 0 });
+    await s.process.execute({ organizationId: ORG, now: new Date(t) });
+    expect(s.repo.rows.get(id)!.status).toBe("ready");
+  });
+
+  it("à espera da próxima tentativa não é lido antes da hora; «tentar de novo» recusado enquanto ainda tenta sozinho", async () => {
+    const s = setup();
+    await s.submit.execute(ORG, [{ ...PDF, filename: "f.pdf" }], "upload", "x");
+    const id = [...s.repo.rows.keys()][0]!;
+    s.importer.next = [new Error("boom")];
+    await s.process.execute({ organizationId: ORG, now: NOW });
+    expect((await s.process.execute({ organizationId: ORG, now: new Date(NOW.getTime() + 60_000) })).processed).toBe(0);
+    await expect(s.retry.execute(ORG, id)).rejects.toBeInstanceOf(ReceivedDocumentNotRetryableError);
+  });
+
+  it("leitura interrompida (reinício) com as tentativas gastas fica final «crashed»", async () => {
+    const s = setup();
+    await s.submit.execute(ORG, [{ ...PDF, filename: "f.pdf" }], "upload", "x");
+    const id = [...s.repo.rows.keys()][0]!;
+    s.repo.rows.set(id, { ...s.repo.rows.get(id)!, status: "reading", attempts: 4, lockedAt: new Date(NOW.getTime() - 60 * 60_000) });
+    await s.process.execute({ organizationId: ORG, now: NOW });
+    expect(s.repo.rows.get(id)).toMatchObject({ status: "read_error", errorCode: "crashed", nextAttemptAt: null });
+  });
+
+  describe("confirmação automática", () => {
+    function withInvoice(opts: { enabled: boolean; confirmFails?: boolean }) {
+      const invoiceRepo = new FakeInvoiceRepository();
+      const confirmed: string[] = [];
+      const deps: AutoConfirmDeps = {
+        settings: { get: async () => ({ ...DEFAULT_INVOICE_SETTINGS, autoConfirmWithQr: opts.enabled }) },
+        invoiceRepo,
+        lineRepo: new FakeInvoiceLineRepository(),
+        confirm: {
+          execute: async (c) => {
+            if (opts.confirmFails) throw new Error("falta a decisão do Stock");
+            confirmed.push(c.id);
+            return {} as never;
+          },
+        },
+      };
+      return { invoiceRepo, confirmed, deps };
+    }
+    const qrDraft = () =>
+      Invoice.reconstitute({
+        ...(Invoice.create({ supplierName: "EDP", invoiceNumber: "FT 1", invoiceDate: new Date("2026-11-20"), subtotalWithoutVat: 1_000, totalVat: 230, totalWithVat: 1_230, costCenterCategoryId: "cat" }) as unknown as { toProps(): object })["toProps"](),
+        supplierId: "sup-1",
+        status: "draft_ai",
+        readingSource: "deterministic",
+        fiscalQrFields: { A: "599999993" },
+      } as never);
+
+    it("ligada e tudo bate certo → confirmada sozinha", async () => {
+      const w = withInvoice({ enabled: true });
+      const inv = qrDraft();
+      await w.invoiceRepo.save(ORG, inv);
+      const s = setup(w.deps);
+      await s.submit.execute(ORG, [{ ...PDF, filename: "edp.pdf" }], "upload", "x");
+      s.importer.next = [{ outcome: "imported", invoiceIds: [inv.id] }];
+      await s.process.execute({ organizationId: ORG, now: NOW });
+      expect(w.confirmed).toEqual([inv.id]);
+      expect([...s.repo.rows.values()][0]).toMatchObject({ status: "ready", autoConfirmed: true });
+    });
+
+    it("desligada → fica para rever; confirmação recusada → fica para rever com o motivo", async () => {
+      for (const [opts, note] of [[{ enabled: false }, null], [{ enabled: true, confirmFails: true }, "Não foi confirmada sozinha: falta a decisão do Stock"]] as const) {
+        const w = withInvoice(opts);
+        const inv = qrDraft();
+        await w.invoiceRepo.save(ORG, inv);
+        const s = setup(w.deps);
+        await s.submit.execute(ORG, [{ ...PDF, filename: "edp.pdf" }], "upload", "x");
+        s.importer.next = [{ outcome: "imported", invoiceIds: [inv.id] }];
+        await s.process.execute({ organizationId: ORG, now: NOW });
+        expect([...s.repo.rows.values()][0]).toMatchObject({ status: "ready", autoConfirmed: false, errorMessage: note });
+      }
+    });
+  });
+});

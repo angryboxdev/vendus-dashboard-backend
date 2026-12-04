@@ -34,9 +34,12 @@ export class ImportInvoiceFromEmailUseCase implements ImportInvoiceFromEmailPort
 
   async execute(command: ImportInvoiceFromEmailCommand): Promise<ImportInvoiceFromEmailResult> {
     const { organizationId, fileBuffer, filename } = command;
+    const mimeType = command.mimeType ?? PDF;
+    const actor = command.actor ?? ACTOR;
+    const markEmail = command.markEmailIntake !== false;
     try {
       if (this.readPaymentDocument) {
-        const payment = await this.readPaymentDocument.execute(organizationId, { buffer: fileBuffer, mimeType: PDF }).catch(() => null);
+        const payment = await this.readPaymentDocument.execute(organizationId, { buffer: fileBuffer, mimeType }).catch(() => null);
         if (payment) {
           return { outcome: "rejected", code: "payment_document", message: "Documento de cobrança (AT/Segurança Social): importe-o à mão em Faturas." };
         }
@@ -44,13 +47,13 @@ export class ImportInvoiceFromEmailUseCase implements ImportInvoiceFromEmailPort
 
       if (command.destination === "stock") {
         if (!this.importForStock) return { outcome: "retry_later", message: "Importação para o Stock indisponível." };
-        const r = await this.importForStock.execute({ organizationId, fileBuffer, filename, mimeType: PDF, actor: ACTOR });
+        const r = await this.importForStock.execute({ organizationId, fileBuffer, filename, mimeType, actor });
         if (r.kind === "routed") return { outcome: "duplicate", invoiceId: r.invoiceId, message: "A fatura já estava lançada e foi enviada para Compras por rever." };
-        await this.invoiceRepo.setIntakeSource(organizationId, r.invoiceId, "email");
+        if (markEmail) await this.invoiceRepo.setIntakeSource(organizationId, r.invoiceId, "email");
         return { outcome: "imported", invoiceIds: [r.invoiceId] };
       }
 
-      const r = await this.importInvoice.execute({ organizationId, fileBuffer, filename, mimeType: PDF, actor: ACTOR } as Parameters<ImportInvoicePort["execute"]>[0]);
+      const r = await this.importInvoice.execute({ organizationId, fileBuffer, filename, mimeType, actor } as Parameters<ImportInvoicePort["execute"]>[0]);
       if (r.reused) {
         return {
           outcome: "duplicate",
@@ -59,7 +62,7 @@ export class ImportInvoiceFromEmailUseCase implements ImportInvoiceFromEmailPort
         };
       }
       const invoiceIds = [r.invoice.id, ...(r.siblings ?? []).filter((s) => !s.reused).map((s) => s.invoice.id)];
-      for (const id of invoiceIds) await this.invoiceRepo.setIntakeSource(organizationId, id, "email");
+      if (markEmail) for (const id of invoiceIds) await this.invoiceRepo.setIntakeSource(organizationId, id, "email");
       return { outcome: "imported", invoiceIds };
     } catch (e) {
       if (e instanceof NotAFiscalInvoiceError) return { outcome: "rejected", code: "not_invoice", message: e.message };

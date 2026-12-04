@@ -270,6 +270,9 @@ módulo não importa `@supabase/supabase-js` em lado nenhum — só o folder
 | POST | `/api/invoices/import` | **Novo** — importar PDF/imagem via IA (multipart `file`) |
 | POST | `/api/invoices/:id/confirm` | **Novo** — confirmar fatura importada |
 | PATCH | `/api/invoices/:id` | Actualizar cabeçalho — body aceita `confirmRemoveStockReview?: boolean` (ver "Decisões de design") |
+| POST | `/api/invoices/inbox` | Fila (fase 3): carregar até 20 ficheiros (`files`, `channel`); 202 `{ accepted, rejected, truncated }`; 413 se um ficheiro passar 20 MB |
+| GET | `/api/invoices/inbox` | Fila: 50 mais recentes + contagens (`pending`, `ready`, `needsAttention`) |
+| POST | `/api/invoices/inbox/:id/retry` | «Tentar de novo» (só erro final com o ficheiro guardado); 409 `not_retryable` |
 | GET | `/api/invoices/:id/history` | Histórico da fatura (auditoria + banco + reconstruído); fase 2 |
 | GET | `/api/invoices/settings` | Configurações › Faturas (`{ autoConfirmWithQr, updatedAt, updatedBy }`) |
 | PUT | `/api/invoices/settings` | Gravar — body `{ autoConfirmWithQr: boolean }`; 400 `invalid_invoice_settings` |
@@ -441,6 +444,24 @@ conta da empresa, a confirmar pelo extrato).
   - Por agora só se guarda; quem a aplica é a fila de leitura (fase 3).
   - O envio ao Stock e o email de entrada já têm sítio próprio (categorias / `invoice-email-intake`).
 
+**Fase 3 (B1) — fila de documentos recebidos** (`received-document.ts`, `received-documents.use-cases.ts`). É o mesmo padrão da fila do email (`invoice-email-intake`).
+- **Carregar:** `POST /api/invoices/inbox` (multipart `files`, até 20 por pedido; `channel` = `upload` | `photo`).
+  - Guarda cada ficheiro em `invoice-documents/<org>/inbox/<id>` e cria uma linha em `invoice_received_documents`.
+  - Responde 202 sem ler nada.
+- **Ler:** a leitura corre em segundo plano logo a seguir, e o cron (`5-59/10 * * * *`) apanha o que ficou por ler.
+  - Usa o **mesmo import do email** (`ImportInvoiceFromEmailUseCase`, agora com `mimeType`, `actor` e `markEmailIntake: false`).
+  - O documento de cobrança passa a `not_invoice`. Os duplicados são os do pipeline.
+- **Estados:**
+  - `received` → `reading` → `ready` / `duplicate` / `not_invoice` / `read_error`;
+  - até 4 tentativas, com espera de 5, 30 e 120 min;
+  - a reserva é condicional ao estado e ao n.º de tentativas;
+  - uma leitura parada há mais de 15 min é retomada.
+  - Num estado final, o ficheiro da fila é apagado (a fatura tem a sua cópia). No erro final fica guardado, para «Tentar de novo» (`POST /api/invoices/inbox/:id/retry`).
+- **Ver:** `GET /api/invoices/inbox` devolve os 50 mais recentes e as contagens.
+- **Confirmação automática** (Configurações › Faturas, fase 2): só quando a leitura foi pelo QR da AT, o fornecedor existe, há categoria (cabeçalho ou todas as linhas) e não há aviso de possível duplicado (`canAutoConfirm`).
+  - Usa a confirmação normal, com o ator «sistema (confirmação automática)».
+  - Se a confirmação recusar, a fatura fica «pronta a rever» com o motivo.
+
 `buildLedgerDocuments` (em `payables-summary.service.ts`) é a construção do razão do «Total a pagar»,
 extraída do `GetPayablesSummaryUseCase` sem mudar o comportamento, para a conferência usar a mesma conta.
 
@@ -522,6 +543,10 @@ apenas faz o código passar a escrever/ler através do `ScopedQuery` e a aceitar
 - `invoice_audit_logs.action` passa a aceitar `payment`. A restrição só fica mais larga; os valores antigos continuam válidos.
 - Tabela `invoice_settings`: uma linha por empresa, com RLS por organização (registada em `table-registry.ts`).
 - Só aditiva. Rollback em `docs/migrations/rollback/20261228100000_invoices_history_settings.sql`.
+
+### `20261229100000_invoice_received_documents`
+- Tabela `invoice_received_documents` (fila da fase 3), com RLS por organização e registada em `table-registry.ts`.
+- Só aditiva. Rollback em `docs/migrations/rollback/20261229100000_invoice_received_documents.sql`.
 
 ## Como testar
 

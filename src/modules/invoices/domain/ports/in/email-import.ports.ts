@@ -10,6 +10,12 @@ export interface ImportInvoiceFromEmailCommand {
   destination: "finance" | "stock";
   fileBuffer: Buffer;
   filename: string;
+  /** Fila de documentos recebidos (fase 3): tipo do ficheiro (PDF, JPG ou PNG). Por omissão, PDF. */
+  mimeType?: string;
+  /** Quem carregou (auditoria). Por omissão, «email». */
+  actor?: string;
+  /** Marcar a fatura como recebida por email. Por omissão, sim (só a fila de carregamentos diz que não). */
+  markEmailIntake?: boolean;
 }
 
 export type ImportInvoiceFromEmailResult =

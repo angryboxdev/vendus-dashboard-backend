@@ -1931,6 +1931,13 @@ if (invoiceEmailIntakeModule.configured) {
   });
 }
 
+// Faturas carregadas (fila de documentos, fase 3): o que ficou por ler (falhas passageiras, leituras
+// interrompidas por um reinício) a cada 10 min, desfasado 5 min do email.
+void import("node-cron").then(({ default: cron }) => {
+  cron.schedule("5-59/10 * * * *", () => void invoicesModule.retryReceivedDocuments(), { timezone: "Europe/Lisbon" });
+  console.log("[cron] faturas-fila: novas tentativas a cada 10 min");
+});
+
 if (ENV.ENABLE_DAILY_CONSUMPTION_CRON) {
   void import("node-cron").then(({ default: cron }) => {
     cron.schedule(

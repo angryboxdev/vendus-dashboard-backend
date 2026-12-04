@@ -24,7 +24,7 @@ import type {
   SetInvoiceLineDeductibilityOverridePort,
 } from "../../domain/ports/in/invoice.ports.js";
 import type { InvoiceStatus, InvoiceLineType, LineDetailMode } from "../../domain/entities/invoice.js";
-import { InvalidInvoiceSettingsError, InvalidManualPaymentError,
+import { ReceivedDocumentNotRetryableError, InvalidInvoiceSettingsError, InvalidManualPaymentError,
   InvoiceNotFoundError,
   InvoiceLineNotFoundError,
   InvoiceAlreadyCancelledError,
@@ -94,6 +94,14 @@ interface InvoicePorts {
   confirmImportedInvoice: ConfirmImportedInvoicePort;
   getInvoiceAlerts: GetInvoiceAlertsPort;
   processDirectDebits: ProcessDirectDebitsPort;
+  /** Fase 3 (B1): fila de documentos recebidos. */
+  receivedDocuments?: {
+    submit: import("../../application/use-cases/received-documents.use-cases.js").SubmitReceivedDocumentsUseCase;
+    list: import("../../application/use-cases/received-documents.use-cases.js").ListReceivedDocumentsUseCase;
+    retry: import("../../application/use-cases/received-documents.use-cases.js").RetryReceivedDocumentUseCase;
+    /** Lê a fila desta organização em segundo plano (depois de responder). */
+    processLater: (org: import("../../../../kernel/organization-id.js").OrganizationId) => void;
+  };
   /** Fase 2 (B5): histórico da fatura. */
   getInvoiceHistory?: import("../../domain/ports/in/invoice.ports.js").GetInvoiceHistoryPort;
   /** Fase 2 (B6): Configurações › Faturas. */
@@ -102,6 +110,10 @@ interface InvoicePorts {
 }
 
 function handleError(res: import("express").Response, err: unknown): void {
+  if (err instanceof ReceivedDocumentNotRetryableError) {
+    res.status(409).json({ error: err.message, code: "not_retryable" });
+    return;
+  }
   if (err instanceof InvalidInvoiceSettingsError) {
     res.status(400).json({ error: err.message, code: "invalid_invoice_settings" });
     return;
@@ -213,6 +225,9 @@ const upload = multer({
     }
   },
 });
+
+/** Fila de documentos (fase 3): vários ficheiros; o tipo e o tamanho são verificados por ficheiro no domínio. */
+const inboxUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 20 } });
 
 export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: IdempotencyStore): Router {
   const router = Router();
@@ -329,6 +344,53 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
       if (search !== undefined) filter.search = search;
       const invoices = await ports.listInvoices.execute(req.auth!.orgId, filter);
       res.json(invoices);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // ── Fila de documentos recebidos (fase 3) — antes de /invoices/:id ──
+  // POST /invoices/inbox — multipart `files` (até 20; PDF, JPG ou PNG até 20 MB) e `channel` (upload | photo).
+  router.post("/invoices/inbox", (req, res, next) => {
+    inboxUpload.array("files", 20)(req, res, (err: unknown) => {
+      if (!err) return next();
+      const code = (err as { code?: string }).code;
+      const message = code === "LIMIT_FILE_SIZE" ? "Um dos ficheiros tem mais de 20 MB." : code === "LIMIT_FILE_COUNT" ? "No máximo 20 ficheiros de cada vez." : "Não foi possível receber os ficheiros.";
+      res.status(code === "LIMIT_FILE_SIZE" ? 413 : 400).json({ error: message, code: code ?? "upload_failed" });
+    });
+  }, async (req, res) => {
+    try {
+      const rd = ports.receivedDocuments;
+      if (!rd) return void res.status(404).json({ error: "Não disponível" });
+      const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+      if (files.length === 0) return void res.status(400).json({ error: "Nenhum ficheiro enviado.", code: "no_files" });
+      const channel = (req.body as { channel?: string }).channel === "photo" ? "photo" : "upload";
+      const result = await rd.submit.execute(req.auth!.orgId, files.map((f) => ({ buffer: f.buffer, filename: f.originalname, contentType: f.mimetype })), channel, req.auth!.email || req.auth!.sub);
+      res.status(202).json(result);
+      if (result.accepted.length) rd.processLater(req.auth!.orgId);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // GET /invoices/inbox — os 50 mais recentes e contagens.
+  router.get("/invoices/inbox", async (req, res) => {
+    try {
+      if (!ports.receivedDocuments) return void res.status(404).json({ error: "Não disponível" });
+      res.json(await ports.receivedDocuments.list.execute(req.auth!.orgId));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // POST /invoices/inbox/:id/retry — «Tentar de novo» (só erro final com o ficheiro guardado).
+  router.post("/invoices/inbox/:id/retry", async (req, res) => {
+    try {
+      const rd = ports.receivedDocuments;
+      if (!rd) return void res.status(404).json({ error: "Não disponível" });
+      await rd.retry.execute(req.auth!.orgId, req.params.id);
+      res.status(202).json({ ok: true });
+      rd.processLater(req.auth!.orgId);
     } catch (err) {
       handleError(res, err);
     }

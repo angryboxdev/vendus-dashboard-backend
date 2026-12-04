@@ -1,0 +1,229 @@
+import type { OrganizationId } from "../../../../kernel/organization-id.js";
+import {
+  canAutoConfirm,
+  checkIncomingFile,
+  isFinal,
+  MAX_ATTEMPTS,
+  MAX_FILES_PER_SUBMIT,
+  nextAttemptAfterFailure,
+  STALE_READING_MS,
+  type ReceivedDocument,
+  type ReceivedDocumentChannel,
+} from "../../domain/entities/received-document.js";
+import { ReceivedDocumentNotRetryableError } from "../../domain/errors.js";
+import type { ImportInvoiceFromEmailPort } from "../../domain/ports/in/email-import.ports.js";
+import type { ConfirmImportedInvoicePort } from "../../domain/ports/in/invoice.ports.js";
+import type { InvoiceLineRepositoryPort } from "../../domain/ports/out/invoice-line-repository.port.js";
+import type { InvoiceRepositoryPort } from "../../domain/ports/out/invoice-repository.port.js";
+import type { InvoiceSettingsRepositoryPort } from "../../domain/ports/out/invoice-settings.port.js";
+import type { NewReceivedDocument, ReceivedDocumentFilePort, ReceivedDocumentRepositoryPort } from "../../domain/ports/out/received-document.ports.js";
+import { findPossibleDuplicateInvoiceIds } from "../../domain/utils/duplicate-detection.js";
+
+/** O que o ecrã vê de cada documento (sem o caminho do ficheiro). */
+export interface ReceivedDocumentDTO {
+  id: string;
+  channel: ReceivedDocumentChannel;
+  filename: string;
+  status: ReceivedDocument["status"];
+  /** Falhou mas volta a tentar sozinho. */
+  retrying: boolean;
+  attempts: number;
+  invoiceId: string | null;
+  autoConfirmed: boolean;
+  errorCode: string | null;
+  message: string | null;
+  receivedAt: string;
+}
+
+export function toReceivedDocumentDTO(d: ReceivedDocument): ReceivedDocumentDTO {
+  return {
+    id: d.id,
+    channel: d.channel,
+    filename: d.filename,
+    status: d.status,
+    retrying: d.status === "read_error" && d.nextAttemptAt !== null,
+    attempts: d.attempts,
+    invoiceId: d.invoiceId,
+    autoConfirmed: d.autoConfirmed,
+    errorCode: d.errorCode,
+    message: d.errorMessage,
+    receivedAt: d.createdAt.toISOString(),
+  };
+}
+
+export interface IncomingUpload {
+  buffer: Buffer;
+  filename: string;
+  contentType: string;
+}
+
+export interface SubmitResult {
+  accepted: ReceivedDocumentDTO[];
+  rejected: { filename: string; reason: "type" | "size" | "empty" }[];
+  /** Mais ficheiros do que o limite por pedido (20): só os primeiros entram. */
+  truncated: boolean;
+}
+
+/** Carregar vários ficheiros (ou uma fotografia): guarda-os e põe-nos na fila. Não lê nada aqui. */
+export class SubmitReceivedDocumentsUseCase {
+  constructor(
+    private readonly repo: Pick<ReceivedDocumentRepositoryPort, "insertMany">,
+    private readonly files: Pick<ReceivedDocumentFilePort, "put">,
+    private readonly newId: () => string,
+  ) {}
+
+  async execute(organizationId: OrganizationId, uploads: IncomingUpload[], channel: ReceivedDocumentChannel, actor: string): Promise<SubmitResult> {
+    const truncated = uploads.length > MAX_FILES_PER_SUBMIT;
+    const rejected: SubmitResult["rejected"] = [];
+    const toInsert: NewReceivedDocument[] = [];
+    for (const u of uploads.slice(0, MAX_FILES_PER_SUBMIT)) {
+      const check = checkIncomingFile({ contentType: u.contentType, sizeBytes: u.buffer.length });
+      if (!check.ok) {
+        rejected.push({ filename: u.filename, reason: check.reason });
+        continue;
+      }
+      const id = this.newId();
+      const storagePath = await this.files.put(organizationId, id, u.buffer, u.contentType, u.filename);
+      toInsert.push({ id, channel, filename: u.filename, contentType: u.contentType, sizeBytes: u.buffer.length, storagePath, createdBy: actor });
+    }
+    const saved = toInsert.length ? await this.repo.insertMany(organizationId, toInsert) : [];
+    return { accepted: saved.map(toReceivedDocumentDTO), rejected, truncated };
+  }
+}
+
+export interface AutoConfirmDeps {
+  settings: Pick<InvoiceSettingsRepositoryPort, "get">;
+  invoiceRepo: Pick<InvoiceRepositoryPort, "findById" | "findAll">;
+  lineRepo: Pick<InvoiceLineRepositoryPort, "findByInvoiceIds">;
+  confirm: ConfirmImportedInvoicePort;
+}
+
+const AUTO_ACTOR = "sistema (confirmação automática)";
+
+/**
+ * Lê os documentos em fila, um de cada vez, pelo import das faturas (o mesmo do email, com o tipo de
+ * ficheiro). Falha passageira → tenta de novo mais tarde (5, 30, 120 min); à 4.ª, fica para tentar à mão.
+ * Com «confirmar automaticamente com QR» ligado, confirma o rascunho quando tudo bate certo; se a
+ * confirmação recusar, fica «pronto a rever» com o motivo — nunca se perde nada.
+ */
+export class ProcessReceivedDocumentsUseCase {
+  constructor(
+    private readonly repo: ReceivedDocumentRepositoryPort,
+    private readonly files: ReceivedDocumentFilePort,
+    private readonly importer: ImportInvoiceFromEmailPort,
+    private readonly autoConfirm?: AutoConfirmDeps,
+    private readonly log: (msg: string) => void = () => undefined,
+  ) {}
+
+  async execute(input: { organizationId: OrganizationId; now?: Date; limit?: number }): Promise<{ processed: number }> {
+    const { organizationId } = input;
+    const now = input.now ?? new Date();
+    const due = await this.repo.findDue(organizationId, now, new Date(now.getTime() - STALE_READING_MS), input.limit ?? 20);
+    let processed = 0;
+    for (const doc of due) {
+      // Uma leitura que «morreu» já com todas as tentativas gastas fica final.
+      if (doc.status === "reading" && doc.attempts >= MAX_ATTEMPTS) {
+        await this.repo.update(organizationId, doc.id, { status: "read_error", errorCode: "crashed", errorMessage: "A leitura foi interrompida várias vezes. Tente de novo.", nextAttemptAt: null });
+        continue;
+      }
+      const claimed = await this.repo.claim(organizationId, doc, now);
+      if (!claimed) continue;
+      await this.processOne(organizationId, claimed, now);
+      processed += 1;
+    }
+    return { processed };
+  }
+
+  private async processOne(organizationId: OrganizationId, doc: ReceivedDocument, now: Date): Promise<void> {
+    const fail = (code: string, message: string) =>
+      this.repo.update(organizationId, doc.id, { status: "read_error", errorCode: code, errorMessage: message, nextAttemptAt: nextAttemptAfterFailure(doc.attempts, now) });
+    try {
+      if (!doc.storagePath) {
+        await this.repo.update(organizationId, doc.id, { status: "read_error", errorCode: "file_missing", errorMessage: "O ficheiro já não está disponível. Carregue-o de novo.", nextAttemptAt: null });
+        return;
+      }
+      const buffer = await this.files.get(organizationId, doc.storagePath);
+      const r = await this.importer.execute({ organizationId, destination: "finance", fileBuffer: buffer, filename: doc.filename, mimeType: doc.contentType, actor: doc.createdBy, markEmailIntake: false });
+
+      if (r.outcome === "retry_later") {
+        await fail("retry_later", r.message);
+        return;
+      }
+      if (r.outcome === "duplicate") {
+        await this.done(organizationId, doc, { status: "duplicate", invoiceId: r.invoiceId, errorCode: "duplicate", errorMessage: r.message });
+        return;
+      }
+      if (r.outcome === "rejected") {
+        await this.done(organizationId, doc, { status: "not_invoice", invoiceId: null, errorCode: r.code, errorMessage: r.message });
+        return;
+      }
+      const invoiceId = r.invoiceIds[0] ?? null;
+      const auto = invoiceId && r.invoiceIds.length === 1 ? await this.tryAutoConfirm(organizationId, invoiceId) : { confirmed: false, note: null };
+      await this.done(organizationId, doc, { status: "ready", invoiceId, autoConfirmed: auto.confirmed, errorCode: null, errorMessage: auto.note });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.log(`[received-documents] ${doc.id}: ${message}`);
+      await fail("transient", "Não foi possível ler agora. Vamos tentar de novo.");
+    }
+  }
+
+  /** Estado final: grava e apaga o ficheiro da fila (a fatura guarda a sua própria cópia). */
+  private async done(organizationId: OrganizationId, doc: ReceivedDocument, patch: { status: "ready" | "duplicate" | "not_invoice"; invoiceId: string | null; autoConfirmed?: boolean; errorCode: string | null; errorMessage: string | null }) {
+    await this.repo.update(organizationId, doc.id, { ...patch, nextAttemptAt: null, storagePath: null });
+    if (doc.storagePath) await this.files.remove(doc.storagePath).catch((e) => this.log(`[received-documents] remover ${doc.id}: ${String(e)}`));
+  }
+
+  private async tryAutoConfirm(organizationId: OrganizationId, invoiceId: string): Promise<{ confirmed: boolean; note: string | null }> {
+    const deps = this.autoConfirm;
+    if (!deps) return { confirmed: false, note: null };
+    const settings = await deps.settings.get(organizationId);
+    if (!settings.autoConfirmWithQr) return { confirmed: false, note: null };
+    const inv = await deps.invoiceRepo.findById(organizationId, invoiceId);
+    if (!inv) return { confirmed: false, note: null };
+    const sameSupplier = inv.supplierId ? await deps.invoiceRepo.findAll(organizationId, { supplierId: inv.supplierId }) : [inv];
+    const possibleDuplicate = findPossibleDuplicateInvoiceIds(sameSupplier.some((i) => i.id === inv.id) ? sameSupplier : [...sameSupplier, inv]).has(inv.id);
+    const lines = await deps.lineRepo.findByInvoiceIds(organizationId, [invoiceId]);
+    const linesCategorized = lines.length > 0 && lines.every((l) => l.costCenterCategoryId !== null);
+    if (!canAutoConfirm(inv, { enabled: true, possibleDuplicate, linesCategorized })) return { confirmed: false, note: null };
+    try {
+      await deps.confirm.execute({ organizationId, id: invoiceId, actor: AUTO_ACTOR });
+      return { confirmed: true, note: null };
+    } catch (e) {
+      return { confirmed: false, note: `Não foi confirmada sozinha: ${e instanceof Error ? e.message : String(e)}` };
+    }
+  }
+}
+
+export interface ReceivedDocumentsView {
+  recent: ReceivedDocumentDTO[];
+  counts: { pending: number; ready: number; needsAttention: number };
+}
+
+/** A fila para o ecrã: os 50 mais recentes e contagens. */
+export class ListReceivedDocumentsUseCase {
+  constructor(private readonly repo: Pick<ReceivedDocumentRepositoryPort, "listRecent">) {}
+
+  async execute(organizationId: OrganizationId): Promise<ReceivedDocumentsView> {
+    const recent = await this.repo.listRecent(organizationId, 50);
+    const dtos = recent.map(toReceivedDocumentDTO);
+    return {
+      recent: dtos,
+      counts: {
+        pending: dtos.filter((d) => d.status === "received" || d.status === "reading" || d.retrying).length,
+        ready: dtos.filter((d) => d.status === "ready" && !d.autoConfirmed).length,
+        needsAttention: dtos.filter((d) => (d.status === "read_error" && !d.retrying) || d.status === "not_invoice").length,
+      },
+    };
+  }
+}
+
+/** «Tentar de novo» à mão: só um documento com erro final e com o ficheiro ainda guardado. */
+export class RetryReceivedDocumentUseCase {
+  constructor(private readonly repo: Pick<ReceivedDocumentRepositoryPort, "findById" | "update">) {}
+
+  async execute(organizationId: OrganizationId, id: string): Promise<void> {
+    const doc = await this.repo.findById(organizationId, id);
+    if (!doc || doc.status !== "read_error" || !isFinal(doc) || !doc.storagePath) throw new ReceivedDocumentNotRetryableError();
+    await this.repo.update(organizationId, id, { status: "received", errorCode: null, errorMessage: null, nextAttemptAt: null, attempts: 0 });
+  }
+}
