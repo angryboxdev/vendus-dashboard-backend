@@ -545,7 +545,7 @@ apenas faz o código passar a escrever/ler através do `ScopedQuery` e a aceitar
 - Só aditiva. Rollback em `docs/migrations/rollback/20261228100000_invoices_history_settings.sql`.
 
 ### `20261230100000_invoice_settings_new_screen`
-`invoice_settings.new_screen_enabled boolean default false` — o interruptor por empresa da fase 4:
+`invoice_settings.new_screen_enabled boolean default false` — o interruptor por empresa da fase 4. Liga-se por script, `ORG_ID=<uuid> ENABLE=true npm run invoices:new-screen:dev`, porque o piloto é decidido por empresa e não no ecrã:
 - ligado → `/financial/invoices` abre o novo ecrã;
 - a página atual fica sempre em `/financial/invoices/anterior`;
 - voltar atrás = desligar, sem deploy.
