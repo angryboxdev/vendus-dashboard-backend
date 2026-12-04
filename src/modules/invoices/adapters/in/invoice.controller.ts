@@ -406,12 +406,12 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
     }
   });
 
-  // PUT /invoices/settings — body: { autoConfirmWithQr: boolean }
+  // PUT /invoices/settings — body: { autoConfirmWithQr?: boolean, newScreenEnabled?: boolean } (só os indicados mudam)
   router.put("/invoices/settings", async (req, res) => {
     try {
       if (!ports.updateInvoiceSettings) return void res.status(404).json({ error: "Não disponível" });
-      const body = (req.body ?? {}) as { autoConfirmWithQr?: unknown };
-      res.json(await ports.updateInvoiceSettings.execute(req.auth!.orgId, { autoConfirmWithQr: body.autoConfirmWithQr }, req.auth!.email));
+      const body = (req.body ?? {}) as { autoConfirmWithQr?: unknown; newScreenEnabled?: unknown };
+      res.json(await ports.updateInvoiceSettings.execute(req.auth!.orgId, { autoConfirmWithQr: body.autoConfirmWithQr, newScreenEnabled: body.newScreenEnabled }, req.auth!.email));
     } catch (err) {
       handleError(res, err);
     }

@@ -4,7 +4,7 @@ import type { GetInvoiceHistoryPort, GetInvoiceSettingsPort, UpdateInvoiceSettin
 import type { InvoiceAuditPort } from "../../domain/ports/out/invoice-audit.port.js";
 import type { InvoiceBankLinksReadPort } from "../../domain/ports/out/invoice-bank-links-read.port.js";
 import type { InvoiceRepositoryPort } from "../../domain/ports/out/invoice-repository.port.js";
-import type { InvoiceSettings, InvoiceSettingsRepositoryPort } from "../../domain/ports/out/invoice-settings.port.js";
+import type { InvoiceSettings, InvoiceSettingsPatch, InvoiceSettingsRepositoryPort } from "../../domain/ports/out/invoice-settings.port.js";
 import { buildInvoiceHistory, type HistoryEvent } from "../../domain/services/invoice-history.service.js";
 
 /** Histórico da fatura (fase 2, B5): auditoria + banco + o que se reconstrói das faturas antigas. */
@@ -33,8 +33,15 @@ export class GetInvoiceSettingsUseCase implements GetInvoiceSettingsPort {
 
 export class UpdateInvoiceSettingsUseCase implements UpdateInvoiceSettingsPort {
   constructor(private readonly repo: InvoiceSettingsRepositoryPort) {}
-  async execute(organizationId: OrganizationId, patch: { autoConfirmWithQr?: unknown }, actor: string): Promise<InvoiceSettings> {
-    if (typeof patch.autoConfirmWithQr !== "boolean") throw new InvalidInvoiceSettingsError("«autoConfirmWithQr» tem de ser verdadeiro ou falso.");
-    return this.repo.save(organizationId, { autoConfirmWithQr: patch.autoConfirmWithQr }, actor);
+  async execute(organizationId: OrganizationId, patch: { autoConfirmWithQr?: unknown; newScreenEnabled?: unknown }, actor: string): Promise<InvoiceSettings> {
+    const clean: InvoiceSettingsPatch = {};
+    for (const key of ["autoConfirmWithQr", "newScreenEnabled"] as const) {
+      const v = patch[key];
+      if (v === undefined) continue;
+      if (typeof v !== "boolean") throw new InvalidInvoiceSettingsError(`«${key}» tem de ser verdadeiro ou falso.`);
+      clean[key] = v;
+    }
+    if (Object.keys(clean).length === 0) throw new InvalidInvoiceSettingsError("Nada para gravar.");
+    return this.repo.save(organizationId, clean, actor);
   }
 }

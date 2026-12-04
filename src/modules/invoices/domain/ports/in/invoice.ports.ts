@@ -697,5 +697,5 @@ export interface GetInvoiceSettingsPort {
 
 export interface UpdateInvoiceSettingsPort {
   /** Recusa (InvalidInvoiceSettingsError) valores que não sejam booleanos. */
-  execute(organizationId: OrganizationId, patch: { autoConfirmWithQr?: unknown }, actor: string): Promise<InvoiceSettings>;
+  execute(organizationId: OrganizationId, patch: { autoConfirmWithQr?: unknown; newScreenEnabled?: unknown }, actor: string): Promise<InvoiceSettings>;
 }

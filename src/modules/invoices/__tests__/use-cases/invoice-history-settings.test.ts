@@ -18,8 +18,8 @@ class FakeSettings implements InvoiceSettingsRepositoryPort {
   async get(org: string) {
     return this.stored.get(org) ?? DEFAULT_INVOICE_SETTINGS;
   }
-  async save(org: string, s: { autoConfirmWithQr: boolean }, actor: string) {
-    const v = { ...s, updatedAt: "2026-12-04T10:00:00.000Z", updatedBy: actor };
+  async save(org: string, s: { autoConfirmWithQr?: boolean; newScreenEnabled?: boolean }, actor: string) {
+    const v = { ...(this.stored.get(org) ?? DEFAULT_INVOICE_SETTINGS), ...s, updatedAt: "2026-12-04T10:00:00.000Z", updatedBy: actor };
     this.stored.set(org, v);
     return v;
   }
@@ -55,5 +55,8 @@ describe("Fase 2 — histórico e Configurações › Faturas", () => {
     expect(await update.execute(ORG, { autoConfirmWithQr: true }, "ana@exemplo.pt")).toMatchObject({ autoConfirmWithQr: true, updatedBy: "ana@exemplo.pt" });
     expect((await new GetInvoiceSettingsUseCase(repo).execute(ORG)).autoConfirmWithQr).toBe(true);
     await expect(update.execute(ORG, { autoConfirmWithQr: "sim" }, "x")).rejects.toBeInstanceOf(InvalidInvoiceSettingsError);
+    await expect(update.execute(ORG, {}, "x")).rejects.toBeInstanceOf(InvalidInvoiceSettingsError);
+    // Interruptor do novo ecrã (fase 4): só ele muda; a confirmação automática fica como estava.
+    expect(await update.execute(ORG, { newScreenEnabled: true }, "rui@exemplo.pt")).toMatchObject({ newScreenEnabled: true, autoConfirmWithQr: true });
   });
 });
