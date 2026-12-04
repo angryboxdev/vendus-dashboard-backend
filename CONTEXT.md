@@ -199,6 +199,61 @@ classification — a different concept, don't conflate the two).
 
 ## Financeiro — documentos de pagamento e recorrências
 
+**Fornecedor**:
+Entidade a quem a empresa compra, partilhada pelo Financeiro e pelo Stock. Identifica-se pelo
+NIF: **um NIF = um fornecedor por empresa**. Pode existir sem NIF (estrangeiro, informal), mas
+fica assinalado como identidade incompleta. Nunca é a própria empresa.
+_Avoid_: «fornecedor duplicado» como estado aceitável; «cadastro» (pt-BR).
+
+**Fatura**:
+Documento fiscal de um fornecedor (FT, FS, FR, NC, ND) registado pela empresa. Tem sempre o
+ficheiro original anexado (PDF ou fotografia) — não existe fatura sem documento.
+_Avoid_: «despesa» (é o efeito, não o documento); «Documento» sozinho (é o AccountingDocument).
+
+**Documento recebido**:
+Um ficheiro que entrou para ser lido como fatura — por upload ou por email — antes de ser fatura.
+Estados: recebido → a ler → pronto a rever (passou a fatura em rascunho), ou duplicado, não é
+fatura, erro de leitura. A leitura acontece no servidor, independente de o utilizador estar na app.
+_Avoid_: «import», «upload» (são o canal, não a coisa), «fila» (é a vista, não o termo).
+
+**A pagar**:
+Tudo o que a empresa deve e ainda não pagou: faturas em dívida (pelo valor em falta), ocorrências
+de recorrência por pagar (incluindo salários e impostos) e compromissos pontuais. É uma pergunta
+(«o que vence e quando?»), distinta do registo de faturas («que documentos tenho?»). Mostra sempre
+tudo o que está em aberto, sem período; agrupa por urgência (em atraso, sem vencimento, esta semana,
+próximos 30 dias, mais tarde) ou por fornecedor. O previsto (estimativas de ocorrências) nunca se
+soma ao confirmado. Por fornecedor: «Devo ao fornecedor» = faturas e compromissos em aberto −
+notas de crédito por aplicar (se negativo, «crédito a seu favor»). O pago à mão com a conta da
+empresa fica num separador próprio, «A confirmar no banco». Substitui as contas a pagar
+(`payable-entries`).
+_Avoid_: «conta a pagar» como conceito visível ao utilizador (é detalhe interno).
+
+**Compromisso pontual**:
+Algo a pagar que não tem fatura nem recorrência (caução, multa, adiantamento), lançado à mão: a
+quem (fornecedor ou texto livre, ex.: AT, Segurança Social, senhorio), valor, vencimento e
+categoria; documento opcional. Quando chega a fatura, associa-se a ela e deixa de contar a dobrar.
+Paga-se como uma fatura; cancela-se enquanto não estiver pago.
+_Avoid_: «conta a pagar manual»; «despesa avulsa».
+
+**Estado de pagamento**:
+O único estado de pagamento que o utilizador vê numa fatura (e numa ocorrência ou compromisso),
+sempre derivado: Por pagar / Em atraso, Paga parcialmente (falta X €), Paga · a confirmar no banco,
+Paga ✓ (movimento do banco associado), Paga fora do banco (numerário ou meio sem extrato), Paga por
+compensação (notas de crédito cobrem o total, sem dinheiro a sair). O extrato bancário é a prova do
+pagamento: associar o movimento **é** pagar. Anular a associação devolve a fatura ao estado anterior
+(Por pagar, ou a confirmar se o pagamento já tinha sido registado).
+_Avoid_: «marcar como paga» e «conciliar» como duas tarefas; «conciliada» nas faturas (o termo
+fica para os movimentos bancários).
+
+**Registar pagamento**:
+Declaração manual de que uma fatura foi paga, sempre com o meio. O valor vem preenchido com o
+que falta e pode baixar (pagamento parcial), nunca subir. Em lote: uma transferência para tudo (só
+do mesmo fornecedor; espera-se um movimento com a soma) ou uma por documento. Notas de crédito por
+aplicar do mesmo fornecedor podem entrar: paga-se o líquido. Conta da empresa → «a confirmar
+no banco» até o movimento aparecer; se o extrato que cobre a data chegar sem movimento compatível,
+há alerta. Meio sem extrato → «paga fora do banco», final.
+_Avoid_: «marcar paga» (sem meio).
+
 **Documento de pagamento (grupo de pagamento)**:
 Um PDF com várias faturas fiscais — cada uma com o seu QR, número e emitente — pagas num só
 débito (ex.: águas: água/saneamento da empresa das águas + resíduos de outra entidade). Desde a
