@@ -1824,7 +1824,7 @@ app.use("/api", recipeCostingModule.router);
 app.use("/api", stockPlanningModule.router);
 
 // Payable entries module (hexagonal)
-const payableEntriesModule = createPayableEntriesModule();
+const payableEntriesModule = createPayableEntriesModule(invoicesModule.markInvoicePaid);
 app.use("/api", payableEntriesModule.router);
 
 // Payable recurrences module (hexagonal) — criado acima, antes das faturas

@@ -43,6 +43,7 @@ describe("ConfirmImportedInvoiceUseCase", () => {
   let supplierCreate: FakeSupplierCreatePort;
   let supplierHint: FakeSupplierHintPort;
   let fiscal: FakeFiscalIdentityPort;
+  let supplierLookup: FakeSupplierLookupPort;
   let useCase: ConfirmImportedInvoiceUseCase;
 
   beforeEach(() => {
@@ -52,7 +53,8 @@ describe("ConfirmImportedInvoiceUseCase", () => {
     supplierCreate = new FakeSupplierCreatePort();
     supplierHint = new FakeSupplierHintPort();
     fiscal = new FakeFiscalIdentityPort();
-    useCase = new ConfirmImportedInvoiceUseCase(invoiceRepo, lineRepo, payableWrite, supplierCreate, supplierHint, { notifyInvoiceFinalized: async () => {} }, fiscal, new FakeSupplierLookupPort(), new FakeInvoiceAmountsWrite(), new FakeInvoiceAudit(), new FakeStockRoutingPort(), new FakeCostCenterCategoryReader(), new FakeInvoiceAllocationRepository());
+    supplierLookup = new FakeSupplierLookupPort();
+    useCase = new ConfirmImportedInvoiceUseCase(invoiceRepo, lineRepo, payableWrite, supplierCreate, supplierHint, { notifyInvoiceFinalized: async () => {} }, fiscal, supplierLookup, new FakeInvoiceAmountsWrite(), new FakeInvoiceAudit(), new FakeStockRoutingPort(), new FakeCostCenterCategoryReader(), new FakeInvoiceAllocationRepository());
   });
 
   it("transitions draft_ai to pending", async () => {
@@ -253,6 +255,44 @@ describe("ConfirmImportedInvoiceUseCase", () => {
     // O ID veio do fornecedor criado, não do supplierId
     expect(result.supplierId).toMatch(/^supplier-/);
     expect(result.supplierId).not.toBe("sup-existente");
+  });
+
+  it("confirmação recusada (duplicado) não cria o fornecedor novo — nunca deixa órfãos", async () => {
+    const existing = Invoice.createFromImport({
+      supplierName: "Fornecedor Novo Lda",
+      supplierNifSnapshot: "999888777",
+      invoiceNumber: "FT A/1",
+      invoiceDate: new Date("2026-05-01"),
+      dueDate: null,
+      subtotalWithoutVat: 100000,
+      totalVat: 23000,
+      totalWithVat: 123000,
+      source: "pdf_import",
+      attachmentUrl: null,
+      aiConfidence: 0.95,
+      requiresReview: false,
+    });
+    await invoiceRepo.save(ORG_ID, existing);
+    const draft = makeDraftInvoice({ supplierNifSnapshot: null, invoiceNumber: "FT A/1" });
+    await invoiceRepo.save(ORG_ID, draft);
+
+    const attempt = () =>
+      useCase.execute({ organizationId: ORG_ID, id: draft.id, newSupplier: { name: "Fornecedor Novo Lda", nif: "999888777" } });
+    await expect(attempt()).rejects.toThrow(DuplicateInvoiceError);
+    await expect(attempt()).rejects.toThrow(DuplicateInvoiceError);
+
+    expect(supplierCreate.created).toHaveLength(0);
+  });
+
+  it("um NIF = um fornecedor: newSupplier com NIF já existente usa o fornecedor existente", async () => {
+    supplierLookup.seed([{ id: "sup-makro", name: "Makro", nif: "500123456", defaultCostCenterGroupId: null, defaultCostCenterCategoryId: null, defaultFinancialType: null }]);
+    const draft = makeDraftInvoice();
+    await invoiceRepo.save(ORG_ID, draft);
+
+    const result = await useCase.execute({ organizationId: ORG_ID, id: draft.id, newSupplier: { name: "Makro Portugal", nif: "500 123 456" } });
+
+    expect(supplierCreate.created).toHaveLength(0);
+    expect(result.supplierId).toBe("sup-makro");
   });
 
   // ── Feature: costCenterCategoryId ao nível da fatura ─────────────────────

@@ -463,6 +463,17 @@ O campo antigo `defaultCostCenterId` apontava para a tabela `cost_centers`
 campos FK para indicar grupo e subcategoria padrão. Ambos são opcionais
 (`null`) — fornecedores existentes não perdem dados.
 
+### Um NIF = um fornecedor por organização (2026-12-01)
+
+O NIF é guardado normalizado (`normalizeSupplierNif`: sem espaços, pontos nem hífens, maiúsculas;
+vazio → sem NIF). Criar ou editar um fornecedor com um NIF já usado por outro (ativo ou inativo) dá
+`SupplierNifAlreadyExistsError` → **409** `{ code: "supplier_nif_exists", existingSupplierId,
+existingSupplierName }`, para o ecrã propor o existente. Fornecedores sem NIF não colidem. A base de
+dados garante o mesmo com o índice único parcial `suppliers_org_nif_unique` (migração
+`20261226100000_suppliers_nif_unique`, que juntou o único par duplicado existente); uma corrida entre
+dois pedidos é traduzida pelo repositório no mesmo erro. Porta de saída nova: `findByNif`.
+Ver CONTEXT.md «Fornecedor».
+
 ## Como testar
 
 - Domínio/use cases: `npm test -- --testPathPattern=financial-base` (rápido, sem banco nem rede).

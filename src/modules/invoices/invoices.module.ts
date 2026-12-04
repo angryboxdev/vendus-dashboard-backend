@@ -87,7 +87,7 @@ import type {
   GetStockPurchaseReviewStatusPort,
   DeleteDraftStockPurchaseReviewPort,
 } from "../stock-purchase-review/domain/ports/in/stock-purchase-review.ports.js";
-import type { ProcessDirectDebitsPort, ListInvoicesPort, ListInvoiceLinesPort, GetInvoicePort, GetInvoiceAlertsPort } from "./domain/ports/in/invoice.ports.js";
+import type { ProcessDirectDebitsPort, ListInvoicesPort, ListInvoiceLinesPort, GetInvoicePort, GetInvoiceAlertsPort, MarkInvoicePaidPort } from "./domain/ports/in/invoice.ports.js";
 import type { Router } from "express";
 
 export interface InvoicesModule {
@@ -102,6 +102,8 @@ export interface InvoicesModule {
   getInvoiceAlerts: GetInvoiceAlertsPort;
   /** Módulo bank-statements: fatura conciliada por inteiro → paga (conta a pagar e ocorrência acompanham); anulada → reabre. */
   settleInvoiceFromBank: SettleInvoiceFromBankPort;
+  /** Módulo payable-entries: pagar a conta a pagar paga a fatura por aqui (nunca pela tabela). */
+  markInvoicePaid: MarkInvoicePaidPort;
   reopenInvoiceFromBank: ReopenInvoiceFromBankPort;
   /** Módulo invoice-email-intake: PDF recebido por email → mesmo import (rascunho «Por rever» ou Compras por rever). */
   importInvoiceFromEmail: ImportInvoiceFromEmailPort;
@@ -202,6 +204,8 @@ export function createInvoicesModule(
   const importInvoiceKeepingLines = new ImportInvoiceKeepingLinesUseCase(importInvoice, saveInvoiceDraft, invoiceRepo);
   const importInvoiceForStock = new ImportInvoiceForStockUseCase(importInvoice, saveInvoiceDraft, invoiceRepo, lineRepo, storage, stockReviewStatusRead, stockDecisionNotify, fiscal, supplierLookup);
 
+  // Um só caminho para pagar à mão (ADR-0047): o router e o módulo payable-entries usam esta instância.
+  const markInvoicePaid = new MarkInvoicePaidUseCase(invoiceRepo, payableWrite, occurrenceSync);
   const router = createInvoiceRouter({
     listPayableDuplicates: new ListPayableDuplicatesUseCase(payableWrite),
     listInvoiceAllocations: new ListInvoiceAllocationsUseCase(allocationRepo, invoiceRepo),
@@ -214,7 +218,7 @@ export function createInvoicesModule(
       recurrenceLink,
     ),
     updateInvoice: new UpdateInvoiceUseCase(invoiceRepo, lineRepo, payableWrite, reconciliationCleanup, stockReviewStatusRead, stockReviewDraftDelete, fiscal, supplierLookup, audit, allocationRepo),
-    markInvoicePaid: new MarkInvoicePaidUseCase(invoiceRepo, payableWrite, occurrenceSync),
+    markInvoicePaid,
     setInvoiceStatus: new SetInvoiceStatusUseCase(invoiceRepo, payableWrite),
     setLineDetailMode: new SetLineDetailModeUseCase(invoiceRepo),
     addInvoiceLine: new AddInvoiceLineUseCase(invoiceRepo, lineRepo, stockLines),
@@ -247,6 +251,7 @@ export function createInvoicesModule(
   }, idempotencyStore);
 
   return {
+    markInvoicePaid,
     router,
     processDirectDebits,
     listInvoices,

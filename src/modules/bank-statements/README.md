@@ -454,6 +454,14 @@ POST   /api/bank-statements/movements/:movId/grouped-settlement              "Li
 
 ---
 
+### Conciliar uma fatura por inteiro paga-a só pelo módulo invoices (ADR-0047, 2026-12-01)
+
+`SupabaseInvoiceReconciliationWriteAdapter.markReconciled` escreve só `reconciliation_status`; o
+estado «paga» vem sempre de `InvoicePaymentCascadeWrite` → `SettleInvoiceFromBank` (antes o adapter
+também gravava `status`/`paid_at` diretamente). Por isso as portas `invoicePayment` são **obrigatórias**
+em `createBankStatementsModule`. Notas de crédito passam também pelo módulo invoices (que não paga
+contas ligadas). A função SQL da liquidação agrupada continua a gravar o pagamento na mesma transação.
+
 ## Liquidação agrupada
 
 Um único movimento bancário pode liquidar N documentos (faturas + notas de

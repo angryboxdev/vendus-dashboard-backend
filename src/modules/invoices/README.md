@@ -393,6 +393,22 @@ achado pela dica ou pela semelhança do nome com outro NIF é recusado (fica «f
 encontrado»); se essa ficha tiver o NIF da própria empresa (o cliente da fatura), aviso
 `supplier_record_has_own_nif`.
 
+### Fornecedor novo na confirmação só é criado depois das verificações (2026-12-01)
+
+`ConfirmImportedInvoice` com `newSupplier`: se já existe um fornecedor com o mesmo NIF, usa-se esse
+(um NIF = um fornecedor). Senão, o fornecedor só é criado depois do duplicado, da identidade fiscal,
+dos valores e do encaminhamento para Stock — imediatamente antes de gravar. Antes era criado à cabeça e
+uma confirmação recusada (409/422) deixava um fornecedor órfão a cada tentativa. Durante as
+verificações, o NIF do documento é o do fornecedor por criar.
+
+### Um só caminho muda o estado de pagamento (ADR-0047, 2026-12-01)
+
+O módulo exporta `markInvoicePaid` (a mesma instância do router) para o `payable-entries` e
+`settleInvoiceFromBank`/`reopenInvoiceFromBank` para o `bank-statements`; nenhum outro módulo escreve
+`invoices.status`/`paid_at`. Exceção que fica: a função SQL atómica da liquidação agrupada
+(`bank_statements_grouped_settlement_rpc`). Notas de crédito conciliadas ficam pagas pelo banco
+(`settleInvoiceFromBank`), mas não pagam contas a pagar nem ocorrências.
+
 ## SQL — alterações às tabelas
 
 ```sql
