@@ -275,7 +275,7 @@ módulo não importa `@supabase/supabase-js` em lado nenhum — só o folder
 | POST | `/api/invoices/inbox/:id/retry` | «Tentar de novo» (só erro final com o ficheiro guardado); 409 `not_retryable` |
 | GET | `/api/invoices/:id/history` | Histórico da fatura (auditoria + banco + reconstruído); fase 2 |
 | GET | `/api/invoices/settings` | Configurações › Faturas (`{ autoConfirmWithQr, updatedAt, updatedBy }`) |
-| PUT | `/api/invoices/settings` | Gravar — body `{ autoConfirmWithQr: boolean }`; 400 `invalid_invoice_settings` |
+| PUT | `/api/invoices/settings` | Gravar — body `{ autoConfirmWithQr?, newScreenEnabled? }` (só os indicados mudam); 400 `invalid_invoice_settings` |
 | PATCH | `/api/invoices/:id/paid` | Registar pagamento à mão — body: `{ paidAt?, bankAccountId?, paymentMethod?, paymentNotes?, amountCents?, channel? }`; valor menor do que falta = parcial (fase 1, ADR-0047); 400 `invalid_manual_payment` |
 | PATCH | `/api/invoices/:id/reconcile` | **Novo** — marcar como conciliada (requer `status=paid`) |
 | PATCH | `/api/invoices/:id/line-detail-mode` | **Novo** — alternar modo de linhas — body: `{ mode: "simple"\|"detailed", confirmRemoveStockReview?: boolean }` |
@@ -440,7 +440,7 @@ conta da empresa, a confirmar pelo extrato).
   - a auditoria (`invoice_audit_logs`: criada, confirmada, alterada e agora também os pagamentos à mão, ação `payment`, com quem registou);
   - os movimentos do banco associados (`InvoiceBankLinksReadPort`, leitura direta das tabelas do banco, padrão D10);
   - nas faturas antigas, o que se sabe pela própria fatura (entrada e «Marcada como paga»), marcado `reconstructed` e sem autor.
-- **Configurações › Faturas** (`GET`/`PUT /api/invoices/settings`, tabela `invoice_settings`): «confirmar automaticamente as faturas lidas pelo QR da AT», desligado por defeito.
+- **Configurações › Faturas** (`GET`/`PUT /api/invoices/settings`, tabela `invoice_settings`): «confirmar automaticamente as faturas lidas pelo QR da AT», desligado por defeito. Na fase 4 juntou-se `newScreenEnabled`, o interruptor do piloto do novo ecrã.
   - Por agora só se guarda; quem a aplica é a fila de leitura (fase 3).
   - O envio ao Stock e o email de entrada já têm sítio próprio (categorias / `invoice-email-intake`).
 
@@ -543,6 +543,14 @@ apenas faz o código passar a escrever/ler através do `ScopedQuery` e a aceitar
 - `invoice_audit_logs.action` passa a aceitar `payment`. A restrição só fica mais larga; os valores antigos continuam válidos.
 - Tabela `invoice_settings`: uma linha por empresa, com RLS por organização (registada em `table-registry.ts`).
 - Só aditiva. Rollback em `docs/migrations/rollback/20261228100000_invoices_history_settings.sql`.
+
+### `20261230100000_invoice_settings_new_screen`
+`invoice_settings.new_screen_enabled boolean default false` — o interruptor por empresa da fase 4. Liga-se por script, `ORG_ID=<uuid> ENABLE=true npm run invoices:new-screen:dev`, porque o piloto é decidido por empresa e não no ecrã:
+- ligado → `/financial/invoices` abre o novo ecrã;
+- a página atual fica sempre em `/financial/invoices/anterior`;
+- voltar atrás = desligar, sem deploy.
+
+Só aditiva. Rollback em `docs/migrations/rollback/`.
 
 ### `20261229100000_invoice_received_documents`
 - Tabela `invoice_received_documents` (fila da fase 3), com RLS por organização e registada em `table-registry.ts`.
