@@ -470,7 +470,7 @@ vazio → sem NIF). Criar ou editar um fornecedor com um NIF já usado por outro
 `SupplierNifAlreadyExistsError` → **409** `{ code: "supplier_nif_exists", existingSupplierId,
 existingSupplierName }`, para o ecrã propor o existente. Fornecedores sem NIF não colidem. A base de
 dados garante o mesmo com o índice único parcial `suppliers_org_nif_unique` (migração
-`20261224100000_suppliers_nif_unique`, que juntou o único par duplicado existente); uma corrida entre
+`20261226100000_suppliers_nif_unique`, que juntou o único par duplicado existente); uma corrida entre
 dois pedidos é traduzida pelo repositório no mesmo erro. Porta de saída nova: `findByNif`.
 Ver CONTEXT.md «Fornecedor».
 
