@@ -24,7 +24,7 @@ import type {
   SetInvoiceLineDeductibilityOverridePort,
 } from "../../domain/ports/in/invoice.ports.js";
 import type { InvoiceStatus, InvoiceLineType, LineDetailMode } from "../../domain/entities/invoice.js";
-import { InvalidManualPaymentError,
+import { InvalidInvoiceSettingsError, InvalidManualPaymentError,
   InvoiceNotFoundError,
   InvoiceLineNotFoundError,
   InvoiceAlreadyCancelledError,
@@ -94,9 +94,18 @@ interface InvoicePorts {
   confirmImportedInvoice: ConfirmImportedInvoicePort;
   getInvoiceAlerts: GetInvoiceAlertsPort;
   processDirectDebits: ProcessDirectDebitsPort;
+  /** Fase 2 (B5): histórico da fatura. */
+  getInvoiceHistory?: import("../../domain/ports/in/invoice.ports.js").GetInvoiceHistoryPort;
+  /** Fase 2 (B6): Configurações › Faturas. */
+  getInvoiceSettings?: import("../../domain/ports/in/invoice.ports.js").GetInvoiceSettingsPort;
+  updateInvoiceSettings?: import("../../domain/ports/in/invoice.ports.js").UpdateInvoiceSettingsPort;
 }
 
 function handleError(res: import("express").Response, err: unknown): void {
+  if (err instanceof InvalidInvoiceSettingsError) {
+    res.status(400).json({ error: err.message, code: "invalid_invoice_settings" });
+    return;
+  }
   if (err instanceof InvalidManualPaymentError) {
     res.status(400).json({ error: err.message, code: "invalid_manual_payment" });
     return;
@@ -325,6 +334,37 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
     }
   });
 
+  // GET /invoices/settings — antes de /invoices/:id (senão «settings» seria um id).
+  router.get("/invoices/settings", async (req, res) => {
+    try {
+      if (!ports.getInvoiceSettings) return void res.status(404).json({ error: "Não disponível" });
+      res.json(await ports.getInvoiceSettings.execute(req.auth!.orgId));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // PUT /invoices/settings — body: { autoConfirmWithQr: boolean }
+  router.put("/invoices/settings", async (req, res) => {
+    try {
+      if (!ports.updateInvoiceSettings) return void res.status(404).json({ error: "Não disponível" });
+      const body = (req.body ?? {}) as { autoConfirmWithQr?: unknown };
+      res.json(await ports.updateInvoiceSettings.execute(req.auth!.orgId, { autoConfirmWithQr: body.autoConfirmWithQr }, req.auth!.email));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // GET /invoices/:id/history — o que aconteceu à fatura (fase 2, B5).
+  router.get("/invoices/:id/history", async (req, res) => {
+    try {
+      if (!ports.getInvoiceHistory) return void res.status(404).json({ error: "Não disponível" });
+      res.json(await ports.getInvoiceHistory.execute(req.auth!.orgId, req.params.id));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
   // GET /invoices/:id
   router.get("/invoices/:id", async (req, res) => {
     try {
@@ -378,6 +418,7 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
       if (paymentNotes !== undefined) paidCmd.paymentNotes = paymentNotes;
       if (amountCents !== undefined) paidCmd.amountCents = amountCents;
       if (channel !== undefined) paidCmd.channel = channel;
+      paidCmd.actor = req.auth!.email;
       const invoice = await ports.markInvoicePaid.execute(paidCmd);
       res.json(invoice);
     } catch (err) {

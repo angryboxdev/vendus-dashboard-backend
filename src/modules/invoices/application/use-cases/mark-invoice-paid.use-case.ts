@@ -7,6 +7,7 @@ import type { InvoiceRepositoryPort } from "../../domain/ports/out/invoice-repos
 import type { PayableEntryWritePort } from "../../domain/ports/out/payable-entry-write.port.js";
 import type { OccurrenceSyncPort } from "../../domain/ports/out/occurrence-sync.port.js";
 import type { PayablesLedgerReadPort } from "../../domain/ports/out/payables-ledger-read.port.js";
+import type { InvoiceAuditPort } from "../../domain/ports/out/invoice-audit.port.js";
 import { InvalidManualPaymentError, InvoiceNotFoundError } from "../../domain/errors.js";
 import { toInvoiceDTO } from "./shared.js";
 
@@ -24,7 +25,14 @@ export class MarkInvoicePaidUseCase implements MarkInvoicePaidPort {
     private readonly payableWrite: PayableEntryWritePort,
     private readonly occurrenceSync: OccurrenceSyncPort,
     private readonly ledger?: Pick<PayablesLedgerReadPort, "allocatedByEntity">,
+    /** Fase 2: cada pagamento à mão fica no histórico. */
+    private readonly audit?: Pick<InvoiceAuditPort, "record">,
   ) {}
+
+  private async recordPayment(command: MarkInvoicePaidCommand, invoiceId: string, details: { amountCents: number | null; partial: boolean; paidAt: string; channel: string | null }) {
+    if (!this.audit) return;
+    await this.audit.record(command.organizationId, { invoiceId, action: "payment", actor: command.actor ?? "sistema", origin: "manual", reason: null, before: null, after: details });
+  }
 
   async execute(command: MarkInvoicePaidCommand): Promise<InvoiceDTO> {
     if (command.channel !== undefined && !CHANNELS.has(command.channel)) throw new InvalidManualPaymentError("Meio de pagamento inválido.");
@@ -43,6 +51,7 @@ export class MarkInvoicePaidUseCase implements MarkInvoicePaidPort {
       if (command.amountCents < remaining) {
         const partial = existing.recordPartialPayment(paidAt, command.amountCents, command.channel ?? "company_account", command.bankAccountId, command.paymentMethod, command.paymentNotes);
         await this.invoiceRepo.update(command.organizationId, partial);
+        await this.recordPayment(command, partial.id, { amountCents: command.amountCents, partial: true, paidAt: paidAt.toISOString().slice(0, 10), channel: partial.paymentChannel });
         return toInvoiceDTO(partial);
       }
     }
@@ -55,6 +64,8 @@ export class MarkInvoicePaidUseCase implements MarkInvoicePaidPort {
 
     // Sincronizar ocorrência recorrente vinculada, se existir
     await this.occurrenceSync.markPaidByInvoiceId(command.organizationId, updated.id, paidAt);
+
+    await this.recordPayment(command, updated.id, { amountCents: command.amountCents ?? null, partial: false, paidAt: paidAt.toISOString().slice(0, 10), channel: updated.paymentChannel });
 
     return toInvoiceDTO(updated);
   }

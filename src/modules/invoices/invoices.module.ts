@@ -68,6 +68,9 @@ import {
 import type { AutoLinkInvoicePort, ReleaseInvoiceLinksPort } from "../payable-recurrences/domain/ports/in/invoice-link.ports.js";
 import type { SuggestStockRoutingPort } from "../stock-purchase-review/domain/ports/in/suggest-stock-routing.port.js";
 import { SupabaseInvoiceAuditAdapter } from "./adapters/out/supabase-invoice-audit.adapter.js";
+import { SupabaseInvoiceBankLinksReadAdapter } from "./adapters/out/supabase-invoice-bank-links-read.adapter.js";
+import { SupabaseInvoiceSettingsRepository } from "./adapters/out/supabase-invoice-settings.repository.js";
+import { GetInvoiceHistoryUseCase, GetInvoiceSettingsUseCase, UpdateInvoiceSettingsUseCase } from "./application/use-cases/invoice-history-settings.use-cases.js";
 import { SupabaseIdempotencyStore } from "../../infra/http/supabase-idempotency.store.js";
 import { GetPayablesSummaryUseCase } from "./application/use-cases/get-payables-summary.use-case.js";
 import { SupabasePayablesLedgerReadAdapter } from "./adapters/out/supabase-payables-ledger-read.adapter.js";
@@ -206,8 +209,12 @@ export function createInvoicesModule(
   const importInvoiceForStock = new ImportInvoiceForStockUseCase(importInvoice, saveInvoiceDraft, invoiceRepo, lineRepo, storage, stockReviewStatusRead, stockDecisionNotify, fiscal, supplierLookup);
 
   // Um só caminho para pagar à mão (ADR-0047): o router e o módulo payable-entries usam esta instância.
-  const markInvoicePaid = new MarkInvoicePaidUseCase(invoiceRepo, payableWrite, occurrenceSync, payablesLedger);
+  const markInvoicePaid = new MarkInvoicePaidUseCase(invoiceRepo, payableWrite, occurrenceSync, payablesLedger, audit);
+  const invoiceSettings = new SupabaseInvoiceSettingsRepository(createScopedQuery);
   const router = createInvoiceRouter({
+    getInvoiceHistory: new GetInvoiceHistoryUseCase(invoiceRepo, audit, new SupabaseInvoiceBankLinksReadAdapter(createScopedQuery)),
+    getInvoiceSettings: new GetInvoiceSettingsUseCase(invoiceSettings),
+    updateInvoiceSettings: new UpdateInvoiceSettingsUseCase(invoiceSettings),
     listPayableDuplicates: new ListPayableDuplicatesUseCase(payableWrite),
     listInvoiceAllocations: new ListInvoiceAllocationsUseCase(allocationRepo, invoiceRepo),
     getPayablesSummary: new GetPayablesSummaryUseCase(invoiceRepo, lineRepo, allocationRepo, payablesLedger, organizationIdentityRead),
