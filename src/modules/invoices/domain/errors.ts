@@ -274,3 +274,11 @@ export class ObligationLinkMismatchError extends Error {
     this.name = "ObligationLinkMismatchError";
   }
 }
+
+/** Pagamento à mão com valor ou meio inválidos (fase 1, ADR-0047). */
+export class InvalidManualPaymentError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidManualPaymentError";
+  }
+}

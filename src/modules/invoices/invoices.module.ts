@@ -177,7 +177,8 @@ export function createInvoicesModule(
   );
 
   const processDirectDebits = new ProcessDirectDebitsUseCase(invoiceRepo, payableWrite);
-  const listInvoices = new ListInvoicesUseCase(invoiceRepo, categoryReader, allocationRepo, lineRepo);
+  const payablesLedger = new SupabasePayablesLedgerReadAdapter(createScopedQuery);
+  const listInvoices = new ListInvoicesUseCase(invoiceRepo, categoryReader, allocationRepo, lineRepo, { ledger: payablesLedger, organization: organizationIdentityRead });
   const listInvoiceLines = new ListInvoiceLinesUseCase(lineRepo, invoiceRepo);
   const getInvoice = new GetInvoiceUseCase(invoiceRepo, lineRepo, categoryReader, allocationRepo, amountsWrite);
   const getInvoiceAlerts = new GetInvoiceAlertsUseCase(invoiceRepo);
@@ -205,11 +206,11 @@ export function createInvoicesModule(
   const importInvoiceForStock = new ImportInvoiceForStockUseCase(importInvoice, saveInvoiceDraft, invoiceRepo, lineRepo, storage, stockReviewStatusRead, stockDecisionNotify, fiscal, supplierLookup);
 
   // Um só caminho para pagar à mão (ADR-0047): o router e o módulo payable-entries usam esta instância.
-  const markInvoicePaid = new MarkInvoicePaidUseCase(invoiceRepo, payableWrite, occurrenceSync);
+  const markInvoicePaid = new MarkInvoicePaidUseCase(invoiceRepo, payableWrite, occurrenceSync, payablesLedger);
   const router = createInvoiceRouter({
     listPayableDuplicates: new ListPayableDuplicatesUseCase(payableWrite),
     listInvoiceAllocations: new ListInvoiceAllocationsUseCase(allocationRepo, invoiceRepo),
-    getPayablesSummary: new GetPayablesSummaryUseCase(invoiceRepo, lineRepo, allocationRepo, new SupabasePayablesLedgerReadAdapter(createScopedQuery), organizationIdentityRead),
+    getPayablesSummary: new GetPayablesSummaryUseCase(invoiceRepo, lineRepo, allocationRepo, payablesLedger, organizationIdentityRead),
     saveInvoiceDraft,
     replaceInvoiceAllocations: new ReplaceInvoiceAllocationsUseCase(invoiceRepo, categoryReader, allocationRepo, audit),
     suggestStockRouting: stockRouting,

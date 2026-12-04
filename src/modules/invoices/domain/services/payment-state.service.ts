@@ -107,3 +107,48 @@ export function legacyManualPayment(settled: boolean, paidOn: string | null, pay
   const norm = (paymentMethod ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase();
   return { method: OFF_BANK_METHODS.has(norm) ? "off_bank" : "company_account", date: paidOn ?? fallbackDate };
 }
+
+/** O que uma fatura guarda sobre pagamentos à mão (estrutural: serve à entidade `Invoice`). */
+export interface ManualPaymentSource {
+  invoiceDate: Date;
+  paidAt: Date | null;
+  paymentMethod: string | null;
+  /** Fase 1: meio escolhido ao registar (null = inferir do texto livre, dados antigos). */
+  paymentChannel?: ManualPaymentMethod | null;
+  /** Fase 1: soma dos pagamentos parciais à mão. */
+  manualPaidCents?: number | null;
+}
+
+/**
+ * Pagamento à mão de uma fatura, para `derivePaymentState`:
+ * - marcada paga (`settled`) → pagou tudo o que faltava; meio = o registado ou, nos dados antigos, inferido;
+ * - senão, pagamentos parciais registados (`manualPaidCents`) → pagamento parcial com esse valor;
+ * - senão, nenhum.
+ */
+export function manualPaymentOf(inv: ManualPaymentSource, settled: boolean): ManualPayment | null {
+  const ymd = (d: Date) => d.toISOString().slice(0, 10);
+  const paidOn = inv.paidAt ? ymd(inv.paidAt) : null;
+  if (settled) {
+    const legacy = legacyManualPayment(true, paidOn, inv.paymentMethod, ymd(inv.invoiceDate))!;
+    return inv.paymentChannel ? { ...legacy, method: inv.paymentChannel } : legacy;
+  }
+  if (inv.manualPaidCents && inv.manualPaidCents > 0) {
+    return { method: inv.paymentChannel ?? "company_account", date: paidOn ?? ymd(inv.invoiceDate), amountCents: inv.manualPaidCents };
+  }
+  return null;
+}
+
+/**
+ * Estado de pagamento de uma fatura (a regra única, com a data de corte do histórico), a partir do
+ * documento do razão (`buildLedgerDocuments`: total, o que o banco cobriu, se está liquidada, vencimento).
+ */
+export function invoicePaymentState(
+  inv: ManualPaymentSource,
+  doc: { totalCents: number; allocatedCents: number; settled: boolean; dueDate: string | null },
+  today: string,
+): PaymentState {
+  return derivePaymentState(
+    { totalCents: doc.totalCents, bankMatchedCents: doc.allocatedCents, manualPayment: manualPaymentOf(inv, doc.settled), dueDate: doc.dueDate, historicalBefore: HISTORICAL_CUTOFF },
+    today,
+  );
+}

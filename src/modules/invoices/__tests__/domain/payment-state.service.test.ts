@@ -1,4 +1,4 @@
-import { derivePaymentState, legacyManualPayment, outstandingCents } from "../../domain/services/payment-state.service.js";
+import { derivePaymentState, legacyManualPayment, manualPaymentOf, outstandingCents } from "../../domain/services/payment-state.service.js";
 
 const TODAY = "2026-12-04";
 const base = { totalCents: 10_000, bankMatchedCents: 0, manualPayment: null, dueDate: null };
@@ -45,5 +45,17 @@ describe("legacyManualPayment (dados antigos)", () => {
     expect(legacyManualPayment(true, "2026-11-02", " Numerário ", TODAY)).toEqual({ method: "off_bank", date: "2026-11-02" });
     expect(legacyManualPayment(true, null, "bank_transfer", TODAY)).toEqual({ method: "company_account", date: TODAY });
     expect(legacyManualPayment(true, "2026-11-02", null, TODAY)?.method).toBe("company_account");
+  });
+});
+
+describe("manualPaymentOf (pagamento à mão guardado na fatura)", () => {
+  const src = { invoiceDate: new Date("2026-11-01"), paidAt: new Date("2026-11-20"), paymentMethod: "bank_transfer" };
+  test("liquidada: o meio registado prevalece sobre o inferido do texto", () => {
+    expect(manualPaymentOf({ ...src, paymentChannel: "off_bank" }, true)).toEqual({ method: "off_bank", date: "2026-11-20" });
+    expect(manualPaymentOf(src, true)).toEqual({ method: "company_account", date: "2026-11-20" });
+  });
+  test("não liquidada: parciais registados viram pagamento parcial; sem eles, nada", () => {
+    expect(manualPaymentOf({ ...src, manualPaidCents: 2_500 }, false)).toEqual({ method: "company_account", date: "2026-11-20", amountCents: 2_500 });
+    expect(manualPaymentOf(src, false)).toBeNull();
   });
 });

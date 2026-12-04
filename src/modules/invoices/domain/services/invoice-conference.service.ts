@@ -1,6 +1,6 @@
 import type { Invoice } from "../entities/invoice.js";
 import { NOT_IN_LEDGER, type LedgerDocument } from "./payables-summary.service.js";
-import { derivePaymentState, HISTORICAL_CUTOFF, legacyManualPayment, outstandingCents, type PaymentStateKind } from "./payment-state.service.js";
+import { invoicePaymentState, outstandingCents, type PaymentStateKind } from "./payment-state.service.js";
 
 /**
  * Conferência «página atual × novo Financeiro» (fase 0 de `.scratch/faturas-v2-principal/spec.md`).
@@ -160,11 +160,7 @@ export function buildConference(invoices: readonly Invoice[], docs: readonly Led
       continue;
     }
     m.invoices += 1;
-    const paidOn = inv.paidAt ? inv.paidAt.toISOString().slice(0, 10) : null;
-    const state = derivePaymentState(
-      { totalCents: d.totalCents, bankMatchedCents: d.allocatedCents, manualPayment: legacyManualPayment(d.settled, paidOn, inv.paymentMethod, ymd(inv.invoiceDate)), dueDate: d.dueDate, historicalBefore: HISTORICAL_CUTOFF },
-      today,
-    );
+    const state = invoicePaymentState(inv, d, today);
     const newOpen = outstandingCents(state);
     m.legacyOpenCents += legacyOpen;
     m.newOpenCents += newOpen;
