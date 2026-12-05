@@ -2,8 +2,8 @@ import { pdf as pdfToImg } from "pdf-to-img";
 import { PdfjsContentReaderAdapter } from "./pdfjs-content-reader.adapter.js";
 
 /**
- * Ponto de entrada do processo filho lançado por `IsolatedPdfContentReaderAdapter`: executa UMA operação
- * do leitor de PDF, devolve o resultado por IPC e termina. Corre fora do servidor para que um PDF que
+ * Ponto de entrada do processo filho lançado por `IsolatedPdfContentReaderAdapter`: executa operações do
+ * leitor de PDF (uma de cada vez) e devolve cada resultado por IPC; fica «quente» até o pai o fechar. Corre fora do servidor para que um PDF que
  * bloqueie o processador ou esgote a memória só mate este processo.
  */
 export type PdfWorkerRequest =
@@ -36,9 +36,12 @@ async function handle(req: PdfWorkerRequest): Promise<unknown> {
   }
 }
 
-process.once("message", (req: PdfWorkerRequest) => {
+// Fica a servir pedidos (um de cada vez, com id) até o pai o fechar: arrancar um processo novo para cada
+// leitura era o passo mais caro. Sai quando o pai desliga (ou o mata por tempo, memória ou inatividade).
+process.on("message", (req: PdfWorkerRequest & { id?: number }) => {
   void handle(req)
     .then((result): PdfWorkerResponse => ({ ok: true, result }))
     .catch((e: unknown): PdfWorkerResponse => ({ ok: false, error: e instanceof Error ? e.message : String(e) }))
-    .then((response) => process.send?.(response, () => process.exit(0)));
+    .then((response) => process.send?.({ ...response, id: req.id }));
 });
+process.on("disconnect", () => process.exit(0));

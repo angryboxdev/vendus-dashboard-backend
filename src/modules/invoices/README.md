@@ -462,6 +462,11 @@ conta da empresa, a confirmar pelo extrato).
     - Há **um só processo de leitura de PDF de cada vez** em todo o servidor (fila em `IsolatedPdfContentReaderAdapter`), com um limite de 192 MB.
     - Cada fatura com QR é **lida uma só vez**: a verificação de documento de cobrança só corre quando não há QR.
     - No «QR manda», falhar a ler o PDF não conta como «sem QR»: falha e tenta mais tarde, sem IA.
+  - **Tempo de leitura** (medido a 2026-12-05 com PDFs reais, no portátil): passou de 2,4 s para 0,5 s por fatura.
+    - O processo de leitura de PDF fica **«quente»** e é reutilizado. Fecha ao fim de 60 s parado ou de 25 leituras, e tenta uma vez com um processo novo se o reutilizado tiver morrido. Arrancar um processo Node + pdfjs era o passo mais caro.
+    - No caminho «o QR da AT manda», não se tira o logótipo (era mais um processo por fatura).
+    - As linhas lidas só pelo QR não vão à IA para classificar (fica a categoria habitual do fornecedor).
+    - O fornecedor é procurado uma só vez.
   - **Nada fica preso sem limite** (piloto, 2026-12-05): descarregar o ficheiro (20 s), ler (60 s) e confirmar sozinha (30 s) têm todos limite. O «cadeado» da fila por empresa vale no máximo 5 min.
   - **Conversão das páginas para a IA:** passa a fazer-se no processo filho (`pdf-reader.worker`, operação `renderPages`, até 6 páginas e 40 s), tal como a leitura do PDF, porque dentro do servidor podia esgotar-lhe a memória. A chamada à IA tem limite de 45 s e uma nova tentativa.
   - **Registo dos tempos:** cada tentativa fica em `invoice_read_attempts` (`ReadAttemptLogPort`), mesmo as que penduram ou falham. Guarda a duração, como foi lida (QR/modelo ou IA, e as chamadas à IA), o tipo e o tamanho do ficheiro e o resultado.

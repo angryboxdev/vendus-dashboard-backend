@@ -39,4 +39,11 @@ describe("IsolatedPdfContentReaderAdapter", () => {
     await expect(reader.readBarcode(PDF, 2)).resolves.toEqual({ status: "absent" });
     await expect(reader.extractLogo(PDF)).resolves.toBeNull();
   });
+
+  it("processo «quente»: várias leituras seguidas no mesmo processo (arrancar era o passo mais caro)", async () => {
+    const reader = make("pdf-worker-warm.cjs");
+    const a = (await reader.read(PDF, "application/pdf")) as unknown as { pid: number };
+    const b = (await reader.read(PDF, "application/pdf")) as unknown as { pid: number };
+    expect(b.pid).toBe(a.pid);
+  });
 });

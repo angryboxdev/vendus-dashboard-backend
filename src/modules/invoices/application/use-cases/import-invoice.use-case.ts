@@ -224,8 +224,10 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
     const isPdf = command.mimeType === "application/pdf";
     if (command.qrFirst && isPdf && this.smart && !reading && !qrType && !timedOut && !command.allowAiWithoutQr) throw new MissingFiscalQrError();
     let qrOnly: { supplierName: string } | null = null;
+    let knownByNif: { nif: string; supplier: SupplierSummary | null } | undefined;
     if (command.qrFirst && !reading && qr) {
       const known = await this.supplierLookup.findByNif(command.organizationId, normalizeNif(qr.issuerNif)).catch(() => null);
+      knownByNif = { nif: normalizeNif(qr.issuerNif), supplier: known };
       if (known) {
         const need = this.smart?.linesNeeded ? await this.smart.linesNeeded(command.organizationId, known).catch(() => true) : true;
         if (!need) qrOnly = { supplierName: known.name };
@@ -296,7 +298,7 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
       invoiceNotes = `Documento de pagamento com ${documentQrs.length} faturas fiscais, lançado como uma só (total do débito). Inclui a fatura ${parts.join(", ")}.`;
     }
 
-    const primary = await this.buildDraft(command, { extraction, reading, qr, lineNotes, fileUrl, sha256, readMs, primary: true, invoiceNotes, qrOnly: !!qrOnly });
+    const primary = await this.buildDraft(command, { extraction, reading, qr, lineNotes, fileUrl, sha256, readMs, primary: true, invoiceNotes, qrOnly: !!qrOnly, ...(knownByNif && { knownByNif }) });
     if (primary.reused) await this.storage.delete(fileUrl).catch(() => undefined);
     return primary;
   }
@@ -316,6 +318,8 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
       primary: boolean;
       /** Lida só pelo QR («o QR da AT manda»): determinística, sem IA. */
       qrOnly?: boolean;
+      /** Fornecedor já procurado pelo NIF nesta importação (não se repete a consulta). */
+      knownByNif?: { nif: string; supplier: SupplierSummary | null };
       /** Fornecedores das outras faturas do mesmo documento de pagamento (categoria de recurso). */
       documentSupplierIds?: string[];
       /** Notas da fatura (ex.: as outras faturas do mesmo documento de pagamento). */
@@ -340,7 +344,8 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
     let supplierMatchMethod: "nif" | "hint" | "fuzzy" | null = null;
 
     if (supplierNif) {
-      supplierMatch = await this.supplierLookup.findByNif(command.organizationId, normalizeNif(supplierNif));
+      const nif = normalizeNif(supplierNif);
+      supplierMatch = ctx.knownByNif?.nif === nif ? ctx.knownByNif.supplier : await this.supplierLookup.findByNif(command.organizationId, nif);
       if (supplierMatch) supplierMatchMethod = "nif";
     }
 
@@ -512,10 +517,14 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
       command.organizationId,
       supplierMatch,
       extraction,
-      await this.classify(command.organizationId, supplierMatch?.id ?? null, extraction),
+      // Lida só pelo QR: as linhas são as bases por taxa — não há nada para a IA classificar; fica a
+      // categoria habitual do fornecedor (o recurso de sempre). Poupa a chamada à IA e o tempo.
+      ctx.qrOnly ? [] : await this.classify(command.organizationId, supplierMatch?.id ?? null, extraction),
       ctx.documentSupplierIds ?? [],
     );
-    const logoSuggestion = !ctx.primary || supplierMatch?.logoUrl ? null : await this.suggestLogo(command);
+    // Fila e email («o QR da AT manda»): sem sugestão de logótipo — era só para a revisão da página anterior e
+    // custava mais um processo de leitura do PDF por fatura.
+    const logoSuggestion = !ctx.primary || supplierMatch?.logoUrl || command.qrFirst ? null : await this.suggestLogo(command);
     const byIndex = new Map(classifications.map((c) => [c.index, c]));
 
     return {
