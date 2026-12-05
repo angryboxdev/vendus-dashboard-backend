@@ -4,8 +4,9 @@
 --  1. coluna opcional entry_number;
 --  2. as faturas que já existem são numeradas pela ordem de lançamento (created_at, depois id),
 --     a seguir ao maior número que a empresa já tiver (por isso pode correr-se de novo sem repetir);
---  3. as novas recebem o seguinte num trigger BEFORE INSERT, com um bloqueio por empresa (dois
---     lançamentos ao mesmo tempo nunca ficam com o mesmo número); índice único (org_id, entry_number).
+--  3. as novas recebem o seguinte num trigger BEFORE INSERT, a partir de um contador por empresa que
+--     só sobe (invoice_entry_counters: nunca reutiliza um número, nem o da última apagada; a linha do
+--     contador bloqueia lançamentos simultâneos); índice único (org_id, entry_number).
 -- A tabela invoices não tinha triggers: numerar as existentes não mexe em updated_at nem em version.
 -- Só aditiva. Rollback: docs/migrations/rollback/20261231100000_invoices_entry_number.sql
 
@@ -23,6 +24,24 @@ update public.invoices i set entry_number = r.n from ranked r where i.id = r.id;
 
 create unique index if not exists invoices_org_entry_number_key on public.invoices (org_id, entry_number) where entry_number is not null;
 
+-- Contador por empresa que só sobe: nunca reutiliza um número (nem o da última fatura apagada).
+create table if not exists public.invoice_entry_counters (
+  org_id uuid primary key references public.organizations(id),
+  last_number integer not null
+);
+alter table public.invoice_entry_counters enable row level security;
+drop policy if exists "invoice_entry_counters: org-scoped all" on public.invoice_entry_counters;
+create policy "invoice_entry_counters: org-scoped all"
+  on public.invoice_entry_counters
+  for all
+  to authenticated
+  using (org_id = current_org())
+  with check (org_id = current_org());
+
+insert into public.invoice_entry_counters (org_id, last_number)
+select org_id, max(entry_number) from public.invoices where entry_number is not null group by org_id
+on conflict (org_id) do update set last_number = greatest(public.invoice_entry_counters.last_number, excluded.last_number);
+
 create or replace function public.fn_invoices_assign_entry_number()
 returns trigger
 language plpgsql
@@ -30,9 +49,11 @@ set search_path = public
 as $$
 begin
   if new.entry_number is null then
-    -- Um número de cada vez por empresa (até ao fim da transação).
-    perform pg_advisory_xact_lock(hashtextextended('invoices_entry_number:' || new.org_id::text, 0));
-    select coalesce(max(entry_number), 0) + 1 into new.entry_number from public.invoices where org_id = new.org_id;
+    -- A linha do contador fica bloqueada até ao fim da transação: dois lançamentos ao mesmo tempo
+    -- nunca recebem o mesmo número.
+    insert into public.invoice_entry_counters (org_id, last_number) values (new.org_id, 1)
+    on conflict (org_id) do update set last_number = public.invoice_entry_counters.last_number + 1
+    returning last_number into new.entry_number;
   end if;
   return new;
 end

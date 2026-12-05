@@ -547,7 +547,7 @@ apenas faz o código passar a escrever/ler através do `ScopedQuery` e a aceitar
 ### `20261231100000_invoices_entry_number`
 `invoices.entry_number` é o **número de lançamento**: sequencial por empresa, pela ordem de entrada na app.
 - As faturas que já existiam foram numeradas por `created_at`.
-- As novas recebem o seguinte num trigger `BEFORE INSERT`, com bloqueio por empresa e um índice único `(org_id, entry_number)`.
+- As novas recebem o seguinte num trigger `BEFORE INSERT`, a partir de `invoice_entry_counters`, um contador por empresa que só sobe e bloqueia lançamentos simultâneos. Há um índice único `(org_id, entry_number)`.
 - É estável: uma fatura apagada deixa o número por usar.
 - O repositório só o lê (`entryNumber` no DTO).
 - Rollback em `docs/migrations/rollback/`.
