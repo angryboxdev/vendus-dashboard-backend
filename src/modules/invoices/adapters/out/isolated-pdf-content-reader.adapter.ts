@@ -1,4 +1,4 @@
-import { fork } from "node:child_process";
+import { fork, type ChildProcess } from "node:child_process";
 import type { PdfContentReaderPort } from "../../domain/ports/out/pdf-content-reader.port.js";
 import type { PdfContent } from "../../domain/entities/invoice-reading.js";
 import type { BarcodeState } from "../../domain/entities/payment-document.js";
@@ -79,34 +79,104 @@ export class IsolatedPdfContentReaderAdapter implements PdfContentReaderPort {
     return oneAtATime(() => this.runNow<T>(request));
   }
 
-  private runNow<T>(request: Record<string, unknown> & { buffer: Buffer }): Promise<T> {
+  /**
+   * Um processo filho que fica «quente» (partilhado por todas as instâncias com o mesmo script e limite):
+   * arrancar um processo Node + pdfjs era o passo mais caro de cada leitura (no Render, vários segundos).
+   * Fecha-se depois de 60 s parado ou de 25 leituras (memória), e sempre que passa do tempo ou morre.
+   */
+  private runNow<T>(request: Record<string, unknown> & { buffer: Buffer }, retried = false): Promise<T> {
+    const worker = warmWorker(this.options.workerPath, this.maxOldSpaceMb);
+    const { child, reused } = worker.acquire();
+    const id = ++requestSeq;
     return new Promise<T>((resolve, reject) => {
-      const child = fork(this.options.workerPath, [], {
-        execArgv: [`--max-old-space-size=${this.maxOldSpaceMb}`],
-        serialization: "advanced", // Buffers/Uint8Array sem passar por JSON
-        stdio: ["ignore", "inherit", "inherit", "ipc"],
-      });
       let settled = false;
-      const finish = (fn: () => void) => {
+      const finish = (fn: () => void, healthy: boolean) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        child.kill("SIGKILL"); // no-op se já terminou
+        child.off("message", onMessage);
+        child.off("error", onError);
+        child.off("exit", onExit);
+        if (healthy) worker.release(child);
+        else worker.kill(child);
         fn();
       };
-
+      const onMessage = (msg: { id?: number; ok: boolean; result?: unknown; error?: string }) => {
+        // Os processos de uma só operação (ex.: testes) respondem sem id: só há um pedido de cada vez.
+        if (msg.id !== undefined && msg.id !== id) return;
+        finish(() => (msg.ok ? resolve(msg.result as T) : reject(new Error(msg.error ?? "erro desconhecido no leitor de PDF"))), true);
+      };
+      const onError = (e: Error) => finish(() => reject(e), false);
+      const onExit = (code: number | null, signal: NodeJS.Signals | null) =>
+        // Um processo reutilizado que já tinha saído (ou morreu parado): tenta-se uma vez com um processo novo.
+        reused && !retried
+          ? finish(() => resolve(this.runNow<T>(request, true)), false)
+          : finish(() => reject(new Error(`o processo de leitura do PDF terminou sem resposta (código ${code ?? "—"}, sinal ${signal ?? "—"})`)), false);
       const timer = setTimeout(
-        () => finish(() => reject(new Error(`leitura do PDF excedeu ${this.timeoutMs} ms (processo terminado)`))),
+        () => finish(() => reject(new Error(`leitura do PDF excedeu ${this.timeoutMs} ms (processo terminado)`)), false),
         this.timeoutMs,
       );
-      child.once("message", (msg: { ok: boolean; result?: unknown; error?: string }) =>
-        finish(() => (msg.ok ? resolve(msg.result as T) : reject(new Error(msg.error ?? "erro desconhecido no leitor de PDF")))),
-      );
-      child.once("error", (e) => finish(() => reject(e)));
-      child.once("exit", (code, signal) =>
-        finish(() => reject(new Error(`o processo de leitura do PDF terminou sem resposta (código ${code ?? "—"}, sinal ${signal ?? "—"})`))),
-      );
-      child.send(request);
+      child.on("message", onMessage);
+      child.once("error", onError);
+      child.once("exit", onExit);
+      child.send({ ...request, id });
     });
   }
+}
+
+let requestSeq = 0;
+const IDLE_MS = 60_000;
+const MAX_JOBS = 25;
+
+interface WarmWorker {
+  acquire(): { child: ChildProcess; reused: boolean };
+  release(child: ChildProcess): void;
+  kill(child: ChildProcess): void;
+}
+
+const workers = new Map<string, WarmWorker>();
+
+function warmWorker(workerPath: string, maxOldSpaceMb: number): WarmWorker {
+  const key = `${workerPath}|${maxOldSpaceMb}`;
+  const existing = workers.get(key);
+  if (existing) return existing;
+  let child: ChildProcess | null = null;
+  let jobs = 0;
+  let idle: ReturnType<typeof setTimeout> | null = null;
+  const stop = (c: ChildProcess) => {
+    if (idle) clearTimeout(idle);
+    idle = null;
+    if (child === c) child = null;
+    c.kill("SIGKILL"); // no-op se já terminou
+  };
+  const w: WarmWorker = {
+    acquire() {
+      if (idle) clearTimeout(idle);
+      idle = null;
+      if (!child || child.exitCode !== null || child.signalCode !== null || !child.connected) {
+        const c = fork(workerPath, [], {
+          execArgv: [`--max-old-space-size=${maxOldSpaceMb}`],
+          serialization: "advanced", // Buffers/Uint8Array sem passar por JSON
+          stdio: ["ignore", "inherit", "inherit", "ipc"],
+        });
+        c.once("exit", () => {
+          if (child === c) child = null;
+        });
+        child = c;
+        jobs = 0;
+        return { child: c, reused: false };
+      }
+      return { child, reused: true };
+    },
+    release(c) {
+      jobs += 1;
+      if (child !== c || !c.connected) return; // já saiu sozinho (processos de uma só operação)
+      if (jobs >= MAX_JOBS) return stop(c);
+      idle = setTimeout(() => stop(c), IDLE_MS);
+      idle.unref?.();
+    },
+    kill: stop,
+  };
+  workers.set(key, w);
+  return w;
 }
