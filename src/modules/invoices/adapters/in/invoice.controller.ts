@@ -365,7 +365,12 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
       const files = (req.files as Express.Multer.File[] | undefined) ?? [];
       if (files.length === 0) return void res.status(400).json({ error: "Nenhum ficheiro enviado.", code: "no_files" });
       const channel = (req.body as { channel?: string }).channel === "photo" ? "photo" : "upload";
-      const result = await rd.submit.execute(req.auth!.orgId, files.map((f) => ({ buffer: f.buffer, filename: f.originalname, contentType: f.mimetype })), channel, req.auth!.email || req.auth!.sub);
+      // O multer lê o nome do ficheiro como latin1: «Desinfestação» chegava «DesinfestaÃ§Ã£o».
+      const utf8Name = (name: string) => {
+        const decoded = Buffer.from(name, "latin1").toString("utf8");
+        return decoded.includes("\uFFFD") ? name : decoded;
+      };
+      const result = await rd.submit.execute(req.auth!.orgId, files.map((f) => ({ buffer: f.buffer, filename: utf8Name(f.originalname), contentType: f.mimetype })), channel, req.auth!.email || req.auth!.sub);
       res.status(202).json(result);
       if (result.accepted.length) rd.processLater(req.auth!.orgId);
     } catch (err) {

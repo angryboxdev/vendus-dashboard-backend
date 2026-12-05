@@ -456,6 +456,10 @@ conta da empresa, a confirmar pelo extrato).
   - até 4 tentativas, com espera de 5, 30 e 120 min;
   - a reserva é condicional ao estado e ao n.º de tentativas;
   - uma leitura parada há mais de 15 min é retomada.
+  - Cada leitura tem um limite de 60 segundos (`READ_TIMEOUT_MS`; o normal é uns segundos pelo QR ou modelo e 10 a 40 s pela IA): se passar, fica «erro, vai tentar de novo» e a fila segue. Leem-se até 3 documentos ao mesmo tempo (`READ_CONCURRENCY`). No piloto, uma circular que não era fatura ficou pendurada e prendia as faturas seguintes (2026-12-05).
+  - **Registo dos tempos:** cada tentativa fica em `invoice_read_attempts` (`ReadAttemptLogPort`), mesmo as que penduram ou falham. Guarda a duração, como foi lida (QR/modelo ou IA, e as chamadas à IA), o tipo e o tamanho do ficheiro e o resultado.
+    - Relatório: `npm run invoices:read-timings:dev` (`ORG_ID` e `DAYS` opcionais) mostra a mediana, os 90 % e o máximo por forma de leitura, e as mais lentas.
+    - Próximo passo, depois de haver dados: «rápidas primeiro» (leitura local de todos; a IA numa segunda volta).
   - Num estado final, o ficheiro da fila é apagado (a fatura tem a sua cópia). No erro final fica guardado, para «Tentar de novo» (`POST /api/invoices/inbox/:id/retry`).
 - **Ver:** `GET /api/invoices/inbox` devolve os 50 mais recentes e as contagens.
 - **Confirmação automática** (Configurações › Faturas, fase 2): só quando a leitura foi pelo QR da AT, o fornecedor existe, há categoria (cabeçalho ou todas as linhas) e não há aviso de possível duplicado (`canAutoConfirm`).
@@ -543,6 +547,9 @@ apenas faz o código passar a escrever/ler através do `ScopedQuery` e a aceitar
 - `invoice_audit_logs.action` passa a aceitar `payment`. A restrição só fica mais larga; os valores antigos continuam válidos.
 - Tabela `invoice_settings`: uma linha por empresa, com RLS por organização (registada em `table-registry.ts`).
 - Só aditiva. Rollback em `docs/migrations/rollback/20261228100000_invoices_history_settings.sql`.
+
+### `20261231110000_invoice_read_attempts`
+Tabela `invoice_read_attempts`: uma linha por leitura da fila. Só se acrescenta e não guarda o conteúdo do documento. Tem RLS por organização. Rollback em `docs/migrations/rollback/`.
 
 ### `20261231100000_invoices_entry_number`
 `invoices.entry_number` é o **número de lançamento**: sequencial por empresa, pela ordem de entrada na app.
