@@ -17,6 +17,7 @@ import type { InvoiceLineRepositoryPort } from "../../domain/ports/out/invoice-l
 import type { InvoiceRepositoryPort } from "../../domain/ports/out/invoice-repository.port.js";
 import type { InvoiceSettingsRepositoryPort } from "../../domain/ports/out/invoice-settings.port.js";
 import type { NewReceivedDocument, ReceivedDocumentFilePort, ReceivedDocumentRepositoryPort } from "../../domain/ports/out/received-document.ports.js";
+import type { ReadAttemptLogPort, ReadAttemptOutcome } from "../../domain/ports/out/read-attempt-log.port.js";
 import { findPossibleDuplicateInvoiceIds } from "../../domain/utils/duplicate-detection.js";
 
 /** O que o ecrã vê de cada documento (sem o caminho do ficheiro). */
@@ -134,8 +135,17 @@ export class ProcessReceivedDocumentsUseCase {
     private readonly importer: ImportInvoiceFromEmailPort,
     private readonly autoConfirm?: AutoConfirmDeps,
     private readonly log: (msg: string) => void = () => undefined,
-    private readonly opts: { timeoutMs?: number; concurrency?: number } = {},
+    private readonly opts: { timeoutMs?: number; concurrency?: number; timings?: ReadAttemptLogPort; clock?: () => number } = {},
   ) {}
+
+  /** Regista a tentativa (duração, como foi lida, resultado). Nunca faz falhar a leitura. */
+  private async logAttempt(organizationId: OrganizationId, doc: ReceivedDocument, startedAt: number, outcome: ReadAttemptOutcome, reading?: { source: "deterministic" | "ai"; aiCalls: number }) {
+    if (!this.opts.timings) return;
+    const end = (this.opts.clock ?? Date.now)();
+    await this.opts.timings
+      .record(organizationId, { documentId: doc.id, attempt: doc.attempts, startedAt: new Date(startedAt), durationMs: end - startedAt, outcome, readingSource: reading?.source ?? null, aiCalls: reading?.aiCalls ?? null, contentType: doc.contentType, sizeBytes: doc.sizeBytes, filename: doc.filename })
+      .catch((e) => this.log(`[received-documents] registo do tempo ${doc.id}: ${String(e)}`));
+  }
 
   async execute(input: { organizationId: OrganizationId; now?: Date; limit?: number }): Promise<{ processed: number }> {
     const { organizationId } = input;
@@ -163,6 +173,7 @@ export class ProcessReceivedDocumentsUseCase {
   }
 
   private async processOne(organizationId: OrganizationId, doc: ReceivedDocument, now: Date): Promise<void> {
+    const startedAt = (this.opts.clock ?? Date.now)();
     const fail = (code: string, message: string) =>
       this.repo.update(organizationId, doc.id, { status: "read_error", errorCode: code, errorMessage: message, nextAttemptAt: nextAttemptAfterFailure(doc.attempts, now) });
     try {
@@ -177,22 +188,28 @@ export class ProcessReceivedDocumentsUseCase {
       );
 
       if (r.outcome === "retry_later") {
+        await this.logAttempt(organizationId, doc, startedAt, "retry_later");
         await fail("retry_later", r.message);
         return;
       }
       if (r.outcome === "duplicate") {
+        await this.logAttempt(organizationId, doc, startedAt, "duplicate");
         await this.done(organizationId, doc, { status: "duplicate", invoiceId: r.invoiceId, errorCode: "duplicate", errorMessage: r.message });
         return;
       }
       if (r.outcome === "rejected") {
+        await this.logAttempt(organizationId, doc, startedAt, "not_invoice");
         await this.done(organizationId, doc, { status: "not_invoice", invoiceId: null, errorCode: r.code, errorMessage: r.message });
         return;
       }
+      // O tempo da leitura (sem a confirmação automática, que é à parte).
+      await this.logAttempt(organizationId, doc, startedAt, "ready", r.reading);
       const invoiceId = r.invoiceIds[0] ?? null;
       const auto = invoiceId && r.invoiceIds.length === 1 ? await this.tryAutoConfirm(organizationId, invoiceId) : { confirmed: false, note: null };
       await this.done(organizationId, doc, { status: "ready", invoiceId, autoConfirmed: auto.confirmed, errorCode: null, errorMessage: auto.note });
     } catch (e) {
       if (e instanceof ReadTimeoutError) {
+        await this.logAttempt(organizationId, doc, startedAt, "timeout");
         this.log(`[received-documents] ${doc.id}: leitura passou de ${(this.opts.timeoutMs ?? READ_TIMEOUT_MS) / 1000}s`);
         // Se a leitura acabar depois, a nova tentativa encontra a fatura (mesmo ficheiro) e marca «duplicado» com ela.
         await fail("timeout", "A leitura está a demorar demasiado. Vamos tentar de novo daqui a pouco.");
@@ -200,6 +217,7 @@ export class ProcessReceivedDocumentsUseCase {
       }
       const message = e instanceof Error ? e.message : String(e);
       this.log(`[received-documents] ${doc.id}: ${message}`);
+      await this.logAttempt(organizationId, doc, startedAt, "error");
       await fail("transient", "Não foi possível ler agora. Vamos tentar de novo.");
     }
   }

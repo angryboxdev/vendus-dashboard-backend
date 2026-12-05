@@ -20,6 +20,8 @@
     "invoices:conference:dev": "tsx src/jobs/runInvoiceConference.ts",
     "invoices:new-screen": "node dist/jobs/runInvoiceNewScreen.js",
     "invoices:new-screen:dev": "tsx src/jobs/runInvoiceNewScreen.ts",
+    "invoices:read-timings": "node dist/jobs/runInvoiceReadTimings.js",
+    "invoices:read-timings:dev": "tsx src/jobs/runInvoiceReadTimings.ts",
     "vendus:credentials-cutover": "node dist/jobs/runVendusCredentialsCutover.js",
     "vendus:credentials-cutover:dev": "tsx src/jobs/runVendusCredentialsCutover.ts",
     "airmenu:cutover-credentials": "node dist/jobs/runAirMenuCredentialsCutover.js",

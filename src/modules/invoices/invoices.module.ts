@@ -73,6 +73,7 @@ import { randomUUID } from "node:crypto";
 import { listOrganizations } from "../../infra/scoped-db/organization-listing.js";
 import type { OrganizationId } from "../../kernel/organization-id.js";
 import { SupabaseReceivedDocumentRepository } from "./adapters/out/supabase-received-document.repository.js";
+import { SupabaseReadAttemptLogAdapter } from "./adapters/out/supabase-read-attempt-log.adapter.js";
 import { SupabaseReceivedDocumentFileAdapter } from "./adapters/out/supabase-received-document-file.adapter.js";
 import { ListReceivedDocumentsUseCase, ProcessReceivedDocumentsUseCase, RetryReceivedDocumentUseCase, SubmitReceivedDocumentsUseCase } from "./application/use-cases/received-documents.use-cases.js";
 import { SupabaseInvoiceSettingsRepository } from "./adapters/out/supabase-invoice-settings.repository.js";
@@ -234,6 +235,7 @@ export function createInvoicesModule(
     importInvoiceFromEmail,
     { settings: invoiceSettings, invoiceRepo, lineRepo, confirm: confirmImportedInvoice },
     (m) => console.error(m),
+    { timings: new SupabaseReadAttemptLogAdapter(createScopedQuery) },
   );
   const readingOrgs = new Set<string>();
   const processOrg = async (org: OrganizationId) => {

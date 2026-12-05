@@ -214,3 +214,26 @@ describe("fila: um documento que empanca não prende os outros (piloto, 2026-12-
     expect([...repo.rows.values()].map((r) => [r.filename, r.status])).toEqual([["a.pdf", "read_error"], ["b.pdf", "ready"]]);
   });
 });
+
+describe("registo dos tempos de leitura (pedido de 2026-12-05)", () => {
+  it("cada tentativa fica registada: duração, como foi lida e resultado — também as que penduram", async () => {
+    const repo = new FakeReceivedDocumentRepository();
+    const files = new FakeReceivedDocumentFiles();
+    const logged: Array<{ filename: string; outcome: string; readingSource: string | null; aiCalls: number | null; durationMs: number }> = [];
+    const timings = { record: async (_o: unknown, e: { filename: string; outcome: string; readingSource: string | null; aiCalls: number | null; durationMs: number }) => void logged.push(e), listSince: async () => [] };
+    let t = 1_000;
+    const importer: ImportInvoiceFromEmailPort = {
+      execute: (c) => {
+        t += c.filename === "qr.pdf" ? 1_500 : 0;
+        if (c.filename === "pendura.pdf") return new Promise(() => undefined);
+        return Promise.resolve(c.filename === "qr.pdf" ? { outcome: "imported", invoiceIds: ["i1"], reading: { source: "deterministic", aiCalls: 0 } } : { outcome: "rejected", code: "not_invoice", message: "Não é fatura" });
+      },
+    };
+    await new SubmitReceivedDocumentsUseCase(repo, files, () => `t-${++seq}`).execute(ORG, ["qr.pdf", "circular.pdf", "pendura.pdf"].map((filename) => ({ ...PDF, filename })), "upload", "x");
+    await new ProcessReceivedDocumentsUseCase(repo, files, importer, undefined, () => undefined, { timeoutMs: 20, concurrency: 3, timings: timings as never, clock: () => t }).execute({ organizationId: ORG, now: NOW });
+    const byName = new Map(logged.map((e) => [e.filename, e]));
+    expect(byName.get("qr.pdf")).toMatchObject({ outcome: "ready", readingSource: "deterministic", aiCalls: 0, durationMs: 1_500 });
+    expect(byName.get("circular.pdf")).toMatchObject({ outcome: "not_invoice", readingSource: null });
+    expect(byName.get("pendura.pdf")).toMatchObject({ outcome: "timeout" });
+  });
+});
