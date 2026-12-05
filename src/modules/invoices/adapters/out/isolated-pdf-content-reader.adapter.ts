@@ -13,7 +13,19 @@ export interface IsolatedPdfReaderOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 25_000;
-const DEFAULT_MAX_OLD_SPACE_MB = 384;
+/** O servidor tem 512 MB para tudo (Render «starter»): o processo de leitura não pode passar disto. */
+const DEFAULT_MAX_OLD_SPACE_MB = 192;
+
+/**
+ * Um processo de leitura de PDF de cada vez em todo o servidor (todas as instâncias do leitor): dois ou três
+ * ao mesmo tempo esgotavam a memória do servidor (piloto, 2026-12-05). Os pedidos esperam a sua vez.
+ */
+let childQueue: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(task: () => Promise<T>): Promise<T> {
+  const run = childQueue.then(task, task);
+  childQueue = run.catch(() => undefined);
+  return run;
+}
 
 /**
  * Executa o leitor de PDF num processo filho por operação. Um `Promise.race` com timeout não interrompe
@@ -64,6 +76,10 @@ export class IsolatedPdfContentReaderAdapter implements PdfContentReaderPort {
   }
 
   private run<T>(request: Record<string, unknown> & { buffer: Buffer }): Promise<T> {
+    return oneAtATime(() => this.runNow<T>(request));
+  }
+
+  private runNow<T>(request: Record<string, unknown> & { buffer: Buffer }): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const child = fork(this.options.workerPath, [], {
         execArgv: [`--max-old-space-size=${this.maxOldSpaceMb}`],

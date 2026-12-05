@@ -84,16 +84,17 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
   private async readLocally(
     buffer: Buffer,
     mimeType: string,
-  ): Promise<{ reading: InvoiceReading | null; qr: FiscalQr | null; qrType: string | null; qrNotes: ReadingIssue[]; otherQrs: FiscalQr[]; timedOut: boolean; header: InvoiceReading["header"] | null }> {
+  ): Promise<{ reading: InvoiceReading | null; qr: FiscalQr | null; qrType: string | null; qrNotes: ReadingIssue[]; otherQrs: FiscalQr[]; timedOut: boolean; header: InvoiceReading["header"] | null; readFailed?: boolean }> {
     const none = { reading: null, qr: null, qrType: null, qrNotes: [], otherQrs: [], timedOut: false, header: null };
     if (!this.smart || mimeType !== "application/pdf") return none;
     const TIMED_OUT = Symbol("timeout");
     const t0 = Date.now();
     const timeout = new Promise<typeof TIMED_OUT>((resolve) => setTimeout(() => resolve(TIMED_OUT), LOCAL_READ_TIMEOUT_MS).unref?.());
+    const FAILED = Symbol("failed");
     const content = await Promise.race([
       this.smart.pdf.read(buffer, mimeType).catch((e: unknown) => {
         console.error("[invoices] leitura local do PDF falhou (segue pela IA):", e instanceof Error ? e.message : e);
-        return null;
+        return FAILED;
       }),
       timeout,
     ]);
@@ -101,7 +102,9 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
       console.warn(`[invoices] leitura local do PDF excedeu ${LOCAL_READ_TIMEOUT_MS} ms (segue pela IA, sem QR)`);
       return { ...none, timedOut: true };
     }
-    if (!content) return none;
+    // Falhar a ler o PDF (ex.: o processo de leitura sem memória) não é «não tem QR»: não se recusa por isso.
+    if (content === FAILED) return { ...none, timedOut: true, readFailed: true };
+    if (!content || typeof content === "symbol") return none;
     const readMs = Date.now() - t0;
     if (readMs > LOCAL_READ_TIMEOUT_MS / 2) console.warn(`[invoices] leitura local do PDF lenta: ${readMs} ms`);
     const { qr, issues } = readFiscalQr(content);
@@ -211,7 +214,9 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
     // 1. Leitor determinístico primeiro (QR fiscal + texto do PDF, sem IA). O QR diz o tipo do documento:
     //    pró-formas, orçamentos, guias e recibos não são faturas → recusados antes de guardar o ficheiro.
     const t0 = Date.now();
-    const { reading, qr, qrType, qrNotes, otherQrs, timedOut, header } = await this.readLocally(command.fileBuffer, command.mimeType);
+    const { reading, qr, qrType, qrNotes, otherQrs, timedOut, header, readFailed } = await this.readLocally(command.fileBuffer, command.mimeType);
+    // «O QR da AT manda»: sem conseguir ler o PDF, não se sabe se tem QR — falha (tenta mais tarde), sem IA.
+    if (command.qrFirst && (readFailed || timedOut) && !command.allowAiWithoutQr) throw new Error("Não foi possível ler o PDF agora (tenta-se de novo mais tarde).");
     if (qrType && !(ACCEPTED_FISCAL_DOCUMENT_TYPES as readonly string[]).includes(qrType)) throw new NotAFiscalInvoiceError(qrType);
 
     // «O QR da AT manda» (fila e email): PDF sem QR → recusado, sem IA; com QR de um fornecedor conhecido

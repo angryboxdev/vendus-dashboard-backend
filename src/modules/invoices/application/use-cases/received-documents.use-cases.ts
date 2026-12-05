@@ -109,8 +109,12 @@ const AUTO_ACTOR = "sistema (confirmação automática)";
  * em segundos, IA 10–40 s (no piloto, ~8 s e ~15 s); 60 s cobre a mais lenta e corta cedo o que pendura.
  */
 export const READ_TIMEOUT_MS = 60_000;
-/** Documentos lidos ao mesmo tempo (um documento lento não prende os outros). */
-export const READ_CONCURRENCY = 3;
+/**
+ * Documentos lidos ao mesmo tempo. Um: o servidor (Render «starter») tem 512 MB para tudo e cada leitura
+ * de PDF abre um processo — 3 em paralelo esgotavam a memória e derrubavam o servidor (piloto, 2026-12-05).
+ * Com «o QR da AT manda», uma fatura lê-se em segundos.
+ */
+export const READ_CONCURRENCY = 1;
 
 class ReadTimeoutError extends Error {}
 
