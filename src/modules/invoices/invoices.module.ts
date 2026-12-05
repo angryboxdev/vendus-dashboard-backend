@@ -270,7 +270,10 @@ export function createInvoicesModule(
     }
   };
   const router = createInvoiceRouter({
-    readInvoiceLines: new ReadInvoiceLinesUseCase(invoiceRepo, storage, aiExtraction, saveInvoiceDraft, aiBudget),
+    readInvoiceLines: new ReadInvoiceLinesUseCase(invoiceRepo, storage, aiExtraction, saveInvoiceDraft, aiBudget, {
+      pdf: pdfReader,
+      layouts: [new MakroLayout(), new TaxCodeLinesLayout(), new RateLinesLayout(), new GenericQrLayout()],
+    }),
     receivedDocuments: {
       submit: new SubmitReceivedDocumentsUseCase(receivedRepo, receivedFiles, () => randomUUID()),
       list: new ListReceivedDocumentsUseCase(receivedRepo),
