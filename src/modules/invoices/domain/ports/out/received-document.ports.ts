@@ -21,6 +21,7 @@ export interface ReceivedDocumentUpdate {
   storagePath?: string | null;
   /** «Tentar de novo» à mão recomeça a contagem. */
   attempts?: number;
+  forceAi?: boolean;
 }
 
 /** Tabela `invoice_received_documents` (migração 20261229100000). */

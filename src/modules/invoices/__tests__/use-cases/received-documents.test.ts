@@ -1,5 +1,5 @@
 import { mintOrganizationId } from "../../../../kernel/organization-id.js";
-import { ListReceivedDocumentsUseCase, ProcessReceivedDocumentsUseCase, RetryReceivedDocumentUseCase, SubmitReceivedDocumentsUseCase, type AutoConfirmDeps } from "../../application/use-cases/received-documents.use-cases.js";
+import { ListReceivedDocumentsUseCase, ProcessReceivedDocumentsUseCase, ReadReceivedDocumentWithAiUseCase, RetryReceivedDocumentUseCase, SubmitReceivedDocumentsUseCase, type AutoConfirmDeps } from "../../application/use-cases/received-documents.use-cases.js";
 import { Invoice } from "../../domain/entities/invoice.js";
 import { canAutoConfirm, checkIncomingFile, nextAttemptAfterFailure } from "../../domain/entities/received-document.js";
 import { ReceivedDocumentNotRetryableError } from "../../domain/errors.js";
@@ -256,5 +256,37 @@ describe("fila: nada fica preso sem limite (piloto, 2026-12-05 — 2.ª vez)", (
     jest.useRealTimers();
     expect(repo.rows.get("d-ok")).toMatchObject({ status: "ready" });
     expect(repo.rows.get("d-pendura")).toMatchObject({ status: "read_error", errorCode: "timeout" });
+  });
+});
+
+describe("fila e «o QR da AT manda» (decisão B, 2026-12-05)", () => {
+  it("sem QR → «não é fatura» com o ficheiro guardado; «É fatura — ler com IA» volta a ler com a IA", async () => {
+    const repo = new FakeReceivedDocumentRepository();
+    const files = new FakeReceivedDocumentFiles();
+    const calls: Array<{ allowAiWithoutQr?: boolean }> = [];
+    const importer: ImportInvoiceFromEmailPort = {
+      execute: async (c) => {
+        calls.push({ allowAiWithoutQr: c.allowAiWithoutQr });
+        return c.allowAiWithoutQr ? { outcome: "imported", invoiceIds: ["inv-ia"], reading: { source: "ai", aiCalls: 1 } } : { outcome: "rejected", code: "no_qr", message: "Sem QR da AT" };
+      },
+    };
+    await new SubmitReceivedDocumentsUseCase(repo, files, () => "q-1").execute(ORG, [{ ...PDF, filename: "estrangeira.pdf" }], "upload", "x");
+    const process = new ProcessReceivedDocumentsUseCase(repo, files, importer);
+    await process.execute({ organizationId: ORG, now: NOW });
+    expect(repo.rows.get("q-1")).toMatchObject({ status: "not_invoice", errorCode: "no_qr" });
+    expect(repo.rows.get("q-1")!.storagePath).not.toBeNull();
+    expect(files.files.size).toBe(1);
+
+    await new ReadReceivedDocumentWithAiUseCase(repo).execute(ORG, "q-1");
+    await process.execute({ organizationId: ORG, now: NOW });
+    expect(repo.rows.get("q-1")).toMatchObject({ status: "ready", invoiceId: "inv-ia", forceAi: true });
+    expect(calls.map((c) => c.allowAiWithoutQr)).toEqual([false, true]);
+    expect(files.files.size).toBe(0);
+  });
+
+  it("«ler com IA» só em documentos recusados por falta de QR", async () => {
+    const repo = new FakeReceivedDocumentRepository();
+    await repo.insertMany(ORG, [{ id: "q-2", channel: "upload", filename: "a.pdf", contentType: "application/pdf", sizeBytes: 10, storagePath: "p", createdBy: "x" }]);
+    await expect(new ReadReceivedDocumentWithAiUseCase(repo).execute(ORG, "q-2")).rejects.toBeInstanceOf(ReceivedDocumentNotRetryableError);
   });
 });

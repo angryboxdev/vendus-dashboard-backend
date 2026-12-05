@@ -1,3 +1,4 @@
+import type { OrganizationId } from "../../../../kernel/organization-id.js";
 import { Invoice } from "../../domain/entities/invoice.js";
 import type {
   ImportInvoicePort,
@@ -27,7 +28,8 @@ import { readingToExtraction } from "../../domain/services/reading/reading-to-ex
 import { sanitizeExtractedLines } from "../../domain/services/extracted-lines.service.js";
 import { applyQrToExtraction, enforceQrLines, qrPerLineVatRoundingNote } from "../../domain/services/reading/reading-to-extraction.js";
 import { otherFiscalQrs, readFiscalQr } from "../../domain/services/reading/invoice-reader.service.js";
-import { ACCEPTED_FISCAL_DOCUMENT_TYPES, AiBudgetExceededError, NotAFiscalInvoiceError } from "../../domain/errors.js";
+import { ACCEPTED_FISCAL_DOCUMENT_TYPES, AiBudgetExceededError, MissingFiscalQrError, NotAFiscalInvoiceError } from "../../domain/errors.js";
+import { QR_ONLY_NOTE, qrOnlyExtraction } from "../../domain/services/reading/qr-only.js";
 import type { AiBudgetPort } from "../../domain/ports/out/ai-budget.port.js";
 import type { RecurrenceCategoryHintPort } from "../../domain/ports/out/recurrence-category-hint.port.js";
 import type { FiscalQr, ReadingIssue } from "../../domain/entities/invoice-reading.js";
@@ -56,6 +58,11 @@ export interface SmartReadingDeps {
   aiBudget?: AiBudgetPort | null;
   /** Sub-categoria das recorrências do fornecedor — recurso para linhas sem classificação. */
   recurrenceCategoryHint?: RecurrenceCategoryHintPort | null;
+  /**
+   * «O QR da AT manda»: as linhas fazem falta para este fornecedor? (vai ao Stock → sim). Sem resposta, sim
+   * (lê-se como antes). Só usado com `qrFirst`.
+   */
+  linesNeeded?: ((organizationId: OrganizationId, supplier: { id: string; defaultCostCenterCategoryId: string | null; defaultLocationId?: string | null }) => Promise<boolean>) | null;
 }
 
 export class ImportInvoiceUseCase implements ImportInvoicePort {
@@ -77,8 +84,8 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
   private async readLocally(
     buffer: Buffer,
     mimeType: string,
-  ): Promise<{ reading: InvoiceReading | null; qr: FiscalQr | null; qrType: string | null; qrNotes: ReadingIssue[]; otherQrs: FiscalQr[]; timedOut: boolean }> {
-    const none = { reading: null, qr: null, qrType: null, qrNotes: [], otherQrs: [], timedOut: false };
+  ): Promise<{ reading: InvoiceReading | null; qr: FiscalQr | null; qrType: string | null; qrNotes: ReadingIssue[]; otherQrs: FiscalQr[]; timedOut: boolean; header: InvoiceReading["header"] | null }> {
+    const none = { reading: null, qr: null, qrType: null, qrNotes: [], otherQrs: [], timedOut: false, header: null };
     if (!this.smart || mimeType !== "application/pdf") return none;
     const TIMED_OUT = Symbol("timeout");
     const t0 = Date.now();
@@ -110,6 +117,8 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
       qrNotes: issues.filter((i) => !i.blocking && i.code === "qr_multiple_documents"),
       otherQrs: validQr ? otherFiscalQrs(content, validQr) : [],
       timedOut: false,
+      // O cabeçalho impresso (vencimento, nome) serve mesmo sem layout reconhecido (leitura só pelo QR).
+      header: reading.header,
     };
   }
 
@@ -202,12 +211,25 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
     // 1. Leitor determinístico primeiro (QR fiscal + texto do PDF, sem IA). O QR diz o tipo do documento:
     //    pró-formas, orçamentos, guias e recibos não são faturas → recusados antes de guardar o ficheiro.
     const t0 = Date.now();
-    const { reading, qr, qrType, qrNotes, otherQrs, timedOut } = await this.readLocally(command.fileBuffer, command.mimeType);
+    const { reading, qr, qrType, qrNotes, otherQrs, timedOut, header } = await this.readLocally(command.fileBuffer, command.mimeType);
     if (qrType && !(ACCEPTED_FISCAL_DOCUMENT_TYPES as readonly string[]).includes(qrType)) throw new NotAFiscalInvoiceError(qrType);
+
+    // «O QR da AT manda» (fila e email): PDF sem QR → recusado, sem IA; com QR de um fornecedor conhecido
+    // cujas linhas não fazem falta → lido só pelo QR, sem IA (decisão do utilizador, 2026-12-05).
+    const isPdf = command.mimeType === "application/pdf";
+    if (command.qrFirst && isPdf && this.smart && !reading && !qrType && !timedOut && !command.allowAiWithoutQr) throw new MissingFiscalQrError();
+    let qrOnly: { supplierName: string } | null = null;
+    if (command.qrFirst && !reading && qr) {
+      const known = await this.supplierLookup.findByNif(command.organizationId, normalizeNif(qr.issuerNif)).catch(() => null);
+      if (known) {
+        const need = this.smart?.linesNeeded ? await this.smart.linesNeeded(command.organizationId, known).catch(() => true) : true;
+        if (!need) qrOnly = { supplierName: known.name };
+      }
+    }
 
     // Orçamento diário de IA: sem leitura determinística, a leitura pela IA tem de caber no limite do dia
     // (verificado antes de guardar o ficheiro — recusar não deixa nada para trás).
-    if (!reading && this.smart?.aiBudget) {
+    if (!reading && !qrOnly && this.smart?.aiBudget) {
       const budget = await this.smart.aiBudget.consume(command.organizationId, "invoice_extraction");
       if (!budget.allowed) throw new AiBudgetExceededError(budget.limit);
     }
@@ -227,7 +249,10 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
     // fatura no emitente do 1.º, com a soma de todos (decisão do utilizador, 2026-10-26).
     const documentQrs = qr ? [qr, ...otherQrs.filter((o) => (ACCEPTED_FISCAL_DOCUMENT_TYPES as readonly string[]).includes(o.documentType ?? ""))] : [];
     const combined = documentQrs.length > 1;
-    if (reading) {
+    if (qrOnly && qr) {
+      extraction = qrOnlyExtraction(documentQrs, { supplierName: qrOnly.supplierName, dueDate: header?.dueDate ?? null });
+      lineNotes = [{ ...QR_ONLY_NOTE }];
+    } else if (reading) {
       extraction = readingToExtraction(reading);
       // A leitura determinística só fechou com o 1.º QR: valores e linhas passam a ser os do documento todo.
       if (combined) extraction = enforceQrLines(applyQrToExtraction(extraction, documentQrs), documentQrs).extraction;
@@ -266,7 +291,7 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
       invoiceNotes = `Documento de pagamento com ${documentQrs.length} faturas fiscais, lançado como uma só (total do débito). Inclui a fatura ${parts.join(", ")}.`;
     }
 
-    const primary = await this.buildDraft(command, { extraction, reading, qr, lineNotes, fileUrl, sha256, readMs, primary: true, invoiceNotes });
+    const primary = await this.buildDraft(command, { extraction, reading, qr, lineNotes, fileUrl, sha256, readMs, primary: true, invoiceNotes, qrOnly: !!qrOnly });
     if (primary.reused) await this.storage.delete(fileUrl).catch(() => undefined);
     return primary;
   }
@@ -284,6 +309,8 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
       readMs: number;
       /** A 1.ª fatura do PDF: fica com o hash do ficheiro, a IA (se houve) e o logótipo. */
       primary: boolean;
+      /** Lida só pelo QR («o QR da AT manda»): determinística, sem IA. */
+      qrOnly?: boolean;
       /** Fornecedores das outras faturas do mesmo documento de pagamento (categoria de recurso). */
       documentSupplierIds?: string[];
       /** Notas da fatura (ex.: as outras faturas do mesmo documento de pagamento). */
@@ -474,7 +501,7 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
     if (ctx.primary) await this.invoiceRepo.setFileHash(command.organizationId, finalInvoice.id, sha256);
     if (this.smart && (reading || qr)) {
       // Evidência da leitura: se falhar, a importação continua (o rascunho já está gravado).
-      await this.smart.readingWrite.save(command.organizationId, finalInvoice.id, { fiscalQr: (reading?.qr ?? qr)?.fields ?? null, source: reading || !ctx.primary ? "deterministic" : "ai" }).catch(() => undefined);
+      await this.smart.readingWrite.save(command.organizationId, finalInvoice.id, { fiscalQr: (reading?.qr ?? qr)?.fields ?? null, source: reading || ctx.qrOnly || !ctx.primary ? "deterministic" : "ai" }).catch(() => undefined);
     }
     const classifications = await this.withCategoryFallback(
       command.organizationId,
@@ -524,12 +551,12 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
       ...(extraction.amounts && { extractedAmounts: extraction.amounts }),
       ...(this.smart && {
         reading: {
-          source: reading || !ctx.primary ? ("deterministic" as const) : ("ai" as const),
+          source: reading || ctx.qrOnly || !ctx.primary ? ("deterministic" as const) : ("ai" as const),
           layout: reading?.layout ?? null,
           qrRead: !!(reading?.qr ?? qr),
           status: reading?.status ?? (ctx.primary ? ("unsupported" as const) : ("needs_attention" as const)),
           issues: reading?.issues ?? lineNotes,
-          aiCalls: reading || !ctx.primary ? 0 : 1,
+          aiCalls: reading || ctx.qrOnly || !ctx.primary ? 0 : 1,
           ms: readMs,
         },
       }),

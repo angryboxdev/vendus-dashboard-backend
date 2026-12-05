@@ -184,7 +184,7 @@ export class ProcessReceivedDocumentsUseCase {
       // Tudo com limite de tempo: descarregar o ficheiro, ler e confirmar (nada pode prender a fila).
       const buffer = await withTimeout(this.files.get(organizationId, doc.storagePath), 20_000);
       const r = await withTimeout(
-        this.importer.execute({ organizationId, destination: "finance", fileBuffer: buffer, filename: doc.filename, mimeType: doc.contentType, actor: doc.createdBy, markEmailIntake: false }),
+        this.importer.execute({ organizationId, destination: "finance", fileBuffer: buffer, filename: doc.filename, mimeType: doc.contentType, actor: doc.createdBy, markEmailIntake: false, allowAiWithoutQr: doc.forceAi }),
         this.opts.timeoutMs ?? READ_TIMEOUT_MS,
       );
 
@@ -200,7 +200,8 @@ export class ProcessReceivedDocumentsUseCase {
       }
       if (r.outcome === "rejected") {
         await this.logAttempt(organizationId, doc, startedAt, "not_invoice");
-        await this.done(organizationId, doc, { status: "not_invoice", invoiceId: null, errorCode: r.code, errorMessage: r.message });
+        // Sem QR: o ficheiro fica guardado para «É fatura — ler com IA».
+        await this.done(organizationId, doc, { status: "not_invoice", invoiceId: null, errorCode: r.code, errorMessage: r.message }, r.code === "no_qr");
         return;
       }
       // O tempo da leitura (sem a confirmação automática, que é à parte).
@@ -226,9 +227,9 @@ export class ProcessReceivedDocumentsUseCase {
   }
 
   /** Estado final: grava e apaga o ficheiro da fila (a fatura guarda a sua própria cópia). */
-  private async done(organizationId: OrganizationId, doc: ReceivedDocument, patch: { status: "ready" | "duplicate" | "not_invoice"; invoiceId: string | null; autoConfirmed?: boolean; errorCode: string | null; errorMessage: string | null }) {
-    await this.repo.update(organizationId, doc.id, { ...patch, nextAttemptAt: null, storagePath: null });
-    if (doc.storagePath) await this.files.remove(doc.storagePath).catch((e) => this.log(`[received-documents] remover ${doc.id}: ${String(e)}`));
+  private async done(organizationId: OrganizationId, doc: ReceivedDocument, patch: { status: "ready" | "duplicate" | "not_invoice"; invoiceId: string | null; autoConfirmed?: boolean; errorCode: string | null; errorMessage: string | null }, keepFile = false) {
+    await this.repo.update(organizationId, doc.id, { ...patch, nextAttemptAt: null, ...(keepFile ? {} : { storagePath: null }) });
+    if (doc.storagePath && !keepFile) await this.files.remove(doc.storagePath).catch((e) => this.log(`[received-documents] remover ${doc.id}: ${String(e)}`));
   }
 
   private async tryAutoConfirm(organizationId: OrganizationId, invoiceId: string): Promise<{ confirmed: boolean; note: string | null }> {
@@ -283,5 +284,16 @@ export class RetryReceivedDocumentUseCase {
     const doc = await this.repo.findById(organizationId, id);
     if (!doc || doc.status !== "read_error" || !isFinal(doc) || !doc.storagePath) throw new ReceivedDocumentNotRetryableError();
     await this.repo.update(organizationId, id, { status: "received", errorCode: null, errorMessage: null, nextAttemptAt: null, attempts: 0 });
+  }
+}
+
+/** «É fatura — ler com IA» (decisão B, 2026-12-05): só num documento recusado por não ter QR, com o ficheiro guardado. */
+export class ReadReceivedDocumentWithAiUseCase {
+  constructor(private readonly repo: Pick<ReceivedDocumentRepositoryPort, "findById" | "update">) {}
+
+  async execute(organizationId: OrganizationId, id: string): Promise<void> {
+    const doc = await this.repo.findById(organizationId, id);
+    if (!doc || doc.status !== "not_invoice" || doc.errorCode !== "no_qr" || !doc.storagePath) throw new ReceivedDocumentNotRetryableError();
+    await this.repo.update(organizationId, id, { status: "received", errorCode: null, errorMessage: null, nextAttemptAt: null, attempts: 0, forceAi: true });
   }
 }

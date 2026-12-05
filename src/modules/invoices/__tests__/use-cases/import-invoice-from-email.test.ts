@@ -1,6 +1,6 @@
 import { mintOrganizationId } from "../../../../kernel/organization-id.js";
 import { ImportInvoiceFromEmailUseCase } from "../../application/use-cases/import-invoice-from-email.use-case.js";
-import { AiBudgetExceededError, InvoiceAlreadyInStockReviewError, NotAFiscalInvoiceError } from "../../domain/errors.js";
+import { AiBudgetExceededError, InvoiceAlreadyInStockReviewError, MissingFiscalQrError, NotAFiscalInvoiceError } from "../../domain/errors.js";
 import type { ImportInvoicePort, ImportInvoiceForStockPort, InvoiceImportResultDTO } from "../../domain/ports/in/invoice.ports.js";
 import type { ReadPaymentDocumentPort } from "../../domain/ports/in/payment-document.ports.js";
 import { FakeInvoiceRepository } from "../fakes/fake-invoice-repository.js";
@@ -41,6 +41,14 @@ describe("Importar uma fatura recebida por email", () => {
     expect(r).toEqual({ outcome: "imported", invoiceIds: ["inv-1"] });
     expect(calls[0]).toMatchObject({ mimeType: "image/jpeg", actor: "ana@exemplo.pt" });
     expect(repo.intakeSources.has("inv-1")).toBe(false);
+  });
+
+  it("«o QR da AT manda»: importa com qrFirst; sem QR → recusado «no_qr» (sem IA)", async () => {
+    const ok = build();
+    await ok.useCase.execute({ organizationId: ORG, destination: "finance", fileBuffer: PDF, filename: "FT 1.pdf" });
+    expect(ok.calls[0]).toMatchObject({ qrFirst: true, allowAiWithoutQr: false });
+    const noQr = build({ importResult: new MissingFiscalQrError() });
+    expect(await noQr.useCase.execute({ organizationId: ORG, destination: "finance", fileBuffer: PDF, filename: "circular.pdf" })).toMatchObject({ outcome: "rejected", code: "no_qr" });
   });
 
   it("documento de pagamento com várias faturas → todas marcadas", async () => {

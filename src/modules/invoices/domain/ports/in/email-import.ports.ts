@@ -16,6 +16,8 @@ export interface ImportInvoiceFromEmailCommand {
   actor?: string;
   /** Marcar a fatura como recebida por email. Por omissão, sim (só a fila de carregamentos diz que não). */
   markEmailIntake?: boolean;
+  /** «É fatura — ler com IA»: ler mesmo sem QR da AT. */
+  allowAiWithoutQr?: boolean;
 }
 
 export type ImportInvoiceFromEmailResult =
@@ -24,7 +26,7 @@ export type ImportInvoiceFromEmailResult =
   /** Já existia (mesmo ficheiro, mesma identidade fiscal, ou já no Stock): nada é criado. */
   | { outcome: "duplicate"; invoiceId: string | null; message: string }
   /** Não é para importar (documento de cobrança AT/SS, não é fatura, sem linhas para o Stock). */
-  | { outcome: "rejected"; code: "payment_document" | "not_invoice" | "no_lines"; message: string }
+  | { outcome: "rejected"; code: "payment_document" | "not_invoice" | "no_lines" | "no_qr"; message: string }
   /** Falha passageira (ex.: orçamento diário da IA esgotado): tentar mais tarde. */
   | { outcome: "retry_later"; message: string };
 

@@ -12,6 +12,7 @@ import {
   InvoiceAlreadyInStockReviewError,
   InvoiceDraftInFinanceError,
   InvoiceExistsNotRoutedError,
+  MissingFiscalQrError,
   NotAFiscalInvoiceError,
   StockImportNoLinesError,
 } from "../../domain/errors.js";
@@ -53,7 +54,7 @@ export class ImportInvoiceFromEmailUseCase implements ImportInvoiceFromEmailPort
         return { outcome: "imported", invoiceIds: [r.invoiceId] };
       }
 
-      const r = await this.importInvoice.execute({ organizationId, fileBuffer, filename, mimeType, actor } as Parameters<ImportInvoicePort["execute"]>[0]);
+      const r = await this.importInvoice.execute({ organizationId, fileBuffer, filename, mimeType, actor, qrFirst: true, allowAiWithoutQr: command.allowAiWithoutQr === true } as Parameters<ImportInvoicePort["execute"]>[0]);
       if (r.reused) {
         return {
           outcome: "duplicate",
@@ -66,6 +67,7 @@ export class ImportInvoiceFromEmailUseCase implements ImportInvoiceFromEmailPort
       return { outcome: "imported", invoiceIds, ...(r.reading ? { reading: { source: r.reading.source, aiCalls: r.reading.aiCalls } } : {}) };
     } catch (e) {
       if (e instanceof NotAFiscalInvoiceError) return { outcome: "rejected", code: "not_invoice", message: e.message };
+      if (e instanceof MissingFiscalQrError) return { outcome: "rejected", code: "no_qr", message: e.message };
       if (e instanceof StockImportNoLinesError) return { outcome: "rejected", code: "no_lines", message: e.message };
       if (e instanceof InvoiceAlreadyInStockError || e instanceof InvoiceAlreadyInStockReviewError) {
         return { outcome: "duplicate", invoiceId: null, message: e.message };

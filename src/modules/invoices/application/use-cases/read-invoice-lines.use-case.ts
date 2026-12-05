@@ -1,0 +1,82 @@
+import type { OrganizationId } from "../../../../kernel/organization-id.js";
+import { AiBudgetExceededError, CannotReadLinesError, InvoiceNotFoundError } from "../../domain/errors.js";
+import type { InvoiceDTO } from "../../domain/ports/in/invoice.ports.js";
+import type { AiBudgetPort } from "../../domain/ports/out/ai-budget.port.js";
+import type { AiExtractionPort } from "../../domain/ports/out/ai-extraction.port.js";
+import type { DocumentStoragePort } from "../../domain/ports/out/document-storage.port.js";
+import type { InvoiceRepositoryPort } from "../../domain/ports/out/invoice-repository.port.js";
+import { sanitizeExtractedLines } from "../../domain/services/extracted-lines.service.js";
+import { parseAtQr } from "../../domain/services/reading/fiscal-qr.js";
+import { applyQrToExtraction, enforceQrLines } from "../../domain/services/reading/reading-to-extraction.js";
+import type { SaveInvoiceDraftUseCase } from "./save-invoice-draft.use-case.js";
+import { extractedToLineCommand } from "./shared-extracted-draft.js";
+import { toInvoiceDTO } from "./shared.js";
+
+const READABLE = new Set(["draft_ai", "pending_review"]);
+const mimeOf = (url: string) => (/\.png(\?|$)/i.test(url) ? "image/png" : /\.jpe?g(\?|$)/i.test(url) ? "image/jpeg" : "application/pdf");
+
+/**
+ * «Ler linhas» (decisão A, 2026-12-05): uma fatura lida só pelo QR fica com as bases por taxa como
+ * linhas; quando se quer o detalhe, a IA lê as linhas do ficheiro guardado. Com QR, as linhas têm de
+ * fechar com ele (senão ficam as bases do QR, como na importação). Só em rascunhos.
+ */
+export class ReadInvoiceLinesUseCase {
+  constructor(
+    private readonly invoiceRepo: Pick<InvoiceRepositoryPort, "findById">,
+    private readonly storage: Pick<DocumentStoragePort, "read">,
+    private readonly ai: AiExtractionPort,
+    private readonly saveDraft: Pick<SaveInvoiceDraftUseCase, "execute">,
+    private readonly aiBudget?: AiBudgetPort | null,
+  ) {}
+
+  async execute(organizationId: OrganizationId, id: string, actor: string): Promise<{ invoice: InvoiceDTO; linesRead: number; note: string | null }> {
+    const inv = await this.invoiceRepo.findById(organizationId, id);
+    if (!inv) throw new InvoiceNotFoundError(id);
+    if (!READABLE.has(inv.status)) throw new CannotReadLinesError("Só se leem linhas numa fatura por rever.");
+    if (!inv.attachmentUrl) throw new CannotReadLinesError("A fatura não tem o ficheiro guardado.");
+    if (this.aiBudget) {
+      const b = await this.aiBudget.consume(organizationId, "invoice_extraction");
+      if (!b.allowed) throw new AiBudgetExceededError(b.limit);
+    }
+    const buffer = await this.storage.read(inv.attachmentUrl, organizationId);
+    const raw = await this.ai.extract(buffer, mimeOf(inv.attachmentUrl));
+    const sanitized = sanitizeExtractedLines(raw.lines);
+    let extraction = { ...raw, lines: sanitized.lines };
+    let note: string | null = null;
+    const fields = inv.fiscalQrFields;
+    if (fields && Object.keys(fields).length) {
+      const text = Object.keys(fields).sort((a, b) => a.localeCompare(b, "en", { numeric: true })).map((k) => `${k}:${fields[k]}`).join("*");
+      const parsed = parseAtQr(text);
+      if (parsed.ok) {
+        const enforced = enforceQrLines(applyQrToExtraction(extraction, [parsed.qr]), [parsed.qr]);
+        extraction = enforced.extraction;
+        note = enforced.note;
+      }
+    }
+    if (extraction.lines.length === 0) throw new CannotReadLinesError("A IA não encontrou linhas neste documento.");
+    await this.saveDraft.execute({
+      organizationId,
+      id,
+      lines: extraction.lines.map((l) =>
+        extractedToLineCommand({
+          description: l.description,
+          quantity: l.quantity,
+          unitPriceWithoutVat: l.unitPriceWithoutVat,
+          vatRate: l.vatRate,
+          vatAmount: l.vatAmount,
+          totalWithoutVat: l.totalWithoutVat,
+          totalWithVat: l.totalWithVat,
+          quantityText: l.quantityText ?? null,
+          unitPriceText: l.unitPriceText ?? null,
+          grossWithoutDiscount: l.grossWithoutDiscount ?? null,
+          discountPct: l.discountPct ?? null,
+          discountAmount: l.discountAmount ?? null,
+        } as Parameters<typeof extractedToLineCommand>[0]),
+      ),
+      financialMode: "by_item",
+      actor,
+    } as Parameters<SaveInvoiceDraftUseCase["execute"]>[0]);
+    const saved = await this.invoiceRepo.findById(organizationId, id);
+    return { invoice: toInvoiceDTO(saved ?? inv), linesRead: extraction.lines.length, note };
+  }
+}

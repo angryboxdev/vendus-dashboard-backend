@@ -8,7 +8,7 @@ export class FakeReceivedDocumentRepository implements ReceivedDocumentRepositor
   async insertMany(_o: unknown, docs: NewReceivedDocument[]) {
     return docs.map((d) => {
       this.t += 1000;
-      const row: ReceivedDocument = { ...d, status: "received", invoiceId: null, autoConfirmed: false, errorCode: null, errorMessage: null, attempts: 0, nextAttemptAt: null, lockedAt: null, createdAt: new Date(this.t), updatedAt: new Date(this.t) };
+      const row: ReceivedDocument = { ...d, status: "received", invoiceId: null, autoConfirmed: false, errorCode: null, errorMessage: null, attempts: 0, nextAttemptAt: null, lockedAt: null, forceAi: false, createdAt: new Date(this.t), updatedAt: new Date(this.t) };
       this.rows.set(d.id, row);
       return row;
     });
@@ -36,6 +36,7 @@ export class FakeReceivedDocumentRepository implements ReceivedDocumentRepositor
     if (p.nextAttemptAt !== undefined) next.nextAttemptAt = p.nextAttemptAt;
     if (p.storagePath !== undefined) next.storagePath = p.storagePath;
     if (p.attempts !== undefined) next.attempts = p.attempts;
+    if (p.forceAi !== undefined) next.forceAi = p.forceAi;
     this.rows.set(id, next);
   }
   async findById(_o: unknown, id: string) {

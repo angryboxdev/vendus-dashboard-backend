@@ -457,6 +457,14 @@ export interface ImportInvoiceCommand {
   mimeType: string;
   /** Escolha explícita do utilizador antes do upload — tem prioridade sobre a deteção automática da IA. */
   documentType?: InvoiceDocumentType;
+  /**
+   * «O QR da AT manda» (fila e email, decisão de 2026-12-05): com QR válido de um fornecedor conhecido
+   * lê-se só pelo QR, sem IA (salvo se as linhas fizerem falta — fornecedor do Stock); um PDF sem QR é
+   * recusado (`MissingFiscalQrError`). Sem esta opção, o comportamento é o de sempre (import manual).
+   */
+  qrFirst?: boolean;
+  /** «É fatura — ler com IA»: passa por cima da recusa por falta de QR. */
+  allowAiWithoutQr?: boolean;
 }
 
 export interface NewSupplierCommand {

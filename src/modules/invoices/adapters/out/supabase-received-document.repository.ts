@@ -22,6 +22,7 @@ function toEntity(r: Record<string, unknown>): ReceivedDocument {
     attempts: Number(r.attempts ?? 0),
     nextAttemptAt: date(r.next_attempt_at),
     lockedAt: date(r.locked_at),
+    forceAi: r.force_ai === true,
     createdBy: r.created_by as string,
     createdAt: new Date(r.created_at as string),
     updatedAt: new Date(r.updated_at as string),
@@ -75,6 +76,7 @@ export class SupabaseReceivedDocumentRepository implements ReceivedDocumentRepos
     if (p.nextAttemptAt !== undefined) row.next_attempt_at = p.nextAttemptAt ? p.nextAttemptAt.toISOString() : null;
     if (p.storagePath !== undefined) row.storage_path = p.storagePath;
     if (p.attempts !== undefined) row.attempts = p.attempts;
+    if (p.forceAi !== undefined) row.force_ai = p.forceAi;
     const { error } = await this.scopedQuery(organizationId).table(TABLE).update(row).eq("id", id);
     if (error) throw new Error(error.message);
   }
