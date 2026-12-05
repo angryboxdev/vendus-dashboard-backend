@@ -1,3 +1,4 @@
+import { pdf as pdfToImg } from "pdf-to-img";
 import { PdfjsContentReaderAdapter } from "./pdfjs-content-reader.adapter.js";
 
 /**
@@ -8,7 +9,9 @@ import { PdfjsContentReaderAdapter } from "./pdfjs-content-reader.adapter.js";
 export type PdfWorkerRequest =
   | { op: "read"; buffer: Uint8Array; mimeType: string }
   | { op: "readBarcode"; buffer: Uint8Array; maxPages: number }
-  | { op: "extractLogo"; buffer: Uint8Array };
+  | { op: "extractLogo"; buffer: Uint8Array }
+  /** Páginas do PDF em PNG, para a leitura por IA (2026-12-05: fora do servidor — memória). */
+  | { op: "renderPages"; buffer: Uint8Array; scale: number; maxPages: number };
 
 export type PdfWorkerResponse = { ok: true; result: unknown } | { ok: false; error: string };
 
@@ -22,6 +25,14 @@ async function handle(req: PdfWorkerRequest): Promise<unknown> {
       return reader.readBarcode(buffer, req.maxPages);
     case "extractLogo":
       return reader.extractLogo(buffer);
+    case "renderPages": {
+      const pages: Uint8Array[] = [];
+      for await (const page of await pdfToImg(buffer, { scale: req.scale })) {
+        pages.push(new Uint8Array(page as Buffer));
+        if (pages.length >= req.maxPages) break;
+      }
+      return pages;
+    }
   }
 }
 

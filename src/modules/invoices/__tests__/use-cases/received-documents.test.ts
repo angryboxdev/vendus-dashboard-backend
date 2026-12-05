@@ -237,3 +237,24 @@ describe("registo dos tempos de leitura (pedido de 2026-12-05)", () => {
     expect(byName.get("pendura.pdf")).toMatchObject({ outcome: "timeout" });
   });
 });
+
+describe("fila: nada fica preso sem limite (piloto, 2026-12-05 — 2.ª vez)", () => {
+  it("descarregar o ficheiro que não responde → erro passageiro, e os outros documentos seguem", async () => {
+    const repo = new FakeReceivedDocumentRepository();
+    const files = new FakeReceivedDocumentFiles();
+    const realGet = files.get.bind(files);
+    files.get = async (o, path) => (path.endsWith("d-pendura") ? new Promise<Buffer>(() => undefined) : realGet(o, path));
+    let k = 0;
+    const ids = ["d-pendura", "d-ok"];
+    await new SubmitReceivedDocumentsUseCase(repo, files, () => ids[k++]!).execute(ORG, ["circular.pdf", "ft.pdf"].map((filename) => ({ ...PDF, filename })), "upload", "x");
+    const importer: ImportInvoiceFromEmailPort = { execute: async () => ({ outcome: "imported", invoiceIds: ["inv-ok"] }) };
+    // O limite da descarga é fixo (20 s): com relógio falso, avança-se o tempo.
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate"] });
+    const run = new ProcessReceivedDocumentsUseCase(repo, files, importer, undefined, () => undefined, { concurrency: 2 }).execute({ organizationId: ORG, now: NOW });
+    await jest.advanceTimersByTimeAsync(21_000);
+    await run;
+    jest.useRealTimers();
+    expect(repo.rows.get("d-ok")).toMatchObject({ status: "ready" });
+    expect(repo.rows.get("d-pendura")).toMatchObject({ status: "read_error", errorCode: "timeout" });
+  });
+});

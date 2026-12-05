@@ -181,7 +181,8 @@ export class ProcessReceivedDocumentsUseCase {
         await this.repo.update(organizationId, doc.id, { status: "read_error", errorCode: "file_missing", errorMessage: "O ficheiro já não está disponível. Carregue-o de novo.", nextAttemptAt: null });
         return;
       }
-      const buffer = await this.files.get(organizationId, doc.storagePath);
+      // Tudo com limite de tempo: descarregar o ficheiro, ler e confirmar (nada pode prender a fila).
+      const buffer = await withTimeout(this.files.get(organizationId, doc.storagePath), 20_000);
       const r = await withTimeout(
         this.importer.execute({ organizationId, destination: "finance", fileBuffer: buffer, filename: doc.filename, mimeType: doc.contentType, actor: doc.createdBy, markEmailIntake: false }),
         this.opts.timeoutMs ?? READ_TIMEOUT_MS,
@@ -205,7 +206,9 @@ export class ProcessReceivedDocumentsUseCase {
       // O tempo da leitura (sem a confirmação automática, que é à parte).
       await this.logAttempt(organizationId, doc, startedAt, "ready", r.reading);
       const invoiceId = r.invoiceIds[0] ?? null;
-      const auto = invoiceId && r.invoiceIds.length === 1 ? await this.tryAutoConfirm(organizationId, invoiceId) : { confirmed: false, note: null };
+      const auto = invoiceId && r.invoiceIds.length === 1
+        ? await withTimeout(this.tryAutoConfirm(organizationId, invoiceId), 30_000).catch(() => ({ confirmed: false, note: "Não foi confirmada sozinha (demorou demasiado)." }))
+        : { confirmed: false, note: null };
       await this.done(organizationId, doc, { status: "ready", invoiceId, autoConfirmed: auto.confirmed, errorCode: null, errorMessage: auto.note });
     } catch (e) {
       if (e instanceof ReadTimeoutError) {
