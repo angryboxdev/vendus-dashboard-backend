@@ -86,8 +86,16 @@ const numOrNull = (v: unknown): number | null => (typeof v === "number" && Numbe
 export class OpenAiExtractionAdapter implements AiExtractionPort {
   private readonly openai: OpenAI;
 
-  constructor(apiKey: string) {
-    this.openai = new OpenAI({ apiKey });
+  /**
+   * `renderPdf`: páginas do PDF em PNG. Em produção vem do processo filho (`IsolatedPdfContentReaderAdapter`),
+   * para a conversão não esgotar a memória do servidor; sem ele, converte aqui (testes/scripts).
+   * A chamada à IA tem limite de tempo (sem ele, uma resposta que não chega prendia a leitura para sempre).
+   */
+  constructor(
+    apiKey: string,
+    private readonly renderPdf?: (buffer: Buffer) => Promise<Buffer[]>,
+  ) {
+    this.openai = new OpenAI({ apiKey, timeout: 45_000, maxRetries: 1 });
   }
 
   async extract(fileBuffer: Buffer, mimeType: string): Promise<AiExtractionResult> {
@@ -118,11 +126,11 @@ export class OpenAiExtractionAdapter implements AiExtractionPort {
 
   private async extractFromPdf(buffer: Buffer): Promise<RawExtractionJson> {
     const pageImages: OpenAI.Chat.ChatCompletionContentPart[] = [];
-    for await (const pageBuffer of await pdfToImg(buffer, { scale: 2 })) {
-      const base64 = (pageBuffer as Buffer).toString("base64");
+    const pages = this.renderPdf ? await this.renderPdf(buffer) : await renderInProcess(buffer);
+    for (const pageBuffer of pages) {
       pageImages.push({
         type: "image_url",
-        image_url: { url: `data:image/png;base64,${base64}`, detail: "high" },
+        image_url: { url: `data:image/png;base64,${pageBuffer.toString("base64")}`, detail: "high" },
       });
     }
     if (pageImages.length === 0) {
@@ -213,4 +221,11 @@ export class OpenAiExtractionAdapter implements AiExtractionPort {
       validationIssues: [issue],
     };
   }
+}
+
+/** Conversão no próprio processo (só sem `renderPdf`: testes e scripts). */
+async function renderInProcess(buffer: Buffer): Promise<Buffer[]> {
+  const pages: Buffer[] = [];
+  for await (const page of await pdfToImg(buffer, { scale: 2 })) pages.push(page as Buffer);
+  return pages;
 }

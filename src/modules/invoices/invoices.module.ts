@@ -161,11 +161,16 @@ export function createInvoicesModule(
   const stockDecisionNotify = new StockPurchaseReviewDecisionAdapter(recordInvoiceFinalizedForStock);
   const stockReviewStatusRead = new StockPurchaseReviewStatusReadAdapter(getStockPurchaseReviewStatus);
   const stockReviewDraftDelete = new StockPurchaseReviewDraftDeleteAdapter(deleteDraftStockPurchaseReview);
-  const aiExtraction = new OpenAiExtractionAdapter(openaiApiKey);
   // O PDF é lido num processo filho (pdf-reader.worker.js): um PDF que bloqueie ou esgote a memória não derruba o servidor.
   const pdfReader = new IsolatedPdfContentReaderAdapter({
     workerPath: fileURLToPath(new URL("./adapters/out/pdf-reader.worker.js", import.meta.url)),
   });
+  // As páginas para a IA também são convertidas no processo filho (até 6 páginas, 40 s).
+  const pageRenderer = new IsolatedPdfContentReaderAdapter({
+    workerPath: fileURLToPath(new URL("./adapters/out/pdf-reader.worker.js", import.meta.url)),
+    timeoutMs: 40_000,
+  });
+  const aiExtraction = new OpenAiExtractionAdapter(openaiApiKey, (buffer) => pageRenderer.renderPages(buffer, 2, 6));
   const readPaymentDocument = new ReadPaymentDocumentUseCase(pdfReader, new SupabaseObligationCandidatesAdapter(createScopedQuery), supplierLookup, organizationIdentityRead);
   const fiscal = new FiscalDocumentsIdentityAdapter(fiscalDocuments);
   const amountsWrite = new SupabaseInvoiceAmountsWriteAdapter(createScopedQuery);
@@ -237,10 +242,17 @@ export function createInvoicesModule(
     (m) => console.error(m),
     { timings: new SupabaseReadAttemptLogAdapter(createScopedQuery) },
   );
-  const readingOrgs = new Set<string>();
+  // Uma leitura da fila de cada vez por empresa neste processo. O «cadeado» tem validade: se uma ronda
+  // ficar presa mais de 5 min, a seguinte avança na mesma (cada documento é reservado na base de dados,
+  // por isso nunca é lido duas vezes ao mesmo tempo).
+  const readingOrgs = new Map<string, number>();
+  const LOCK_MAX_MS = 5 * 60_000;
   const processOrg = async (org: OrganizationId) => {
-    if (readingOrgs.has(org)) return;
-    readingOrgs.add(org);
+    const since = readingOrgs.get(org);
+    if (since !== undefined && Date.now() - since < LOCK_MAX_MS) return;
+    if (since !== undefined) console.error(`[faturas-fila] ronda anterior presa há ${Math.round((Date.now() - since) / 1000)} s — a avançar`);
+    const mine = Date.now();
+    readingOrgs.set(org, mine);
     try {
       // Até esvaziar o que está pronto a ler (lotes de 20).
       for (let round = 0; round < 10; round += 1) {
@@ -250,7 +262,7 @@ export function createInvoicesModule(
     } catch (e) {
       console.error("[faturas-fila] leitura falhou:", e instanceof Error ? e.message : e);
     } finally {
-      readingOrgs.delete(org);
+      if (readingOrgs.get(org) === mine) readingOrgs.delete(org);
     }
   };
   const router = createInvoiceRouter({

@@ -54,6 +54,15 @@ export class IsolatedPdfContentReaderAdapter implements PdfContentReaderPort {
     }
   }
 
+  /**
+   * Páginas do PDF em PNG (para a IA), no processo filho: converter páginas grandes no servidor esgotava-lhe
+   * a memória (piloto, 2026-12-05). Erro ou tempo excedido → rejeita (a leitura falha e tenta mais tarde).
+   */
+  async renderPages(fileBuffer: Buffer, scale: number, maxPages: number): Promise<Buffer[]> {
+    const pages = await this.run<Uint8Array[]>({ op: "renderPages", buffer: fileBuffer, scale, maxPages });
+    return pages.map((p) => Buffer.from(p));
+  }
+
   private run<T>(request: Record<string, unknown> & { buffer: Buffer }): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const child = fork(this.options.workerPath, [], {
