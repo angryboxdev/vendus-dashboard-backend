@@ -33,6 +33,8 @@ export interface ReceivedDocumentDTO {
   errorCode: string | null;
   message: string | null;
   receivedAt: string;
+  /** A ler desde (ISO), para o ecrã avisar quando demora mais do que o habitual. */
+  readingSince: string | null;
 }
 
 export function toReceivedDocumentDTO(d: ReceivedDocument): ReceivedDocumentDTO {
@@ -48,6 +50,7 @@ export function toReceivedDocumentDTO(d: ReceivedDocument): ReceivedDocumentDTO 
     errorCode: d.errorCode,
     message: d.errorMessage,
     receivedAt: d.createdAt.toISOString(),
+    readingSince: d.status === "reading" && d.lockedAt ? d.lockedAt.toISOString() : null,
   };
 }
 
@@ -100,8 +103,11 @@ export interface AutoConfirmDeps {
 
 const AUTO_ACTOR = "sistema (confirmação automática)";
 
-/** Uma leitura que passe disto é dada como falhada (tenta de novo mais tarde) e a fila segue. */
-export const READ_TIMEOUT_MS = 120_000;
+/**
+ * Uma leitura que passe disto é dada como falhada (tenta de novo mais tarde) e a fila segue. Normal: QR/modelo
+ * em segundos, IA 10–40 s (no piloto, ~8 s e ~15 s); 60 s cobre a mais lenta e corta cedo o que pendura.
+ */
+export const READ_TIMEOUT_MS = 60_000;
 /** Documentos lidos ao mesmo tempo (um documento lento não prende os outros). */
 export const READ_CONCURRENCY = 3;
 
