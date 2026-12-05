@@ -145,6 +145,7 @@ export function toInvoiceDTO(
     importOrigin: invoice.importOrigin,
     intakeSource: invoice.intakeSource,
     paymentGroupId: invoice.paymentGroupId,
+    entryNumber: invoice.entryNumber,
     reading: readingView(invoice),
     origin: { channel: originChannel(invoice), at: invoice.createdAt.toISOString() },
     manualPaidCents: invoice.manualPaidCents,

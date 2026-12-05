@@ -125,6 +125,8 @@ interface InvoiceProps {
   readingSource?: "deterministic" | "ai" | null;
   /** Só leitura: campos do QR fiscal AT tal como lidos (evidência). */
   fiscalQrFields?: Record<string, string> | null;
+  /** Só leitura: número de lançamento, sequencial por empresa (atribuído pela base de dados ao inserir). */
+  entryNumber?: number | null;
   createdAt: Date;
   updatedAt: Date;
   /** Versão para bloqueio otimista (F1 §1.4) — incrementada pelo repositório a cada escrita. */
@@ -228,6 +230,7 @@ export class Invoice {
   readonly paymentChannel: PaymentChannel | null;
   readonly readingSource: "deterministic" | "ai" | null;
   readonly fiscalQrFields: Record<string, string> | null;
+  readonly entryNumber: number | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
   readonly version: number;
@@ -277,6 +280,7 @@ export class Invoice {
     this.paymentChannel = props.paymentChannel ?? null;
     this.readingSource = props.readingSource ?? null;
     this.fiscalQrFields = props.fiscalQrFields ?? null;
+    this.entryNumber = props.entryNumber ?? null;
     this.createdAt = props.createdAt;
     this.updatedAt = props.updatedAt;
     this.version = props.version ?? 1;
@@ -656,6 +660,7 @@ export class Invoice {
       paymentChannel: this.paymentChannel,
       readingSource: this.readingSource,
       fiscalQrFields: this.fiscalQrFields,
+      entryNumber: this.entryNumber,
       createdAt: this.createdAt,
       updatedAt: this.updatedAt,
       version: this.version,

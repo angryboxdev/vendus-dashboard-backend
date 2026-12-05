@@ -59,6 +59,8 @@ function toEntity(row: Record<string, unknown>): Invoice {
     // Só leitura (escritos à parte pelo adapter de leitura; `toRow` não os toca).
     readingSource: row.reading_source === "deterministic" || row.reading_source === "ai" ? row.reading_source : null,
     fiscalQrFields: row.fiscal_qr && typeof row.fiscal_qr === "object" ? (row.fiscal_qr as Record<string, string>) : null,
+    // Atribuído pelo trigger da migração 20261231100000; `toRow` nunca o escreve.
+    entryNumber: row.entry_number == null ? null : Number(row.entry_number),
     obligation:
       row.document_kind === "tax_obligation" || row.document_kind === "contribution_obligation"
         ? { kind: row.document_kind, paymentReference: (row.payment_reference as string | null) ?? null, mbEntity: (row.mb_entity as string | null) ?? null, period: (row.obligation_period as string | null) ?? null }

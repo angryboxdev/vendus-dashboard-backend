@@ -544,6 +544,14 @@ apenas faz o código passar a escrever/ler através do `ScopedQuery` e a aceitar
 - Tabela `invoice_settings`: uma linha por empresa, com RLS por organização (registada em `table-registry.ts`).
 - Só aditiva. Rollback em `docs/migrations/rollback/20261228100000_invoices_history_settings.sql`.
 
+### `20261231100000_invoices_entry_number`
+`invoices.entry_number` é o **número de lançamento**: sequencial por empresa, pela ordem de entrada na app.
+- As faturas que já existiam foram numeradas por `created_at`.
+- As novas recebem o seguinte num trigger `BEFORE INSERT`, com bloqueio por empresa e um índice único `(org_id, entry_number)`.
+- É estável: uma fatura apagada deixa o número por usar.
+- O repositório só o lê (`entryNumber` no DTO).
+- Rollback em `docs/migrations/rollback/`.
+
 ### `20261230100000_invoice_settings_new_screen`
 `invoice_settings.new_screen_enabled boolean default false` — o interruptor por empresa da fase 4. Liga-se por script, `ORG_ID=<uuid> ENABLE=true npm run invoices:new-screen:dev`, porque o piloto é decidido por empresa e não no ecrã:
 - ligado → `/financial/invoices` abre o novo ecrã;

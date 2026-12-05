@@ -114,6 +114,8 @@ export interface InvoiceDTO {
   manualPaidCents: number | null;
   /** Fase 1 (ADR-0047): meio do pagamento à mão (null = inferido, dados antigos). */
   paymentChannel: PaymentChannel | null;
+  /** Número de lançamento (sequencial por empresa, pela ordem de entrada na app). */
+  entryNumber: number | null;
   /** Fase 2 (B4): como foi lida (QR da AT / modelo / IA / sem registo) e o IVA por taxa do QR. */
   reading: InvoiceReadingView;
   /** Fase 2 (B4): como entrou (email / fotografia / carregada / à mão) e quando. Quem: no histórico. */
