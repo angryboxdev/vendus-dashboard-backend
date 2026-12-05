@@ -24,7 +24,7 @@ import type {
   SetInvoiceLineDeductibilityOverridePort,
 } from "../../domain/ports/in/invoice.ports.js";
 import type { InvoiceStatus, InvoiceLineType, LineDetailMode } from "../../domain/entities/invoice.js";
-import { ReceivedDocumentNotRetryableError, InvalidInvoiceSettingsError, InvalidManualPaymentError,
+import { CannotReadLinesError, ReceivedDocumentNotRetryableError, InvalidInvoiceSettingsError, InvalidManualPaymentError,
   InvoiceNotFoundError,
   InvoiceLineNotFoundError,
   InvoiceAlreadyCancelledError,
@@ -99,9 +99,12 @@ interface InvoicePorts {
     submit: import("../../application/use-cases/received-documents.use-cases.js").SubmitReceivedDocumentsUseCase;
     list: import("../../application/use-cases/received-documents.use-cases.js").ListReceivedDocumentsUseCase;
     retry: import("../../application/use-cases/received-documents.use-cases.js").RetryReceivedDocumentUseCase;
+    readWithAi: import("../../application/use-cases/received-documents.use-cases.js").ReadReceivedDocumentWithAiUseCase;
     /** Lê a fila desta organização em segundo plano (depois de responder). */
     processLater: (org: import("../../../../kernel/organization-id.js").OrganizationId) => void;
   };
+  /** «Ler linhas» (decisão A, 2026-12-05). */
+  readInvoiceLines?: import("../../application/use-cases/read-invoice-lines.use-case.js").ReadInvoiceLinesUseCase;
   /** Fase 2 (B5): histórico da fatura. */
   getInvoiceHistory?: import("../../domain/ports/in/invoice.ports.js").GetInvoiceHistoryPort;
   /** Fase 2 (B6): Configurações › Faturas. */
@@ -110,6 +113,10 @@ interface InvoicePorts {
 }
 
 function handleError(res: import("express").Response, err: unknown): void {
+  if (err instanceof CannotReadLinesError) {
+    res.status(409).json({ error: err.message, code: "cannot_read_lines" });
+    return;
+  }
   if (err instanceof ReceivedDocumentNotRetryableError) {
     res.status(409).json({ error: err.message, code: "not_retryable" });
     return;
@@ -396,6 +403,29 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
       await rd.retry.execute(req.auth!.orgId, req.params.id);
       res.status(202).json({ ok: true });
       rd.processLater(req.auth!.orgId);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // POST /invoices/inbox/:id/read-with-ai — «É fatura — ler com IA» (documento recusado por não ter QR).
+  router.post("/invoices/inbox/:id/read-with-ai", async (req, res) => {
+    try {
+      const rd = ports.receivedDocuments;
+      if (!rd) return void res.status(404).json({ error: "Não disponível" });
+      await rd.readWithAi.execute(req.auth!.orgId, req.params.id);
+      res.status(202).json({ ok: true });
+      rd.processLater(req.auth!.orgId);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // POST /invoices/:id/read-lines — a IA lê as linhas de uma fatura lida só pelo QR (rascunho).
+  router.post("/invoices/:id/read-lines", async (req, res) => {
+    try {
+      if (!ports.readInvoiceLines) return void res.status(404).json({ error: "Não disponível" });
+      res.json(await ports.readInvoiceLines.execute(req.auth!.orgId, req.params.id, req.auth!.email || req.auth!.sub));
     } catch (err) {
       handleError(res, err);
     }

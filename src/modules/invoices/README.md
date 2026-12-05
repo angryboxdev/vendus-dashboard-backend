@@ -468,6 +468,19 @@ conta da empresa, a confirmar pelo extrato).
   - Usa a confirmação normal, com o ator «sistema (confirmação automática)».
   - Se a confirmação recusar, a fatura fica «pronta a rever» com o motivo.
 
+**«O QR da AT manda»** (decisão do utilizador, 2026-12-05; `qrFirst` na fila e no email, a importação manual não muda).
+- **Porquê:** os dados mostraram que as importações «lidas pela IA» tinham todas QR legível. A IA era chamada só para as linhas, quando o modelo do fornecedor não era conhecido: 10 a 40 s, custo e o risco de pendurar.
+- **Com QR válido de um fornecedor conhecido** (pelo NIF): a fatura lê-se **só pelo QR** (`qr-only.ts`), sem IA.
+  - Ficam emitente, número, data, tipo, bases, IVA por taxa e total; do texto do PDF, só o vencimento impresso.
+  - As linhas são as bases por taxa.
+  - O registo fica «deterministic» e sem chamadas à IA.
+- **As linhas só fazem falta aos fornecedores que vão ao Stock** (`linesNeeded` → `StockRoutingPort.suggest`). Para esses, e para os fornecedores novos (é preciso o nome), a IA lê como antes.
+- **«Ler linhas»:** `POST /api/invoices/:id/read-lines` (`ReadInvoiceLinesUseCase`) pede o detalhe à IA num rascunho. As linhas são conferidas com o QR guardado.
+- **PDF sem QR → `MissingFiscalQrError`** (código `no_qr`), sem IA: circulares, avisos, orçamentos.
+  - Na fila fica «não é fatura», com o ficheiro guardado.
+  - **«É fatura — ler com IA»:** `POST /api/invoices/inbox/:id/read-with-ai`, coluna `force_ai`. Serve para o fornecedor estrangeiro ou o QR ilegível.
+  - As fotografias não são recusadas (o QR não se lê de imagens) e seguem pela IA.
+
 `buildLedgerDocuments` (em `payables-summary.service.ts`) é a construção do razão do «Total a pagar»,
 extraída do `GetPayablesSummaryUseCase` sem mudar o comportamento, para a conferência usar a mesma conta.
 
@@ -549,6 +562,9 @@ apenas faz o código passar a escrever/ler através do `ScopedQuery` e a aceitar
 - `invoice_audit_logs.action` passa a aceitar `payment`. A restrição só fica mais larga; os valores antigos continuam válidos.
 - Tabela `invoice_settings`: uma linha por empresa, com RLS por organização (registada em `table-registry.ts`).
 - Só aditiva. Rollback em `docs/migrations/rollback/20261228100000_invoices_history_settings.sql`.
+
+### `20261231120000_invoice_received_documents_force_ai`
+`invoice_received_documents.force_ai`: ler pela IA mesmo sem QR («É fatura — ler com IA»). Só aditiva. Rollback em `docs/migrations/rollback/`.
 
 ### `20261231110000_invoice_read_attempts`
 Tabela `invoice_read_attempts`: uma linha por leitura da fila. Só se acrescenta e não guarda o conteúdo do documento. Tem RLS por organização. Rollback em `docs/migrations/rollback/`.

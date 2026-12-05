@@ -1,0 +1,45 @@
+import { ReadInvoiceLinesUseCase } from "../../application/use-cases/read-invoice-lines.use-case.js";
+import { Invoice } from "../../domain/entities/invoice.js";
+import { CannotReadLinesError } from "../../domain/errors.js";
+import { mintOrganizationId } from "../../../../kernel/organization-id.js";
+import { FakeAiExtractionPort } from "../fakes/fake-ai-extraction.port.js";
+import { FakeDocumentStoragePort } from "../fakes/fake-document-storage.port.js";
+import { FakeInvoiceRepository } from "../fakes/fake-invoice-repository.js";
+
+const ORG = mintOrganizationId("org-test");
+const URL_PDF = "https://storage.exemplo/object/public/invoice-documents/org/f.pdf";
+
+function draft(status: string, attachmentUrl: string | null = URL_PDF) {
+  const base = Invoice.create({ supplierName: "Telecom Exemplo", invoiceNumber: "FT 1", invoiceDate: new Date("2026-11-20"), subtotalWithoutVat: 10_000, totalVat: 2_300, totalWithVat: 12_300 });
+  return Invoice.reconstitute({ ...(base as unknown as { toProps(): object })["toProps"](), status, attachmentUrl } as never);
+}
+
+function setup(inv: Invoice) {
+  const repo = new FakeInvoiceRepository();
+  void repo.save(ORG, inv);
+  const storage = new FakeDocumentStoragePort();
+  storage.contents.set(URL_PDF, Buffer.from("%PDF"));
+  const ai = new FakeAiExtractionPort();
+  ai.setResult({ supplierName: "Telecom Exemplo", totalWithVat: 12_300, confidence: 0.9, lines: [{ description: "Mensalidade", quantity: 1, unitPriceWithoutVat: 10_000, vatRate: 23, vatAmount: 2_300, totalWithoutVat: 10_000, totalWithVat: 12_300 }] });
+  const saved: unknown[] = [];
+  const uc = new ReadInvoiceLinesUseCase(repo, storage, ai, { execute: async (c: unknown) => void saved.push(c) } as never);
+  return { uc, saved };
+}
+
+describe("«Ler linhas» (decisão A, 2026-12-05)", () => {
+  it("num rascunho: a IA lê o ficheiro guardado e as linhas ficam no rascunho («Por artigo»)", async () => {
+    const inv = draft("draft_ai");
+    const { uc, saved } = setup(inv);
+    const r = await uc.execute(ORG, inv.id, "ana@exemplo.pt");
+    expect(r.linesRead).toBe(1);
+    expect(saved[0]).toMatchObject({ id: inv.id, financialMode: "by_item", actor: "ana@exemplo.pt", lines: [{ description: "Mensalidade", quantity: 1, unitCostWithoutVat: 10_000, vatRate: 23 }] });
+  });
+
+  it("só em rascunhos com ficheiro", async () => {
+    await expect(setup(draft("pending")).uc.execute(ORG, draft("pending").id, "x")).rejects.toBeInstanceOf(Error);
+    const confirmed = draft("pending");
+    await expect(setup(confirmed).uc.execute(ORG, confirmed.id, "x")).rejects.toBeInstanceOf(CannotReadLinesError);
+    const noFile = draft("draft_ai", null);
+    await expect(setup(noFile).uc.execute(ORG, noFile.id, "x")).rejects.toBeInstanceOf(CannotReadLinesError);
+  });
+});

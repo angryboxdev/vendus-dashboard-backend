@@ -75,7 +75,8 @@ import type { OrganizationId } from "../../kernel/organization-id.js";
 import { SupabaseReceivedDocumentRepository } from "./adapters/out/supabase-received-document.repository.js";
 import { SupabaseReadAttemptLogAdapter } from "./adapters/out/supabase-read-attempt-log.adapter.js";
 import { SupabaseReceivedDocumentFileAdapter } from "./adapters/out/supabase-received-document-file.adapter.js";
-import { ListReceivedDocumentsUseCase, ProcessReceivedDocumentsUseCase, RetryReceivedDocumentUseCase, SubmitReceivedDocumentsUseCase } from "./application/use-cases/received-documents.use-cases.js";
+import { ReadInvoiceLinesUseCase } from "./application/use-cases/read-invoice-lines.use-case.js";
+import { ListReceivedDocumentsUseCase, ProcessReceivedDocumentsUseCase, ReadReceivedDocumentWithAiUseCase, RetryReceivedDocumentUseCase, SubmitReceivedDocumentsUseCase } from "./application/use-cases/received-documents.use-cases.js";
 import { SupabaseInvoiceSettingsRepository } from "./adapters/out/supabase-invoice-settings.repository.js";
 import { GetInvoiceHistoryUseCase, GetInvoiceSettingsUseCase, UpdateInvoiceSettingsUseCase } from "./application/use-cases/invoice-history-settings.use-cases.js";
 import { SupabaseIdempotencyStore } from "../../infra/http/supabase-idempotency.store.js";
@@ -216,6 +217,9 @@ export function createInvoicesModule(
     ),
     aiBudget,
     recurrenceCategoryHint: new SupabaseRecurrenceCategoryHintAdapter(createScopedQuery),
+    // «O QR da AT manda»: as linhas só fazem falta aos fornecedores que vão ao Stock (decisão A, 2026-12-05).
+    linesNeeded: async (org, supplier) =>
+      (await stockRouting.suggest(org, { supplierId: supplier.id, locationId: supplier.defaultLocationId ?? null, categoryIds: supplier.defaultCostCenterCategoryId ? [supplier.defaultCostCenterCategoryId] : [] })).send === true,
   });
   const saveInvoiceDraft = new SaveInvoiceDraftUseCase(invoiceRepo, lineRepo, amountsWrite, categoryReader, allocationRepo, audit, stockLines);
 
@@ -266,10 +270,12 @@ export function createInvoicesModule(
     }
   };
   const router = createInvoiceRouter({
+    readInvoiceLines: new ReadInvoiceLinesUseCase(invoiceRepo, storage, aiExtraction, saveInvoiceDraft, aiBudget),
     receivedDocuments: {
       submit: new SubmitReceivedDocumentsUseCase(receivedRepo, receivedFiles, () => randomUUID()),
       list: new ListReceivedDocumentsUseCase(receivedRepo),
       retry: new RetryReceivedDocumentUseCase(receivedRepo),
+      readWithAi: new ReadReceivedDocumentWithAiUseCase(receivedRepo),
       processLater: (org) => void setImmediate(() => void processOrg(org)),
     },
     getInvoiceHistory: new GetInvoiceHistoryUseCase(invoiceRepo, audit, new SupabaseInvoiceBankLinksReadAdapter(createScopedQuery)),

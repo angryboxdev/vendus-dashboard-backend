@@ -298,3 +298,23 @@ export class ReceivedDocumentNotRetryableError extends Error {
     this.name = "ReceivedDocumentNotRetryableError";
   }
 }
+
+/**
+ * PDF sem QR fiscal da AT (decisão do utilizador, 2026-12-05): as faturas de empresas nacionais têm-no
+ * obrigatoriamente — sem ele, o documento é recusado sem chamar a IA (circulares, orçamentos, avisos).
+ * «É fatura — ler com IA» passa por cima (fornecedor estrangeiro, QR ilegível).
+ */
+export class MissingFiscalQrError extends Error {
+  constructor() {
+    super("Sem QR da AT: não parece uma fatura de um fornecedor nacional. Se for fatura, escolha «É fatura — ler com IA».");
+    this.name = "MissingFiscalQrError";
+  }
+}
+
+/** «Ler linhas» só num rascunho com o ficheiro guardado (fase QR, 2026-12-05). */
+export class CannotReadLinesError extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = "CannotReadLinesError";
+  }
+}

@@ -31,6 +31,8 @@ export interface ReceivedDocument {
   attempts: number;
   nextAttemptAt: Date | null;
   lockedAt: Date | null;
+  /** «É fatura — ler com IA»: ler mesmo sem QR da AT. */
+  forceAi: boolean;
   createdBy: string;
   createdAt: Date;
   updatedAt: Date;
