@@ -179,3 +179,38 @@ describe("fila de documentos recebidos (fase 3)", () => {
     });
   });
 });
+
+describe("fila: um documento que empanca não prende os outros (piloto, 2026-12-05)", () => {
+  it("leitura que passa do limite → erro passageiro (tenta de novo); os outros são lidos", async () => {
+    const repo = new FakeReceivedDocumentRepository();
+    const files = new FakeReceivedDocumentFiles();
+    const calls: string[] = [];
+    const importer: ImportInvoiceFromEmailPort = {
+      execute: (c) => {
+        calls.push(c.filename);
+        // A circular nunca responde (como a leitura que ficou pendurada); as faturas respondem logo.
+        return c.filename.startsWith("circular") ? new Promise(() => undefined) : Promise.resolve({ outcome: "imported", invoiceIds: [`inv-${c.filename}`] });
+      },
+    };
+    const submit = new SubmitReceivedDocumentsUseCase(repo, files, () => `d-${++seq}`);
+    await submit.execute(ORG, ["circular.pdf", "ft1.pdf", "ft2.pdf"].map((filename) => ({ ...PDF, filename })), "upload", "x");
+    const process = new ProcessReceivedDocumentsUseCase(repo, files, importer, undefined, () => undefined, { timeoutMs: 50, concurrency: 3 });
+    await process.execute({ organizationId: ORG, now: NOW });
+    const byName = new Map([...repo.rows.values()].map((r) => [r.filename, r]));
+    expect(byName.get("ft1.pdf")).toMatchObject({ status: "ready", invoiceId: "inv-ft1.pdf" });
+    expect(byName.get("ft2.pdf")).toMatchObject({ status: "ready", invoiceId: "inv-ft2.pdf" });
+    expect(byName.get("circular.pdf")).toMatchObject({ status: "read_error", errorCode: "timeout" });
+    expect(byName.get("circular.pdf")!.nextAttemptAt).not.toBeNull();
+  });
+
+  it("mesmo lendo um de cada vez, o documento pendurado só atrasa até ao limite", async () => {
+    const repo = new FakeReceivedDocumentRepository();
+    const files = new FakeReceivedDocumentFiles();
+    const importer: ImportInvoiceFromEmailPort = {
+      execute: (c) => (c.filename === "a.pdf" ? new Promise(() => undefined) : Promise.resolve({ outcome: "imported", invoiceIds: ["inv-b"] })),
+    };
+    await new SubmitReceivedDocumentsUseCase(repo, files, () => `e-${++seq}`).execute(ORG, ["a.pdf", "b.pdf"].map((filename) => ({ ...PDF, filename })), "upload", "x");
+    await new ProcessReceivedDocumentsUseCase(repo, files, importer, undefined, () => undefined, { timeoutMs: 30, concurrency: 1 }).execute({ organizationId: ORG, now: NOW });
+    expect([...repo.rows.values()].map((r) => [r.filename, r.status])).toEqual([["a.pdf", "read_error"], ["b.pdf", "ready"]]);
+  });
+});

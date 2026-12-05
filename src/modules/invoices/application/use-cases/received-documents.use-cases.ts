@@ -100,6 +100,21 @@ export interface AutoConfirmDeps {
 
 const AUTO_ACTOR = "sistema (confirmação automática)";
 
+/** Uma leitura que passe disto é dada como falhada (tenta de novo mais tarde) e a fila segue. */
+export const READ_TIMEOUT_MS = 120_000;
+/** Documentos lidos ao mesmo tempo (um documento lento não prende os outros). */
+export const READ_CONCURRENCY = 3;
+
+class ReadTimeoutError extends Error {}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ReadTimeoutError("timeout")), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+}
+
 /**
  * Lê os documentos em fila, um de cada vez, pelo import das faturas (o mesmo do email, com o tipo de
  * ficheiro). Falha passageira → tenta de novo mais tarde (5, 30, 120 min); à 4.ª, fica para tentar à mão.
@@ -113,6 +128,7 @@ export class ProcessReceivedDocumentsUseCase {
     private readonly importer: ImportInvoiceFromEmailPort,
     private readonly autoConfirm?: AutoConfirmDeps,
     private readonly log: (msg: string) => void = () => undefined,
+    private readonly opts: { timeoutMs?: number; concurrency?: number } = {},
   ) {}
 
   async execute(input: { organizationId: OrganizationId; now?: Date; limit?: number }): Promise<{ processed: number }> {
@@ -120,17 +136,23 @@ export class ProcessReceivedDocumentsUseCase {
     const now = input.now ?? new Date();
     const due = await this.repo.findDue(organizationId, now, new Date(now.getTime() - STALE_READING_MS), input.limit ?? 20);
     let processed = 0;
-    for (const doc of due) {
-      // Uma leitura que «morreu» já com todas as tentativas gastas fica final.
-      if (doc.status === "reading" && doc.attempts >= MAX_ATTEMPTS) {
-        await this.repo.update(organizationId, doc.id, { status: "read_error", errorCode: "crashed", errorMessage: "A leitura foi interrompida várias vezes. Tente de novo.", nextAttemptAt: null });
-        continue;
+    // Até READ_CONCURRENCY documentos ao mesmo tempo, cada um com limite de tempo: um documento que
+    // empanca (ex.: a IA não responde) não prende os outros (pedido do piloto, 2026-12-05).
+    const queue = [...due];
+    const worker = async () => {
+      for (let doc = queue.shift(); doc; doc = queue.shift()) {
+        // Uma leitura que «morreu» já com todas as tentativas gastas fica final.
+        if (doc.status === "reading" && doc.attempts >= MAX_ATTEMPTS) {
+          await this.repo.update(organizationId, doc.id, { status: "read_error", errorCode: "crashed", errorMessage: "A leitura foi interrompida várias vezes. Tente de novo.", nextAttemptAt: null });
+          continue;
+        }
+        const claimed = await this.repo.claim(organizationId, doc, now);
+        if (!claimed) continue;
+        await this.processOne(organizationId, claimed, now);
+        processed += 1;
       }
-      const claimed = await this.repo.claim(organizationId, doc, now);
-      if (!claimed) continue;
-      await this.processOne(organizationId, claimed, now);
-      processed += 1;
-    }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, this.opts.concurrency ?? READ_CONCURRENCY) }, worker));
     return { processed };
   }
 
@@ -143,7 +165,10 @@ export class ProcessReceivedDocumentsUseCase {
         return;
       }
       const buffer = await this.files.get(organizationId, doc.storagePath);
-      const r = await this.importer.execute({ organizationId, destination: "finance", fileBuffer: buffer, filename: doc.filename, mimeType: doc.contentType, actor: doc.createdBy, markEmailIntake: false });
+      const r = await withTimeout(
+        this.importer.execute({ organizationId, destination: "finance", fileBuffer: buffer, filename: doc.filename, mimeType: doc.contentType, actor: doc.createdBy, markEmailIntake: false }),
+        this.opts.timeoutMs ?? READ_TIMEOUT_MS,
+      );
 
       if (r.outcome === "retry_later") {
         await fail("retry_later", r.message);
@@ -161,6 +186,12 @@ export class ProcessReceivedDocumentsUseCase {
       const auto = invoiceId && r.invoiceIds.length === 1 ? await this.tryAutoConfirm(organizationId, invoiceId) : { confirmed: false, note: null };
       await this.done(organizationId, doc, { status: "ready", invoiceId, autoConfirmed: auto.confirmed, errorCode: null, errorMessage: auto.note });
     } catch (e) {
+      if (e instanceof ReadTimeoutError) {
+        this.log(`[received-documents] ${doc.id}: leitura passou de ${(this.opts.timeoutMs ?? READ_TIMEOUT_MS) / 1000}s`);
+        // Se a leitura acabar depois, a nova tentativa encontra a fatura (mesmo ficheiro) e marca «duplicado» com ela.
+        await fail("timeout", "A leitura está a demorar demasiado. Vamos tentar de novo daqui a pouco.");
+        return;
+      }
       const message = e instanceof Error ? e.message : String(e);
       this.log(`[received-documents] ${doc.id}: ${message}`);
       await fail("transient", "Não foi possível ler agora. Vamos tentar de novo.");

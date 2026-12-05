@@ -456,6 +456,7 @@ conta da empresa, a confirmar pelo extrato).
   - até 4 tentativas, com espera de 5, 30 e 120 min;
   - a reserva é condicional ao estado e ao n.º de tentativas;
   - uma leitura parada há mais de 15 min é retomada.
+  - Cada leitura tem um limite de 2 minutos (`READ_TIMEOUT_MS`): se passar, fica «erro, vai tentar de novo» e a fila segue. Leem-se até 3 documentos ao mesmo tempo (`READ_CONCURRENCY`). No piloto, uma circular que não era fatura ficou pendurada e prendia as faturas seguintes (2026-12-05).
   - Num estado final, o ficheiro da fila é apagado (a fatura tem a sua cópia). No erro final fica guardado, para «Tentar de novo» (`POST /api/invoices/inbox/:id/retry`).
 - **Ver:** `GET /api/invoices/inbox` devolve os 50 mais recentes e as contagens.
 - **Confirmação automática** (Configurações › Faturas, fase 2): só quando a leitura foi pelo QR da AT, o fornecedor existe, há categoria (cabeçalho ou todas as linhas) e não há aviso de possível duplicado (`canAutoConfirm`).
