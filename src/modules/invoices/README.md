@@ -485,7 +485,7 @@ conta da empresa, a confirmar pelo extrato).
   - As linhas são as bases por taxa.
   - O registo fica «deterministic» e sem chamadas à IA.
 - **As linhas só fazem falta aos fornecedores que vão ao Stock** (`linesNeeded` → `StockRoutingPort.suggest`). Para esses, e para os fornecedores novos (é preciso o nome), a IA lê como antes.
-- **«Ler linhas»:** `POST /api/invoices/:id/read-lines` (`ReadInvoiceLinesUseCase`) pede o detalhe à IA num rascunho. As linhas são conferidas com o QR guardado.
+- **«Ler linhas»:** `POST /api/invoices/:id/read-lines` (`ReadInvoiceLinesUseCase`) relê as linhas de um rascunho. Tenta **primeiro o modelo do fornecedor** (Makro e outros: sem IA, conferido ao cêntimo) e só sem modelo a IA. As linhas são conferidas com o QR guardado. Também corrige rascunhos antigos cuja leitura falhou (ex.: Nº 158, de outubro).
 - **PDF sem QR → `MissingFiscalQrError`** (código `no_qr`), sem IA: circulares, avisos, orçamentos.
   - Na fila fica «não é fatura», com o ficheiro guardado.
   - **«É fatura — ler com IA»:** `POST /api/invoices/inbox/:id/read-with-ai`, coluna `force_ai`. Serve para o fornecedor estrangeiro ou o QR ilegível.

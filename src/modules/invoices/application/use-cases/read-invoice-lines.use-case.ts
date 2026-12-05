@@ -7,7 +7,11 @@ import type { DocumentStoragePort } from "../../domain/ports/out/document-storag
 import type { InvoiceRepositoryPort } from "../../domain/ports/out/invoice-repository.port.js";
 import { sanitizeExtractedLines } from "../../domain/services/extracted-lines.service.js";
 import { parseAtQr } from "../../domain/services/reading/fiscal-qr.js";
-import { applyQrToExtraction, enforceQrLines } from "../../domain/services/reading/reading-to-extraction.js";
+import { applyQrToExtraction, enforceQrLines, readingToExtraction } from "../../domain/services/reading/reading-to-extraction.js";
+import { readInvoice } from "../../domain/services/reading/invoice-reader.service.js";
+import type { InvoiceLayout } from "../../domain/services/reading/invoice-layout.js";
+import type { PdfContentReaderPort } from "../../domain/ports/out/pdf-content-reader.port.js";
+import type { AiExtractionResult } from "../../domain/entities/ai-extraction-result.js";
 import type { SaveInvoiceDraftUseCase } from "./save-invoice-draft.use-case.js";
 import { extractedToLineCommand } from "./shared-extracted-draft.js";
 import { toInvoiceDTO } from "./shared.js";
@@ -16,9 +20,10 @@ const READABLE = new Set(["draft_ai", "pending_review"]);
 const mimeOf = (url: string) => (/\.png(\?|$)/i.test(url) ? "image/png" : /\.jpe?g(\?|$)/i.test(url) ? "image/jpeg" : "application/pdf");
 
 /**
- * «Ler linhas» (decisão A, 2026-12-05): uma fatura lida só pelo QR fica com as bases por taxa como
- * linhas; quando se quer o detalhe, a IA lê as linhas do ficheiro guardado. Com QR, as linhas têm de
- * fechar com ele (senão ficam as bases do QR, como na importação). Só em rascunhos.
+ * «Ler linhas» (decisão A, 2026-12-05): uma fatura lida só pelo QR (ou um rascunho antigo cuja leitura
+ * falhou) fica com as bases por taxa como linhas. Para o detalhe, PRIMEIRO o leitor do fornecedor
+ * (Makro e outros modelos: rápido, sem IA, conferido ao cêntimo); só sem modelo, a IA. Com QR, as linhas
+ * têm de fechar com ele (senão ficam as bases do QR, como na importação). Só em rascunhos.
  */
 export class ReadInvoiceLinesUseCase {
   constructor(
@@ -27,21 +32,40 @@ export class ReadInvoiceLinesUseCase {
     private readonly ai: AiExtractionPort,
     private readonly saveDraft: Pick<SaveInvoiceDraftUseCase, "execute">,
     private readonly aiBudget?: AiBudgetPort | null,
+    /** Leitor do fornecedor (o mesmo da importação). Sem ele, só a IA. */
+    private readonly local?: { pdf: PdfContentReaderPort; layouts: InvoiceLayout[] } | null,
   ) {}
+
+  /** Leitura pelo modelo do fornecedor (só PDF): aceite como na importação. */
+  private async readByLayout(buffer: Buffer, mime: string): Promise<AiExtractionResult | null> {
+    if (!this.local || mime !== "application/pdf") return null;
+    const content = await this.local.pdf.read(buffer, mime).catch(() => null);
+    if (!content) return null;
+    const reading = readInvoice(content, this.local.layouts);
+    const layout = this.local.layouts.find((l) => l.id === reading.layout);
+    const accepted = reading.status !== "unsupported" && reading.lines.length > 0 && (!layout?.strict || reading.status === "ready");
+    return accepted ? readingToExtraction(reading) : null;
+  }
 
   async execute(organizationId: OrganizationId, id: string, actor: string): Promise<{ invoice: InvoiceDTO; linesRead: number; note: string | null }> {
     const inv = await this.invoiceRepo.findById(organizationId, id);
     if (!inv) throw new InvoiceNotFoundError(id);
     if (!READABLE.has(inv.status)) throw new CannotReadLinesError("Só se leem linhas numa fatura por rever.");
     if (!inv.attachmentUrl) throw new CannotReadLinesError("A fatura não tem o ficheiro guardado.");
-    if (this.aiBudget) {
-      const b = await this.aiBudget.consume(organizationId, "invoice_extraction");
-      if (!b.allowed) throw new AiBudgetExceededError(b.limit);
-    }
     const buffer = await this.storage.read(inv.attachmentUrl, organizationId);
-    const raw = await this.ai.extract(buffer, mimeOf(inv.attachmentUrl));
-    const sanitized = sanitizeExtractedLines(raw.lines);
-    let extraction = { ...raw, lines: sanitized.lines };
+    const mime = mimeOf(inv.attachmentUrl);
+    let extraction: AiExtractionResult;
+    const byLayout = await this.readByLayout(buffer, mime);
+    if (byLayout) {
+      extraction = byLayout;
+    } else {
+      if (this.aiBudget) {
+        const b = await this.aiBudget.consume(organizationId, "invoice_extraction");
+        if (!b.allowed) throw new AiBudgetExceededError(b.limit);
+      }
+      const raw = await this.ai.extract(buffer, mime);
+      extraction = { ...raw, lines: sanitizeExtractedLines(raw.lines).lines };
+    }
     let note: string | null = null;
     const fields = inv.fiscalQrFields;
     if (fields && Object.keys(fields).length) {

@@ -43,3 +43,28 @@ describe("«Ler linhas» (decisão A, 2026-12-05)", () => {
     await expect(setup(noFile).uc.execute(ORG, noFile.id, "x")).rejects.toBeInstanceOf(CannotReadLinesError);
   });
 });
+
+describe("«Ler linhas» primeiro pelo modelo do fornecedor (2026-12-05)", () => {
+  it("PDF reconhecido pelo modelo (ex.: Makro) → linhas do modelo, sem IA", async () => {
+    const { syntheticMakro } = await import("../domain/reading/synthetic-makro.js");
+    const { MakroLayout } = await import("../../domain/services/reading/makro-layout.js");
+    const inv = draft("draft_ai");
+    const repo = new FakeInvoiceRepository();
+    await repo.save(ORG, inv);
+    const storage = new FakeDocumentStoragePort();
+    storage.contents.set(URL_PDF, Buffer.from("%PDF"));
+    const ai = new FakeAiExtractionPort();
+    let aiCalls = 0;
+    ai.extract = async () => {
+      aiCalls += 1;
+      throw new Error("não devia chamar a IA");
+    };
+    const saved: Array<{ lines: unknown[] }> = [];
+    const pdf = { read: async () => syntheticMakro(), readBarcode: async () => ({ status: "absent" as const }), extractLogo: async () => null };
+    const uc = new ReadInvoiceLinesUseCase(repo, storage, ai, { execute: async (c: { lines: unknown[] }) => void saved.push(c) } as never, null, { pdf, layouts: [new MakroLayout()] });
+    const r = await uc.execute(ORG, inv.id, "x");
+    expect(aiCalls).toBe(0);
+    expect(r.linesRead).toBeGreaterThan(1);
+    expect(saved[0]!.lines.length).toBe(r.linesRead);
+  });
+});
