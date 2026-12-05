@@ -83,3 +83,27 @@ describe("«O QR da AT manda» (decisão de 2026-12-05)", () => {
     expect(s.aiCalls()).toBe(1);
   });
 });
+
+describe("«O QR da AT manda»: falhar a ler o PDF", () => {
+  it("não recusa como «sem QR» nem vai à IA — falha para tentar mais tarde", async () => {
+    const ai = new FakeAiExtractionPort();
+    let aiCalls = 0;
+    ai.extract = async () => {
+      aiCalls += 1;
+      throw new Error("não devia");
+    };
+    const lookup = new FakeSupplierLookupPort();
+    const identity = new FakeOrganizationIdentityRead();
+    const smart: SmartReadingDeps = {
+      pdf: { read: async () => { throw new Error("processo de leitura sem memória"); }, readBarcode: async () => ({ status: "absent" }), extractLogo: async () => null },
+      layouts: [],
+      readingWrite: { save: async () => undefined },
+      classifyLines: null,
+    };
+    const uc = new ImportInvoiceUseCase(new FakeInvoiceRepository(), new FakeDocumentStoragePort(), ai, lookup, new FakeSupplierHintPort(), identity, new FakeFiscalIdentityPort(), smart);
+    const run = uc.execute({ organizationId: ORG, fileBuffer: Buffer.from("x"), filename: "f.pdf", mimeType: "application/pdf", qrFirst: true });
+    await expect(run).rejects.toThrow("Não foi possível ler o PDF");
+    await expect(run).rejects.not.toBeInstanceOf(MissingFiscalQrError);
+    expect(aiCalls).toBe(0);
+  });
+});

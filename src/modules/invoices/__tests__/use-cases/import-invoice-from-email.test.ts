@@ -65,11 +65,16 @@ describe("Importar uma fatura recebida por email", () => {
     expect(repo.intakeSources.size).toBe(0);
   });
 
-  it("documento de cobrança AT/SS → rejeitado (como no ecrã, não vira fatura)", async () => {
-    const { calls, useCase } = build({ payment: { kind: "tax_obligation" } });
+  it("documento de cobrança AT/SS → rejeitado (como no ecrã, não vira fatura); só se verifica quando não há QR", async () => {
+    // Sem QR de fatura, a importação recusa («o QR da AT manda») e só então se vê se é documento de cobrança:
+    // cada fatura com QR é lida uma só vez (memória do servidor, 2026-12-05).
+    const { calls, useCase } = build({ payment: { kind: "tax_obligation" }, importResult: new MissingFiscalQrError() });
     const r = await useCase.execute({ organizationId: ORG, destination: "finance", fileBuffer: PDF, filename: "IUC.pdf" });
     expect(r).toMatchObject({ outcome: "rejected", code: "payment_document" });
-    expect(calls).toHaveLength(0);
+    expect(calls).toHaveLength(1);
+    // Fatura com QR: importada sem passar pela verificação de documento de cobrança.
+    const invoice = build({ payment: { kind: "tax_obligation" } });
+    expect(await invoice.useCase.execute({ organizationId: ORG, destination: "finance", fileBuffer: PDF, filename: "FT.pdf" })).toMatchObject({ outcome: "imported" });
   });
 
   it("11. não é fatura → rejeitado; orçamento da IA esgotado → tentar mais tarde; outro erro sobe", async () => {

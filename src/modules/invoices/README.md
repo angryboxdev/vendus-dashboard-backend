@@ -457,6 +457,11 @@ conta da empresa, a confirmar pelo extrato).
   - a reserva é condicional ao estado e ao n.º de tentativas;
   - uma leitura parada há mais de 15 min é retomada.
   - Cada leitura tem um limite de 60 segundos (`READ_TIMEOUT_MS`; o normal é uns segundos pelo QR ou modelo e 10 a 40 s pela IA): se passar, fica «erro, vai tentar de novo» e a fila segue. Leem-se até 3 documentos ao mesmo tempo (`READ_CONCURRENCY`). No piloto, uma circular que não era fatura ficou pendurada e prendia as faturas seguintes (2026-12-05).
+  - **Memória do servidor (Render «starter», 512 MB para tudo):** queda em produção a 2026-12-05.
+    - Lê-se **um documento de cada vez** (`READ_CONCURRENCY = 1`).
+    - Há **um só processo de leitura de PDF de cada vez** em todo o servidor (fila em `IsolatedPdfContentReaderAdapter`), com um limite de 192 MB.
+    - Cada fatura com QR é **lida uma só vez**: a verificação de documento de cobrança só corre quando não há QR.
+    - No «QR manda», falhar a ler o PDF não conta como «sem QR»: falha e tenta mais tarde, sem IA.
   - **Nada fica preso sem limite** (piloto, 2026-12-05): descarregar o ficheiro (20 s), ler (60 s) e confirmar sozinha (30 s) têm todos limite. O «cadeado» da fila por empresa vale no máximo 5 min.
   - **Conversão das páginas para a IA:** passa a fazer-se no processo filho (`pdf-reader.worker`, operação `renderPages`, até 6 páginas e 40 s), tal como a leitura do PDF, porque dentro do servidor podia esgotar-lhe a memória. A chamada à IA tem limite de 45 s e uma nova tentativa.
   - **Registo dos tempos:** cada tentativa fica em `invoice_read_attempts` (`ReadAttemptLogPort`), mesmo as que penduram ou falham. Guarda a duração, como foi lida (QR/modelo ou IA, e as chamadas à IA), o tipo e o tamanho do ficheiro e o resultado.
