@@ -13,7 +13,7 @@ const catalog = [
   cat("c-old", "XXX.01", "Inativa", false),
 ];
 const line = (index: number, description: string, extra: Partial<LineToClassify> = {}): LineToClassify => ({ index, kind: "product", supplierCode: null, description, ...extra });
-const run = (lines: LineToClassify[], history: { supplierCode: string | null; description: string; categoryId: string }[] = []) =>
+const run = (lines: LineToClassify[], history: { supplierCode: string | null; description: string; categoryId: string; decidedAt?: string | null }[] = []) =>
   classifyLinesDeterministic({ lines, catalog, history });
 
 describe("classificação por linha (determinística)", () => {
@@ -55,6 +55,25 @@ describe("classificação por linha (determinística)", () => {
       { supplierCode: "777", description: "b", categoryId: "c-ing" },
     ]);
     expect(c).toMatchObject({ categoryId: null, source: "none", conflict: true });
+  });
+
+  test("conflito com datas: prevalece a decisão mais recente (corrigir uma vez ensina, 2026-12-06)", () => {
+    const [c] = run([line(0, "AGUA CALDAS PENACOVA 6X1,5LT")], [
+      { supplierCode: null, description: "AGUA CALDAS PENACOVA 6X1,5LT", categoryId: "c-ing", decidedAt: "2026-10-29T10:00:00.000Z" },
+      { supplierCode: null, description: "AGUA CALDAS PENACOVA 6X1,5LT", categoryId: "c-ing", decidedAt: "2026-10-08T10:00:00.000Z" },
+      { supplierCode: null, description: "agua caldas penacova 6x1,5lt", categoryId: "c-beb", decidedAt: "2026-12-06T15:00:00.000Z" },
+    ]);
+    expect(c).toMatchObject({ categoryId: "c-beb", source: "history_description" });
+    expect(c!.conflict).toBeUndefined();
+    expect(c!.evidence).toContain("mais recente");
+  });
+
+  test("conflito sem datas, ou empate de datas, continua por decidir", () => {
+    const [a] = run([line(0, "X", { supplierCode: "9" })], [
+      { supplierCode: "9", description: "x", categoryId: "c-beb", decidedAt: "2026-12-01T00:00:00.000Z" },
+      { supplierCode: "9", description: "x", categoryId: "c-ing", decidedAt: "2026-12-01T00:00:00.000Z" },
+    ]);
+    expect(a).toMatchObject({ categoryId: null, conflict: true });
   });
 
   test("nunca devolve subcategorias inativas nem ausentes do catálogo da organização", () => {
