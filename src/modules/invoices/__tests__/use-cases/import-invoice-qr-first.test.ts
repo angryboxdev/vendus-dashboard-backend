@@ -137,4 +137,14 @@ describe("«Linhas por ler» em segundo plano (2026-12-06)", () => {
     expect(s.aiCalls()).toBe(1);
     expect(pending).toEqual([]);
   });
+
+  it("documento com várias faturas fiscais (ex.: águas) → não fica marcado (a leitura depois só conhece o 1.º QR)", async () => {
+    const QR2 = `A:599999993*B:${OWN_NIF}*C:PT*D:FT*E:N*F:20261120*G:FT 2026/78*H:ABCD-78*I1:PT*I7:10.00*I8:2.30*N:2.30*O:12.30*Q:cd34*R:999`;
+    const pending: string[] = [];
+    const s = setup({ content: { pages: [], qrCodes: [{ page: 1, text: QR }, { page: 2, text: QR2 }] }, linesNeeded: true, pending });
+    const r = await s.run({ qrFirst: true });
+    expect(s.aiCalls()).toBe(0);
+    expect(r.linesPending).toBeUndefined();
+    expect(pending).toEqual([]);
+  });
 });

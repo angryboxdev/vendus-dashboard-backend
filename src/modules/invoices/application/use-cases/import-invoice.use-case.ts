@@ -208,6 +208,9 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
     // fatura no emitente do 1.º, com a soma de todos (decisão do utilizador, 2026-10-26).
     const documentQrs = qr ? [qr, ...otherQrs.filter((o) => (ACCEPTED_FISCAL_DOCUMENT_TYPES as readonly string[]).includes(o.documentType ?? ""))] : [];
     const combined = documentQrs.length > 1;
+    // Documento com várias faturas fiscais (ex.: águas): a leitura em segundo plano só conhece o QR guardado
+    // (o 1.º) e trocaria as linhas da soma pelas de uma só fatura — fica com as bases de todos os QR.
+    if (combined) linesPending = false;
     if (qrOnly && qr) {
       extraction = qrOnlyExtraction(documentQrs, { supplierName: qrOnly.supplierName, dueDate: header?.dueDate ?? null });
       lineNotes = [{ ...QR_ONLY_NOTE }];
