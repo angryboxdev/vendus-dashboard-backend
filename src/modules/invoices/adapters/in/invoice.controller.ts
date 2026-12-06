@@ -105,6 +105,7 @@ interface InvoicePorts {
   };
   /** «Ler linhas» (decisão A, 2026-12-05). */
   readInvoiceLines?: import("../../application/use-cases/read-invoice-lines.use-case.js").ReadInvoiceLinesUseCase;
+  suggestDraftCategories?: Pick<import("../../application/use-cases/suggest-draft-categories.use-case.js").SuggestDraftCategoriesUseCase, "execute">;
   /** Fase 2 (B5): histórico da fatura. */
   getInvoiceHistory?: import("../../domain/ports/in/invoice.ports.js").GetInvoiceHistoryPort;
   /** Fase 2 (B6): Configurações › Faturas. */
@@ -426,6 +427,16 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
     try {
       if (!ports.readInvoiceLines) return void res.status(404).json({ error: "Não disponível" });
       res.json(await ports.readInvoiceLines.execute(req.auth!.orgId, req.params.id, req.auth!.email || req.auth!.sub));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // POST /invoices/:id/suggest-categories — sugere a categoria das linhas sem categoria de um rascunho (nunca muda as escolhidas).
+  router.post("/invoices/:id/suggest-categories", async (req, res) => {
+    try {
+      if (!ports.suggestDraftCategories) return void res.status(404).json({ error: "Não disponível" });
+      res.json(await ports.suggestDraftCategories.execute(req.auth!.orgId, req.params.id));
     } catch (err) {
       handleError(res, err);
     }

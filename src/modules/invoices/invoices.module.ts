@@ -79,6 +79,7 @@ import { ReadInvoiceLinesUseCase, ReadPendingLinesUseCase } from "./application/
 import { SupabaseInvoiceLinesPendingAdapter } from "./adapters/out/supabase-invoice-lines-pending.adapter.js";
 import { supplierNeedsLines } from "./domain/services/reading/supplier-lines-policy.js";
 import { LineCategorySuggester } from "./application/use-cases/shared-line-categories.js";
+import { SuggestDraftCategoriesUseCase } from "./application/use-cases/suggest-draft-categories.use-case.js";
 import { ListReceivedDocumentsUseCase, ProcessReceivedDocumentsUseCase, ReadReceivedDocumentWithAiUseCase, RetryReceivedDocumentUseCase, SubmitReceivedDocumentsUseCase } from "./application/use-cases/received-documents.use-cases.js";
 import { SupabaseInvoiceSettingsRepository } from "./adapters/out/supabase-invoice-settings.repository.js";
 import { GetInvoiceHistoryUseCase, GetInvoiceSettingsUseCase, UpdateInvoiceSettingsUseCase } from "./application/use-cases/invoice-history-settings.use-cases.js";
@@ -255,6 +256,7 @@ export function createInvoicesModule(
   const importInvoiceFromEmail = new ImportInvoiceFromEmailUseCase(importInvoiceKeepingLines, invoiceRepo, readPaymentDocument, importInvoiceForStock);
 
   // Fase 3 (B1): fila de documentos recebidos — lida em segundo plano (depois do upload e pelo cron).
+  const categorySuggester = new LineCategorySuggester(classifyLines, recurrenceCategoryHint);
   const readInvoiceLines = new ReadInvoiceLinesUseCase(
     invoiceRepo,
     storage,
@@ -262,7 +264,7 @@ export function createInvoicesModule(
     saveInvoiceDraft,
     aiBudget,
     { pdf: pdfReader, layouts: [new MakroLayout(), new TaxCodeLinesLayout(), new RateLinesLayout(), new GenericQrLayout()] },
-    { suggester: new LineCategorySuggester(classifyLines, recurrenceCategoryHint), suppliers: supplierLookup },
+    { suggester: categorySuggester, suppliers: supplierLookup },
   );
   const readPendingLines = new ReadPendingLinesUseCase(linesPending, lineRepo, readInvoiceLines);
   const receivedRepo = new SupabaseReceivedDocumentRepository(createScopedQuery);
@@ -303,6 +305,7 @@ export function createInvoicesModule(
   };
   const router = createInvoiceRouter({
     readInvoiceLines,
+    suggestDraftCategories: new SuggestDraftCategoriesUseCase(invoiceRepo, lineRepo, supplierLookup, categorySuggester),
     receivedDocuments: {
       submit: new SubmitReceivedDocumentsUseCase(receivedRepo, receivedFiles, () => randomUUID()),
       list: new ListReceivedDocumentsUseCase(receivedRepo, linesPending),

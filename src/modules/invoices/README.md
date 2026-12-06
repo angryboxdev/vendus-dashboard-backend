@@ -495,6 +495,10 @@ conta da empresa, a confirmar pelo extrato).
   - A confirmação automática dessas faturas só se tenta depois das linhas.
   - `GET /api/invoices/inbox` marca `linesPending` nos documentos cujas linhas ainda se estão a ler: o ecrã continua a acompanhar e recarrega quando chegam.
 - **Fornecedor novo** (é preciso o nome e aprender): a IA lê na hora, como antes.
+- **Sugerir categorias num rascunho** (2026-12-06): `POST /api/invoices/:id/suggest-categories` (`SuggestDraftCategoriesUseCase`).
+  - Preenche **só as linhas sem categoria**, com a mesma `LineCategorySuggester`. Nunca muda uma categoria escolhida; linhas em conflito no histórico e linhas sem descrição ficam por decidir.
+  - Depósitos, cauções e vasilhame reconhecem-se pela descrição (as linhas antigas não guardam o tipo lido do documento) e vão para a categoria de depósitos.
+  - Só em rascunhos. O ecrã novo chama-o ao abrir a revisão, uma vez por fatura; serve sobretudo os rascunhos antigos. Na Nº 158 (Makro, 32 linhas) a simulação sem IA sugeriu as 32.
 - **«Ler linhas»:** `POST /api/invoices/:id/read-lines` (`ReadInvoiceLinesUseCase`) relê as linhas de um rascunho. Tenta **primeiro o modelo do fornecedor** (Makro e outros: sem IA, conferido ao cêntimo) e só sem modelo a IA. As linhas são conferidas com o QR guardado. Também corrige rascunhos antigos cuja leitura falhou (ex.: Nº 158, de outubro). As linhas lidas chegam **já com a categoria sugerida**, pela mesma peça da importação (`LineCategorySuggester` em `shared-line-categories.ts`: regras, histórico, IA, e depois a categoria do fornecedor ou da recorrência), e guardam os dados de leitura (`reading_meta`) e os valores do documento.
 - **PDF sem QR → `MissingFiscalQrError`** (código `no_qr`), sem IA: circulares, avisos, orçamentos.
   - Na fila fica «não é fatura», com o ficheiro guardado.
