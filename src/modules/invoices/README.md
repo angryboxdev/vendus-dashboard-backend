@@ -485,7 +485,7 @@ conta da empresa, a confirmar pelo extrato).
   - As linhas são as bases por taxa.
   - O registo fica «deterministic» e sem chamadas à IA.
 - **As linhas só fazem falta aos fornecedores que vão ao Stock** (`linesNeeded` → `StockRoutingPort.suggest`). Para esses, e para os fornecedores novos (é preciso o nome), a IA lê como antes.
-- **«Ler linhas»:** `POST /api/invoices/:id/read-lines` (`ReadInvoiceLinesUseCase`) relê as linhas de um rascunho. Tenta **primeiro o modelo do fornecedor** (Makro e outros: sem IA, conferido ao cêntimo) e só sem modelo a IA. As linhas são conferidas com o QR guardado. Também corrige rascunhos antigos cuja leitura falhou (ex.: Nº 158, de outubro).
+- **«Ler linhas»:** `POST /api/invoices/:id/read-lines` (`ReadInvoiceLinesUseCase`) relê as linhas de um rascunho. Tenta **primeiro o modelo do fornecedor** (Makro e outros: sem IA, conferido ao cêntimo) e só sem modelo a IA. As linhas são conferidas com o QR guardado. Também corrige rascunhos antigos cuja leitura falhou (ex.: Nº 158, de outubro). As linhas lidas chegam **já com a categoria sugerida**, pela mesma peça da importação (`LineCategorySuggester` em `shared-line-categories.ts`: regras, histórico, IA, e depois a categoria do fornecedor ou da recorrência), e guardam os dados de leitura (`reading_meta`) e os valores do documento.
 - **PDF sem QR → `MissingFiscalQrError`** (código `no_qr`), sem IA: circulares, avisos, orçamentos.
   - Na fila fica «não é fatura», com o ficheiro guardado.
   - **«É fatura — ler com IA»:** `POST /api/invoices/inbox/:id/read-with-ai`, coluna `force_ai`. Serve para o fornecedor estrangeiro ou o QR ilegível.
@@ -577,7 +577,7 @@ apenas faz o código passar a escrever/ler através do `ScopedQuery` e a aceitar
 `invoice_lines.position`: a ordem da linha na fatura, a do documento.
 - Porquê: as linhas de uma fatura são gravadas todas de uma vez, no mesmo milissegundo, por isso ordenar por `created_at` (com desempate pelo `id` aleatório) baralhava-as.
 - `saveAll` numera pela ordem do array (0, 1, 2…). Uma linha acrescentada a uma fatura que já tem linhas recebe `max + 1`. Se as linhas existentes não têm posição (faturas antigas), a nova também fica sem posição e o `created_at` põe-na no fim.
-- A leitura ordena por `position` (nulos no fim), depois `created_at`, depois `id`.
+- A leitura (`findByInvoiceId`, `findByInvoiceIds` e `findAll`, que alimenta `GET /api/invoices/lines`) ordena por `position` (nulos no fim), depois `created_at`, depois `id`. O `findAll` lê por páginas, para não ser cortado no limite do PostgREST.
 - Linhas antigas: as lidas pelo leitor determinístico (ex.: Makro) recuperam a posição de `reading_meta.order` na migração. As outras (lidas pela IA ou à mão) ficam a null, porque a ordem original não é recuperável.
 - Só aditiva. Rollback em `docs/migrations/rollback/`.
 

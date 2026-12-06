@@ -58,3 +58,29 @@ describe("SupabaseInvoiceLineRepository — ordem das linhas", () => {
     expect(orders).toEqual(["position", "created_at", "id"]);
   });
 });
+
+describe("SupabaseInvoiceLineRepository.findAll", () => {
+  it("lê pela ordem do documento e por páginas (não corta no limite do PostgREST)", async () => {
+    const orders: string[] = [];
+    const ranges: Array<[number, number]> = [];
+    const factory = (() => ({
+      table: () => {
+        const q = {
+          select: () => q,
+          order: (col: string) => (orders.push(col), q),
+          range: (from: number, to: number) => {
+            ranges.push([from, to]);
+            const n = ranges.length === 1 ? 1000 : 3;
+            const data = Array.from({ length: n }, (_, i) => ({ id: `l${from + i}`, invoice_id: "inv", description: "x", type: "other", quantity: 1, unit_cost_without_vat: 1, vat_rate: 0, vat_amount: 0, total_with_vat: 1, created_at: "2026-12-06T00:00:00Z" }));
+            return Promise.resolve({ data, error: null });
+          },
+        };
+        return q;
+      },
+    })) as unknown as ScopedQueryFactory;
+    const all = await new SupabaseInvoiceLineRepository(factory).findAll(org);
+    expect(all).toHaveLength(1003);
+    expect(ranges).toEqual([[0, 999], [1000, 1999]]);
+    expect(orders.slice(0, 3)).toEqual(["position", "created_at", "id"]);
+  });
+});

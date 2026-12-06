@@ -15,6 +15,8 @@ import type { AiExtractionResult } from "../../domain/entities/ai-extraction-res
 import type { SaveInvoiceDraftUseCase } from "./save-invoice-draft.use-case.js";
 import { extractedToLineCommand } from "./shared-extracted-draft.js";
 import { toInvoiceDTO } from "./shared.js";
+import type { LineCategorySuggester } from "./shared-line-categories.js";
+import type { SupplierLookupPort } from "../../domain/ports/out/supplier-lookup.port.js";
 
 const READABLE = new Set(["draft_ai", "pending_review"]);
 const mimeOf = (url: string) => (/\.png(\?|$)/i.test(url) ? "image/png" : /\.jpe?g(\?|$)/i.test(url) ? "image/jpeg" : "application/pdf");
@@ -34,6 +36,8 @@ export class ReadInvoiceLinesUseCase {
     private readonly aiBudget?: AiBudgetPort | null,
     /** Leitor do fornecedor (o mesmo da importação). Sem ele, só a IA. */
     private readonly local?: { pdf: PdfContentReaderPort; layouts: InvoiceLayout[] } | null,
+    /** Categoria sugerida por linha, como na importação (2026-12-06). Sem ela, as linhas ficam por classificar. */
+    private readonly categories?: { suggester: Pick<LineCategorySuggester, "suggest">; suppliers: Pick<SupplierLookupPort, "findById"> } | null,
   ) {}
 
   /** Leitura pelo modelo do fornecedor (só PDF): aceite como na importação. */
@@ -78,11 +82,18 @@ export class ReadInvoiceLinesUseCase {
       }
     }
     if (extraction.lines.length === 0) throw new CannotReadLinesError("A IA não encontrou linhas neste documento.");
+    const supplier = this.categories && inv.supplierId ? await this.categories.suppliers.findById(organizationId, inv.supplierId).catch(() => null) : null;
+    const classifications = this.categories ? await this.categories.suggester.suggest(organizationId, supplier, extraction).catch(() => []) : [];
+    const byIndex = new Map(classifications.map((c) => [c.index, c]));
+    const a = extraction.amounts;
     await this.saveDraft.execute({
       organizationId,
       id,
-      lines: extraction.lines.map((l) =>
-        extractedToLineCommand({
+      lines: extraction.lines.map((l, i) => {
+        const c = byIndex.get(i);
+        return extractedToLineCommand({
+          ...(l.meta && { meta: l.meta }),
+          ...(c && { suggestedCostCenterCategoryId: c.categoryId, classificationSource: c.source, classificationEvidence: c.evidence }),
           description: l.description,
           quantity: l.quantity,
           unitPriceWithoutVat: l.unitPriceWithoutVat,
@@ -95,9 +106,18 @@ export class ReadInvoiceLinesUseCase {
           grossWithoutDiscount: l.grossWithoutDiscount ?? null,
           discountPct: l.discountPct ?? null,
           discountAmount: l.discountAmount ?? null,
-        } as Parameters<typeof extractedToLineCommand>[0]),
-      ),
+        } as Parameters<typeof extractedToLineCommand>[0]);
+      }),
       financialMode: "by_item",
+      // Os valores do documento (descontos globais/rodapé, quadro de IVA), como na importação.
+      ...(a && {
+        amounts: {
+          globalDiscount:
+            (a.globalDiscountPct ?? 0) > 0 ? { kind: "pct", value: a.globalDiscountPct! } : (a.globalDiscountAmount ?? 0) > 0 ? { kind: "amount", value: a.globalDiscountAmount! } : null,
+          footerDiscountCents: a.footerDiscountAmount,
+          vatSummary: a.vatSummary,
+        },
+      }),
       actor,
     } as Parameters<SaveInvoiceDraftUseCase["execute"]>[0]);
     const saved = await this.invoiceRepo.findById(organizationId, id);

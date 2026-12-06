@@ -117,12 +117,23 @@ export class SupabaseInvoiceLineRepository implements InvoiceLineRepositoryPort 
   }
 
   async findAll(organizationId: OrganizationId): Promise<InvoiceLine[]> {
-    const { data, error } = await this.scopedQuery(organizationId)
-      .table("invoice_lines")
-      .select("*")
-      .order("created_at", { ascending: true });
-    if (error) throw new Error(error.message);
-    return ((data ?? []) as unknown as Record<string, unknown>[]).map((r) => toEntity(r));
+    // Pela ordem do documento (o ecrã agrupa por fatura e mantém esta ordem) e por páginas: o PostgREST
+    // corta cada resposta no máximo de linhas configurado.
+    const rows: Record<string, unknown>[] = [];
+    for (let page = 0; ; page++) {
+      const { data, error } = await this.scopedQuery(organizationId)
+        .table("invoice_lines")
+        .select("*")
+        .order("position", { ascending: true, nullsFirst: false })
+        .order("created_at", { ascending: true })
+        .order("id", { ascending: true })
+        .range(page * PAGE, page * PAGE + PAGE - 1);
+      if (error) throw new Error(error.message);
+      const batch = (data ?? []) as unknown as Record<string, unknown>[];
+      rows.push(...batch);
+      if (batch.length < PAGE) break;
+    }
+    return rows.map((r) => toEntity(r));
   }
 
   async findByInvoiceId(organizationId: OrganizationId, invoiceId: string): Promise<InvoiceLine[]> {

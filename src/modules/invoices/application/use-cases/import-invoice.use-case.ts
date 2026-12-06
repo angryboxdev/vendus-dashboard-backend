@@ -32,11 +32,10 @@ import { ACCEPTED_FISCAL_DOCUMENT_TYPES, AiBudgetExceededError, MissingFiscalQrE
 import { QR_ONLY_NOTE, qrOnlyExtraction } from "../../domain/services/reading/qr-only.js";
 import type { AiBudgetPort } from "../../domain/ports/out/ai-budget.port.js";
 import type { RecurrenceCategoryHintPort } from "../../domain/ports/out/recurrence-category-hint.port.js";
+import { LineCategorySuggester } from "./shared-line-categories.js";
 import type { FiscalQr, ReadingIssue } from "../../domain/entities/invoice-reading.js";
 
 const AI_CONFIDENCE_REVIEW_THRESHOLD = 0.7;
-/** Linhas criadas a partir do QR fiscal (`qrRateLines`). */
-const QR_LINE = /\(QR fiscal\)$/;
 const VALUE_DISCREPANCY_MARGIN_CENTS = 2;
 /**
  * Limite da leitura local (texto + QR). Generoso: ler o QR evita uma chamada à IA (que também
@@ -141,66 +140,9 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
     }
   }
 
-  /**
-   * Linhas que nenhuma regra/histórico/IA classificou (ex.: linhas lidas do QR fiscal, sem descrição
-   * útil): categoria por defeito do fornecedor ou, sem ela, a sub-categoria das recorrências deste
-   * fornecedor. Linhas em conflito ficam para rever. Nunca faz falhar a importação.
-   */
-  private async withCategoryFallback(
-    organizationId: ImportInvoiceCommand["organizationId"],
-    supplier: SupplierSummary | null,
-    extraction: AiExtractionResult,
-    classifications: LineClassification[],
-    /** Fornecedores das outras faturas do mesmo documento de pagamento (ex.: resíduos → recorrência «Água»). */
-    documentSupplierIds: string[] = [],
-  ): Promise<LineClassification[]> {
-    // Sem fornecedor reconhecido só vale a recorrência do mesmo documento de pagamento (ex.: resíduos de
-    // um emitente ainda por criar no cadastro, no documento das águas).
-    if ((!supplier && !documentSupplierIds.length) || !extraction.lines.length) return classifications;
-
-    let fallback: { categoryId: string; source: "supplier_default" | "recurrence"; evidence: string } | null = null;
-    if (supplier?.defaultCostCenterCategoryId) {
-      fallback = { categoryId: supplier.defaultCostCenterCategoryId, source: "supplier_default", evidence: `Categoria por defeito do fornecedor ${supplier.name}.` };
-    } else if (this.smart?.recurrenceCategoryHint) {
-      const ids = supplier ? [supplier.id, ...documentSupplierIds.filter((id) => id !== supplier.id)] : documentSupplierIds;
-      for (const supplierId of ids) {
-        const hint = await this.smart.recurrenceCategoryHint.forSupplier(organizationId, supplierId).catch(() => null);
-        if (!hint) continue;
-        const why = supplierId === supplier?.id ? "deste fornecedor" : "do mesmo documento de pagamento";
-        fallback = { categoryId: hint.categoryId, source: "recurrence", evidence: `Categoria da recorrência «${hint.recurrenceName}» ${why}.` };
-        break;
-      }
-    }
-    if (!fallback) return classifications;
-
-    const unresolved = extraction.lines
-      .map((l, index) => ({ l, index }))
-      .filter(({ l, index }) => {
-        const c = classifications.find((x) => x.index === index);
-        if (!c) return true;
-        // A recorrência do fornecedor (serviço único — água, luz…) é escolha do utilizador para este
-        // fornecedor: vale mais do que palavras-chave genéricas («água» → Bebidas, pensada para garrafas)
-        // e do que a IA. Nas linhas do QR (sem descrição útil) também a categoria do fornecedor vale mais
-        // do que a IA. O histórico (linhas já confirmadas deste fornecedor) vale sempre mais.
-        if (fallback!.source === "recurrence" && (c.source === "ai" || c.source === "keyword")) return true;
-        if (c.source === "ai" && QR_LINE.test(l.description)) return true;
-        return c.categoryId === null && !c.conflict;
-      })
-      .map(({ index }) => index);
-    if (!unresolved.length) return classifications;
-    const filled = unresolved.map((index) => ({ index, ...fallback! }));
-    return [...classifications.filter((c) => !unresolved.includes(c.index)), ...filled];
-  }
-
-  /** Categoria sugerida por linha; nunca faz falhar a importação. */
-  private async classify(organizationId: ImportInvoiceCommand["organizationId"], supplierId: string | null, extraction: AiExtractionResult): Promise<LineClassification[]> {
-    if (!this.smart?.classifyLines || extraction.lines.length === 0) return [];
-    try {
-      const lines = extraction.lines.map((l, index) => ({ index, kind: l.meta?.kind ?? ("product" as const), supplierCode: l.meta?.supplierCode ?? null, description: l.description }));
-      return (await this.smart.classifyLines.execute(organizationId, { supplierId, lines })).classifications;
-    } catch {
-      return [];
-    }
+  /** Categoria sugerida por linha (peça partilhada com «Ler linhas»). */
+  private get categories(): LineCategorySuggester {
+    return new LineCategorySuggester(this.smart?.classifyLines ?? null, this.smart?.recurrenceCategoryHint ?? null);
   }
 
   async execute(command: ImportInvoiceCommand): Promise<InvoiceImportResultDTO> {
@@ -513,15 +455,12 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
       // Evidência da leitura: se falhar, a importação continua (o rascunho já está gravado).
       await this.smart.readingWrite.save(command.organizationId, finalInvoice.id, { fiscalQr: (reading?.qr ?? qr)?.fields ?? null, source: reading || ctx.qrOnly || !ctx.primary ? "deterministic" : "ai" }).catch(() => undefined);
     }
-    const classifications = await this.withCategoryFallback(
-      command.organizationId,
-      supplierMatch,
-      extraction,
-      // Lida só pelo QR: as linhas são as bases por taxa — não há nada para a IA classificar; fica a
-      // categoria habitual do fornecedor (o recurso de sempre). Poupa a chamada à IA e o tempo.
-      ctx.qrOnly ? [] : await this.classify(command.organizationId, supplierMatch?.id ?? null, extraction),
-      ctx.documentSupplierIds ?? [],
-    );
+    // Lida só pelo QR: as linhas são as bases por taxa — não há nada para a IA classificar; fica a
+    // categoria habitual do fornecedor (o recurso de sempre). Poupa a chamada à IA e o tempo.
+    const classifications = await this.categories.suggest(command.organizationId, supplierMatch, extraction, {
+      qrOnly: !!ctx.qrOnly,
+      documentSupplierIds: ctx.documentSupplierIds ?? [],
+    });
     // Fila e email («o QR da AT manda»): sem sugestão de logótipo — era só para a revisão da página anterior e
     // custava mais um processo de leitura do PDF por fatura.
     const logoSuggestion = !ctx.primary || supplierMatch?.logoUrl || command.qrFirst ? null : await this.suggestLogo(command);
