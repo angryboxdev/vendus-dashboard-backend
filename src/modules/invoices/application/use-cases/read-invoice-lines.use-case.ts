@@ -17,6 +17,8 @@ import { extractedToLineCommand } from "./shared-extracted-draft.js";
 import { toInvoiceDTO } from "./shared.js";
 import type { LineCategorySuggester } from "./shared-line-categories.js";
 import type { SupplierLookupPort } from "../../domain/ports/out/supplier-lookup.port.js";
+import type { InvoiceLinesPendingPort } from "../../domain/ports/out/invoice-lines-pending.port.js";
+import type { InvoiceLineRepositoryPort } from "../../domain/ports/out/invoice-line-repository.port.js";
 
 const READABLE = new Set(["draft_ai", "pending_review"]);
 const mimeOf = (url: string) => (/\.png(\?|$)/i.test(url) ? "image/png" : /\.jpe?g(\?|$)/i.test(url) ? "image/jpeg" : "application/pdf");
@@ -122,5 +124,41 @@ export class ReadInvoiceLinesUseCase {
     } as Parameters<SaveInvoiceDraftUseCase["execute"]>[0]);
     const saved = await this.invoiceRepo.findById(organizationId, id);
     return { invoice: toInvoiceDTO(saved ?? inv), linesRead: extraction.lines.length, note };
+  }
+}
+
+/** Linhas criadas a partir do QR fiscal (as bases por taxa). */
+const QR_BASE_LINE = /\(QR fiscal\)\s*$/;
+
+export type PendingLinesOutcome = "read" | "skipped" | "later" | "failed";
+
+/**
+ * «Linhas por ler» em segundo plano (2026-12-06): a fatura entrou só pelo QR e já está em «Por rever»;
+ * aqui leem-se as linhas (o mesmo «Ler linhas», com a categoria sugerida). Só substitui linhas que ainda
+ * são as do QR: o que o utilizador já mexeu (ou leu à mão) fica como está. Uma tentativa por fatura,
+ * exceto quando o orçamento diário da IA está esgotado (fica para depois).
+ */
+export class ReadPendingLinesUseCase {
+  constructor(
+    private readonly pending: InvoiceLinesPendingPort,
+    private readonly lines: Pick<InvoiceLineRepositoryPort, "findByInvoiceId">,
+    private readonly readLines: Pick<ReadInvoiceLinesUseCase, "execute">,
+  ) {}
+
+  async execute(organizationId: OrganizationId, invoiceId: string): Promise<PendingLinesOutcome> {
+    const current = await this.lines.findByInvoiceId(organizationId, invoiceId);
+    if (!current.length || !current.every((l) => QR_BASE_LINE.test(l.description))) {
+      await this.pending.clear(organizationId, invoiceId);
+      return "skipped";
+    }
+    try {
+      await this.readLines.execute(organizationId, invoiceId, "sistema");
+      await this.pending.clear(organizationId, invoiceId);
+      return "read";
+    } catch (e) {
+      if (e instanceof AiBudgetExceededError) return "later";
+      await this.pending.clear(organizationId, invoiceId);
+      return e instanceof CannotReadLinesError || e instanceof InvoiceNotFoundError ? "skipped" : "failed";
+    }
   }
 }

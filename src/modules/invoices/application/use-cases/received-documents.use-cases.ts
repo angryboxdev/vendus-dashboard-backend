@@ -36,6 +36,8 @@ export interface ReceivedDocumentDTO {
   receivedAt: string;
   /** A ler desde (ISO), para o ecrã avisar quando demora mais do que o habitual. */
   readingSince: string | null;
+  /** Lida pelo QR e já em «Por rever»; as linhas ainda se estão a ler em segundo plano (2026-12-06). */
+  linesPending?: boolean;
 }
 
 export function toReceivedDocumentDTO(d: ReceivedDocument): ReceivedDocumentDTO {
@@ -139,7 +141,15 @@ export class ProcessReceivedDocumentsUseCase {
     private readonly importer: ImportInvoiceFromEmailPort,
     private readonly autoConfirm?: AutoConfirmDeps,
     private readonly log: (msg: string) => void = () => undefined,
-    private readonly opts: { timeoutMs?: number; concurrency?: number; timings?: ReadAttemptLogPort; clock?: () => number } = {},
+    private readonly opts: {
+      timeoutMs?: number;
+      concurrency?: number;
+      timings?: ReadAttemptLogPort;
+      clock?: () => number;
+      /** «Linhas por ler» (2026-12-06): lidas no fim de cada ronda, depois de as faturas já estarem em «Por rever». */
+      pendingLines?: { list(organizationId: OrganizationId, limit: number): Promise<string[]>; read(organizationId: OrganizationId, invoiceId: string): Promise<string> };
+      pendingLinesTimeoutMs?: number;
+    } = {},
   ) {}
 
   /** Regista a tentativa (duração, como foi lida, resultado). Nunca faz falhar a leitura. */
@@ -173,7 +183,33 @@ export class ProcessReceivedDocumentsUseCase {
       }
     };
     await Promise.all(Array.from({ length: Math.max(1, this.opts.concurrency ?? READ_CONCURRENCY) }, worker));
+    await this.readPendingLines(organizationId);
     return { processed };
+  }
+
+  /** Documentos lidos só pelo QR à espera das linhas: a confirmação automática fica para depois delas. */
+  private readonly awaitingLines = new Map<string, ReceivedDocument>();
+
+  /**
+   * Linhas por ler (as desta ronda e as que ficaram, ex.: faturas por email): uma de cada vez, com limite de
+   * tempo. Nunca faz falhar a ronda; o que não se ler fica com as bases do QR e «Ler linhas» à mão.
+   */
+  private async readPendingLines(organizationId: OrganizationId): Promise<void> {
+    const p = this.opts.pendingLines;
+    if (!p) return;
+    const ids = await p.list(organizationId, 20).catch((e) => (this.log(`[received-documents] linhas por ler: ${String(e)}`), [] as string[]));
+    for (const invoiceId of ids) {
+      const outcome = await withTimeout(p.read(organizationId, invoiceId), this.opts.pendingLinesTimeoutMs ?? READ_TIMEOUT_MS).catch((e) => {
+        this.log(`[received-documents] linhas de ${invoiceId}: ${e instanceof Error ? e.message : String(e)}`);
+        return "failed";
+      });
+      if (outcome === "later") continue;
+      const doc = this.awaitingLines.get(invoiceId);
+      this.awaitingLines.delete(invoiceId);
+      if (!doc) continue;
+      const auto = await withTimeout(this.tryAutoConfirm(organizationId, invoiceId), 30_000).catch(() => ({ confirmed: false, note: null }));
+      if (auto.confirmed || auto.note) await this.repo.update(organizationId, doc.id, { status: "ready", autoConfirmed: auto.confirmed, errorMessage: auto.note }).catch(() => undefined);
+    }
   }
 
   private async processOne(organizationId: OrganizationId, doc: ReceivedDocument, now: Date): Promise<void> {
@@ -211,6 +247,12 @@ export class ProcessReceivedDocumentsUseCase {
       // O tempo da leitura (sem a confirmação automática, que é à parte).
       await this.logAttempt(organizationId, doc, startedAt, "ready", r.reading);
       const invoiceId = r.invoiceIds[0] ?? null;
+      if (invoiceId && r.linesPending) {
+        // Já em «Por rever» (lida pelo QR); as linhas e a confirmação automática vêm no fim da ronda.
+        if (r.invoiceIds.length === 1) this.awaitingLines.set(invoiceId, doc);
+        await this.done(organizationId, doc, { status: "ready", invoiceId, autoConfirmed: false, errorCode: null, errorMessage: null });
+        return;
+      }
       const auto = invoiceId && r.invoiceIds.length === 1
         ? await withTimeout(this.tryAutoConfirm(organizationId, invoiceId), 30_000).catch(() => ({ confirmed: false, note: "Não foi confirmada sozinha (demorou demasiado)." }))
         : { confirmed: false, note: null };
@@ -264,11 +306,22 @@ export interface ReceivedDocumentsView {
 
 /** A fila para o ecrã: os 50 mais recentes e contagens. */
 export class ListReceivedDocumentsUseCase {
-  constructor(private readonly repo: Pick<ReceivedDocumentRepositoryPort, "listRecent">) {}
+  constructor(
+    private readonly repo: Pick<ReceivedDocumentRepositoryPort, "listRecent">,
+    /** Faturas com linhas por ler: o ecrã continua a acompanhar até chegarem. */
+    private readonly linesPending?: { listPending(organizationId: OrganizationId, limit: number): Promise<string[]> } | null,
+  ) {}
 
   async execute(organizationId: OrganizationId): Promise<ReceivedDocumentsView> {
-    const recent = await this.repo.listRecent(organizationId, 50);
-    const dtos = recent.map(toReceivedDocumentDTO);
+    const [recent, pendingIds] = await Promise.all([
+      this.repo.listRecent(organizationId, 50),
+      this.linesPending ? this.linesPending.listPending(organizationId, 100).catch(() => [] as string[]) : Promise.resolve([] as string[]),
+    ]);
+    const pending = new Set(pendingIds);
+    const dtos = recent.map((d) => {
+      const dto = toReceivedDocumentDTO(d);
+      return d.status === "ready" && d.invoiceId && pending.has(d.invoiceId) ? { ...dto, linesPending: true } : dto;
+    });
     return {
       recent: dtos,
       counts: {

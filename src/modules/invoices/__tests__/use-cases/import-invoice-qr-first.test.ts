@@ -20,7 +20,7 @@ const WITH_QR: PdfContent = { pages: [], qrCodes: [{ page: 1, text: QR }] };
 const NO_QR: PdfContent = { pages: [], qrCodes: [] };
 const KNOWN: SupplierSummary = { id: "sup-1", name: "Telecom Exemplo", nif: "599999993", defaultCostCenterGroupId: null, defaultCostCenterCategoryId: "cat-tel", defaultFinancialType: null };
 
-function setup(opts: { content: PdfContent; suppliers?: SupplierSummary[]; linesNeeded?: boolean }) {
+function setup(opts: { content: PdfContent; suppliers?: SupplierSummary[]; linesNeeded?: boolean; pending?: string[] }) {
   const ai = new FakeAiExtractionPort();
   ai.setResult({ supplierName: "Telecom Exemplo", supplierNif: "599999993", totalWithVat: 12300, confidence: 0.9, lines: [{ description: "Mensalidade", quantity: 1, unitPriceWithoutVat: 10000, vatRate: 23, vatAmount: 2300, totalWithoutVat: 10000, totalWithVat: 12300 }] });
   let aiCalls = 0;
@@ -42,6 +42,9 @@ function setup(opts: { content: PdfContent; suppliers?: SupplierSummary[]; lines
     readingWrite: { save: async (_o, _id, d) => void sources.push(d.source) },
     classifyLines: null,
     linesNeeded: async () => opts.linesNeeded ?? false,
+    ...(opts.pending && {
+      linesPending: { mark: async (_o, id) => void opts.pending!.push(id), clear: async () => undefined, listPending: async () => [] },
+    }),
   };
   const uc = new ImportInvoiceUseCase(new FakeInvoiceRepository(), new FakeDocumentStoragePort(), ai, lookup, hints, identity, new FakeFiscalIdentityPort(), smart);
   const run = (extra: { qrFirst?: boolean; allowAiWithoutQr?: boolean } = {}) => uc.execute({ organizationId: ORG, fileBuffer: Buffer.from(`pdf-${Math.random()}`), filename: "f.pdf", mimeType: "application/pdf", ...extra });
@@ -105,5 +108,33 @@ describe("«O QR da AT manda»: falhar a ler o PDF", () => {
     await expect(run).rejects.toThrow("Não foi possível ler o PDF");
     await expect(run).rejects.not.toBeInstanceOf(MissingFiscalQrError);
     expect(aiCalls).toBe(0);
+  });
+});
+
+describe("«Linhas por ler» em segundo plano (2026-12-06)", () => {
+  it("linhas fazem falta + fornecedor conhecido → entra já pelo QR (sem IA) e fica marcada para ler depois", async () => {
+    const pending: string[] = [];
+    const s = setup({ content: WITH_QR, linesNeeded: true, pending });
+    const r = await s.run({ qrFirst: true });
+    expect(s.aiCalls()).toBe(0);
+    expect(r.linesPending).toBe(true);
+    expect(pending).toEqual([r.invoice.id]);
+    expect(r.invoice).toMatchObject({ invoiceNumber: "FT 2026/77", totalWithVat: 12300 });
+  });
+
+  it("linhas não fazem falta → só QR, sem marca", async () => {
+    const pending: string[] = [];
+    const s = setup({ content: WITH_QR, linesNeeded: false, pending });
+    const r = await s.run({ qrFirst: true });
+    expect(r.linesPending).toBeUndefined();
+    expect(pending).toEqual([]);
+  });
+
+  it("fornecedor novo → a IA lê na hora (para aprender o fornecedor), sem marca", async () => {
+    const pending: string[] = [];
+    const s = setup({ content: WITH_QR, suppliers: [], pending });
+    await s.run({ qrFirst: true });
+    expect(s.aiCalls()).toBe(1);
+    expect(pending).toEqual([]);
   });
 });

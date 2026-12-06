@@ -1,6 +1,6 @@
-import { ReadInvoiceLinesUseCase } from "../../application/use-cases/read-invoice-lines.use-case.js";
+import { ReadInvoiceLinesUseCase, ReadPendingLinesUseCase } from "../../application/use-cases/read-invoice-lines.use-case.js";
 import { Invoice } from "../../domain/entities/invoice.js";
-import { CannotReadLinesError } from "../../domain/errors.js";
+import { AiBudgetExceededError, CannotReadLinesError } from "../../domain/errors.js";
 import { mintOrganizationId } from "../../../../kernel/organization-id.js";
 import { FakeAiExtractionPort } from "../fakes/fake-ai-extraction.port.js";
 import { FakeDocumentStoragePort } from "../fakes/fake-document-storage.port.js";
@@ -96,5 +96,48 @@ describe("«Ler linhas» sugere a categoria como a importação (2026-12-06)", (
     expect(lines[0]!.reading).toMatchObject({ order: 0, classificationSource: "history" });
     expect(lines[1]!.costCenterCategoryId).toBeNull();
     expect(lines.map((l) => l.reading!.order)).toEqual(lines.map((_, i) => i));
+  });
+});
+
+describe("ReadPendingLinesUseCase — linhas por ler em segundo plano (2026-12-06)", () => {
+  function pendingSetup(descriptions: string[], read: () => Promise<unknown>) {
+    const cleared: string[] = [];
+    const reads: string[] = [];
+    const uc = new ReadPendingLinesUseCase(
+      { mark: async () => undefined, clear: async (_o, id) => void cleared.push(id), listPending: async () => [] },
+      { findByInvoiceId: async () => descriptions.map((description) => ({ description })) as never },
+      { execute: async (_o, id) => (reads.push(id), read()) as never },
+    );
+    return { uc, cleared, reads };
+  }
+
+  it("linhas ainda do QR → lê e tira a marca", async () => {
+    const s = pendingSetup(["Base 23% (QR fiscal)", "Base 6% (QR fiscal)"], async () => ({}));
+    expect(await s.uc.execute(ORG, "inv", )).toBe("read");
+    expect(s.reads).toEqual(["inv"]);
+    expect(s.cleared).toEqual(["inv"]);
+  });
+
+  it("o utilizador já mexeu nas linhas → não lê, tira a marca", async () => {
+    const s = pendingSetup(["Base 23% (QR fiscal)", "Linha escrita à mão"], async () => ({}));
+    expect(await s.uc.execute(ORG, "inv")).toBe("skipped");
+    expect(s.reads).toEqual([]);
+    expect(s.cleared).toEqual(["inv"]);
+  });
+
+  it("orçamento da IA esgotado → fica para depois (marca mantém-se)", async () => {
+    const s = pendingSetup(["Base 23% (QR fiscal)"], async () => {
+      throw new AiBudgetExceededError(300);
+    });
+    expect(await s.uc.execute(ORG, "inv")).toBe("later");
+    expect(s.cleared).toEqual([]);
+  });
+
+  it("outra falha → uma só tentativa (tira a marca; fica «Ler linhas» à mão)", async () => {
+    const s = pendingSetup(["Base 23% (QR fiscal)"], async () => {
+      throw new Error("IA em baixo");
+    });
+    expect(await s.uc.execute(ORG, "inv")).toBe("failed");
+    expect(s.cleared).toEqual(["inv"]);
   });
 });

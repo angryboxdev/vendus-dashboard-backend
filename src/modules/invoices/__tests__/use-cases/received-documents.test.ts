@@ -290,3 +290,59 @@ describe("fila e «o QR da AT manda» (decisão B, 2026-12-05)", () => {
     await expect(new ReadReceivedDocumentWithAiUseCase(repo).execute(ORG, "q-2")).rejects.toBeInstanceOf(ReceivedDocumentNotRetryableError);
   });
 });
+
+describe("fila: «linhas por ler» em segundo plano (2026-12-06)", () => {
+  it("a fatura fica logo pronta; as linhas leem-se no fim da ronda e só depois se tenta confirmar sozinha", async () => {
+    const invoiceRepo = new FakeInvoiceRepository();
+    const inv = Invoice.reconstitute({
+      ...(Invoice.create({ supplierName: "Makro", invoiceNumber: "FAC 1", invoiceDate: new Date("2026-11-20"), subtotalWithoutVat: 1_000, totalVat: 60, totalWithVat: 1_060, costCenterCategoryId: "cat" }) as unknown as { toProps(): object })["toProps"](),
+      supplierId: "sup-1",
+      status: "draft_ai",
+      readingSource: "deterministic",
+      fiscalQrFields: { A: "599999993" },
+    } as never);
+    await invoiceRepo.save(ORG, inv);
+    const events: string[] = [];
+    const pending = new Set([inv.id]);
+    const auto: AutoConfirmDeps = {
+      settings: { get: async () => ({ ...DEFAULT_INVOICE_SETTINGS, autoConfirmWithQr: true }) },
+      invoiceRepo,
+      lineRepo: new FakeInvoiceLineRepository(),
+      confirm: { execute: async () => (events.push("confirmar"), {} as never) },
+    };
+    const repo = new FakeReceivedDocumentRepository();
+    const files = new FakeReceivedDocumentFiles();
+    const importer = new FakeImporter();
+    importer.next = [{ outcome: "imported", invoiceIds: [inv.id], linesPending: true }];
+    const statusAtRead: string[] = [];
+    const process = new ProcessReceivedDocumentsUseCase(repo, files, importer, auto, () => undefined, {
+      pendingLines: {
+        list: async () => [...pending],
+        read: async (_o, id) => {
+          statusAtRead.push([...repo.rows.values()][0]!.status);
+          events.push(`ler ${id}`);
+          pending.delete(id);
+          return "read";
+        },
+      },
+    });
+    await new SubmitReceivedDocumentsUseCase(repo, files, () => `doc-${++seq}`).execute(ORG, [{ ...PDF, filename: "makro.pdf" }], "upload", "x");
+    await process.execute({ organizationId: ORG, now: NOW });
+    expect(statusAtRead).toEqual(["ready"]);
+    expect(events[0]).toBe(`ler ${inv.id}`);
+    expect(events.slice(1).every((e) => e === "confirmar")).toBe(true);
+  });
+
+  it("a lista indica as faturas com linhas ainda por ler (o ecrã continua a acompanhar)", async () => {
+    const repo = new FakeReceivedDocumentRepository();
+    const files = new FakeReceivedDocumentFiles();
+    const importer = new FakeImporter();
+    importer.next = [{ outcome: "imported", invoiceIds: ["inv-9"], linesPending: true }];
+    await new SubmitReceivedDocumentsUseCase(repo, files, () => `doc-${++seq}`).execute(ORG, [{ ...PDF, filename: "makro.pdf" }], "upload", "x");
+    await new ProcessReceivedDocumentsUseCase(repo, files, importer).execute({ organizationId: ORG, now: NOW });
+    const view = await new ListReceivedDocumentsUseCase(repo, { listPending: async () => ["inv-9"] }).execute(ORG);
+    expect(view.recent[0]).toMatchObject({ status: "ready", invoiceId: "inv-9", linesPending: true });
+    const none = await new ListReceivedDocumentsUseCase(repo, { listPending: async () => [] }).execute(ORG);
+    expect(none.recent[0]!.linesPending).toBeUndefined();
+  });
+});

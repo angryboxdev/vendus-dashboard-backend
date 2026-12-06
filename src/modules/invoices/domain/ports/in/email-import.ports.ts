@@ -22,7 +22,7 @@ export interface ImportInvoiceFromEmailCommand {
 
 export type ImportInvoiceFromEmailResult =
   /** Rascunho novo (ou rascunhos, num documento de pagamento com várias faturas). */
-  | { outcome: "imported"; invoiceIds: string[]; reading?: { source: "deterministic" | "ai"; aiCalls: number } }
+  | { outcome: "imported"; invoiceIds: string[]; reading?: { source: "deterministic" | "ai"; aiCalls: number }; linesPending?: boolean }
   /** Já existia (mesmo ficheiro, mesma identidade fiscal, ou já no Stock): nada é criado. */
   | { outcome: "duplicate"; invoiceId: string | null; message: string }
   /** Não é para importar (documento de cobrança AT/SS, não é fatura, sem linhas para o Stock). */
