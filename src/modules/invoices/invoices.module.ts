@@ -76,6 +76,7 @@ import { SupabaseReceivedDocumentRepository } from "./adapters/out/supabase-rece
 import { SupabaseReadAttemptLogAdapter } from "./adapters/out/supabase-read-attempt-log.adapter.js";
 import { SupabaseReceivedDocumentFileAdapter } from "./adapters/out/supabase-received-document-file.adapter.js";
 import { ReadInvoiceLinesUseCase } from "./application/use-cases/read-invoice-lines.use-case.js";
+import { LineCategorySuggester } from "./application/use-cases/shared-line-categories.js";
 import { ListReceivedDocumentsUseCase, ProcessReceivedDocumentsUseCase, ReadReceivedDocumentWithAiUseCase, RetryReceivedDocumentUseCase, SubmitReceivedDocumentsUseCase } from "./application/use-cases/received-documents.use-cases.js";
 import { SupabaseInvoiceSettingsRepository } from "./adapters/out/supabase-invoice-settings.repository.js";
 import { GetInvoiceHistoryUseCase, GetInvoiceSettingsUseCase, UpdateInvoiceSettingsUseCase } from "./application/use-cases/invoice-history-settings.use-cases.js";
@@ -203,20 +204,23 @@ export function createInvoicesModule(
 
   // Leitor inteligente (E3): QR + texto do PDF antes da IA; categoria sugerida por linha
   // (IA só no que as regras não resolvem; INVOICE_LINE_AI=off desliga essa parte).
+  // Categoria sugerida por linha: a mesma na importação e em «Ler linhas».
+  const classifyLines = new ClassifyInvoiceLinesUseCase(
+    new SupabaseCategoryCatalogAdapter(createScopedQuery),
+    new SupabaseConfirmedLineHistoryAdapter(createScopedQuery),
+    process.env.INVOICE_LINE_AI === "off" ? null : new OpenAiLineCategoryAdapter(openaiApiKey, process.env.OPENAI_MODEL_TEXT ?? "gpt-4o-mini"),
+    aiBudget,
+  );
+  const recurrenceCategoryHint = new SupabaseRecurrenceCategoryHintAdapter(createScopedQuery);
   const importInvoice = new ImportInvoiceUseCase(invoiceRepo, storage, aiExtraction, supplierLookup, supplierHint, organizationIdentityRead, fiscal, {
     pdf: pdfReader,
     // Layouts específicos primeiro; o genérico serve qualquer fatura com QR fiscal (só se reconciliar).
     // Linhas com código de IVA no fim (ex.: documento de pagamento das águas, 2 faturas fiscais) antes do genérico.
     layouts: [new MakroLayout(), new TaxCodeLinesLayout(), new RateLinesLayout(), new GenericQrLayout()],
     readingWrite: new SupabaseInvoiceReadingWriteAdapter(createScopedQuery),
-    classifyLines: new ClassifyInvoiceLinesUseCase(
-      new SupabaseCategoryCatalogAdapter(createScopedQuery),
-      new SupabaseConfirmedLineHistoryAdapter(createScopedQuery),
-      process.env.INVOICE_LINE_AI === "off" ? null : new OpenAiLineCategoryAdapter(openaiApiKey, process.env.OPENAI_MODEL_TEXT ?? "gpt-4o-mini"),
-      aiBudget,
-    ),
+    classifyLines,
     aiBudget,
-    recurrenceCategoryHint: new SupabaseRecurrenceCategoryHintAdapter(createScopedQuery),
+    recurrenceCategoryHint,
     // «O QR da AT manda»: as linhas só fazem falta aos fornecedores que vão ao Stock (decisão A, 2026-12-05).
     linesNeeded: async (org, supplier) =>
       (await stockRouting.suggest(org, { supplierId: supplier.id, locationId: supplier.defaultLocationId ?? null, categoryIds: supplier.defaultCostCenterCategoryId ? [supplier.defaultCostCenterCategoryId] : [] })).send === true,
@@ -270,10 +274,15 @@ export function createInvoicesModule(
     }
   };
   const router = createInvoiceRouter({
-    readInvoiceLines: new ReadInvoiceLinesUseCase(invoiceRepo, storage, aiExtraction, saveInvoiceDraft, aiBudget, {
-      pdf: pdfReader,
-      layouts: [new MakroLayout(), new TaxCodeLinesLayout(), new RateLinesLayout(), new GenericQrLayout()],
-    }),
+    readInvoiceLines: new ReadInvoiceLinesUseCase(
+      invoiceRepo,
+      storage,
+      aiExtraction,
+      saveInvoiceDraft,
+      aiBudget,
+      { pdf: pdfReader, layouts: [new MakroLayout(), new TaxCodeLinesLayout(), new RateLinesLayout(), new GenericQrLayout()] },
+      { suggester: new LineCategorySuggester(classifyLines, recurrenceCategoryHint), suppliers: supplierLookup },
+    ),
     receivedDocuments: {
       submit: new SubmitReceivedDocumentsUseCase(receivedRepo, receivedFiles, () => randomUUID()),
       list: new ListReceivedDocumentsUseCase(receivedRepo),

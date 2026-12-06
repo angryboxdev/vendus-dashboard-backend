@@ -68,3 +68,33 @@ describe("«Ler linhas» primeiro pelo modelo do fornecedor (2026-12-05)", () =>
     expect(saved[0]!.lines.length).toBe(r.linesRead);
   });
 });
+
+describe("«Ler linhas» sugere a categoria como a importação (2026-12-06)", () => {
+  it("cada linha lida leva a categoria sugerida, a origem e os dados de leitura", async () => {
+    const { syntheticMakro } = await import("../domain/reading/synthetic-makro.js");
+    const { MakroLayout } = await import("../../domain/services/reading/makro-layout.js");
+    const inv = Invoice.reconstitute({ ...(draft("draft_ai") as unknown as { toProps(): object })["toProps"](), supplierId: "sup-makro" } as never);
+    const repo = new FakeInvoiceRepository();
+    await repo.save(ORG, inv);
+    const storage = new FakeDocumentStoragePort();
+    storage.contents.set(URL_PDF, Buffer.from("%PDF"));
+    const saved: Array<{ lines: Array<{ costCenterCategoryId: string | null; reading: { order: number; classificationSource: string | null } | null }> }> = [];
+    const pdf = { read: async () => syntheticMakro(), readBarcode: async () => ({ status: "absent" as const }), extractLogo: async () => null };
+    const seen: Array<{ supplierId: string | null; lines: number }> = [];
+    const suggester = {
+      suggest: async (_org: unknown, supplier: { id: string } | null, extraction: { lines: unknown[] }) => {
+        seen.push({ supplierId: supplier?.id ?? null, lines: extraction.lines.length });
+        return extraction.lines.map((_, index) => ({ index, categoryId: index === 0 ? "cat-ingredientes" : null, source: index === 0 ? "history" : null, evidence: "teste", conflict: false }));
+      },
+    };
+    const suppliers = { findById: async (_o: unknown, id: string) => ({ id, name: "Makro", nif: null, defaultCostCenterGroupId: null, defaultCostCenterCategoryId: null, defaultFinancialType: null }) };
+    const uc = new ReadInvoiceLinesUseCase(repo, storage, new FakeAiExtractionPort(), { execute: async (c: never) => void saved.push(c) } as never, null, { pdf, layouts: [new MakroLayout()] }, { suggester: suggester as never, suppliers });
+    await uc.execute(ORG, inv.id, "x");
+    expect(seen[0]).toMatchObject({ supplierId: "sup-makro" });
+    const lines = saved[0]!.lines;
+    expect(lines[0]!.costCenterCategoryId).toBe("cat-ingredientes");
+    expect(lines[0]!.reading).toMatchObject({ order: 0, classificationSource: "history" });
+    expect(lines[1]!.costCenterCategoryId).toBeNull();
+    expect(lines.map((l) => l.reading!.order)).toEqual(lines.map((_, i) => i));
+  });
+});
