@@ -573,6 +573,14 @@ apenas faz o código passar a escrever/ler através do `ScopedQuery` e a aceitar
 - Tabela `invoice_settings`: uma linha por empresa, com RLS por organização (registada em `table-registry.ts`).
 - Só aditiva. Rollback em `docs/migrations/rollback/20261228100000_invoices_history_settings.sql`.
 
+### `20261231130000_invoice_lines_position`
+`invoice_lines.position`: a ordem da linha na fatura, a do documento.
+- Porquê: as linhas de uma fatura são gravadas todas de uma vez, no mesmo milissegundo, por isso ordenar por `created_at` (com desempate pelo `id` aleatório) baralhava-as.
+- `saveAll` numera pela ordem do array (0, 1, 2…). Uma linha acrescentada a uma fatura que já tem linhas recebe `max + 1`. Se as linhas existentes não têm posição (faturas antigas), a nova também fica sem posição e o `created_at` põe-na no fim.
+- A leitura ordena por `position` (nulos no fim), depois `created_at`, depois `id`.
+- Linhas antigas: as lidas pelo leitor determinístico (ex.: Makro) recuperam a posição de `reading_meta.order` na migração. As outras (lidas pela IA ou à mão) ficam a null, porque a ordem original não é recuperável.
+- Só aditiva. Rollback em `docs/migrations/rollback/`.
+
 ### `20261231120000_invoice_received_documents_force_ai`
 `invoice_received_documents.force_ai`: ler pela IA mesmo sem QR («É fatura — ler com IA»). Só aditiva. Rollback em `docs/migrations/rollback/`.
 
