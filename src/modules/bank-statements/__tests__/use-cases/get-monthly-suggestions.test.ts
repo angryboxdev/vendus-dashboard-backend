@@ -70,6 +70,21 @@ describe("GetMonthlySuggestionsUseCase", () => {
     useCase = new GetMonthlySuggestionsUseCase(movementRepo, findCandidates);
   });
 
+  it("atribui pelos melhores pares primeiro: a fatura que vence no dia vai para o débito desse dia, mesmo que outro débito venha antes", async () => {
+    const early = makeMovement({ bookingDate: new Date("2026-08-05T00:00:00.000Z"), description: "DD NOS COMUNICACOES", amount: 4_949 });
+    const onDue = makeMovement({ bookingDate: new Date("2026-08-19T00:00:00.000Z"), description: "DD NOS COMUNICACOES", amount: 4_949 });
+    await movementRepo.saveBulk(organizationId, [early, onDue]);
+    invoiceRead.setcandidates(organizationId, [
+      makeInvoiceCandidate({ id: "inv-aug", supplierName: "NOS SA", totalWithVat: 4_949, invoiceDate: "2026-08-01", dueDate: "2026-08-19" }),
+      makeInvoiceCandidate({ id: "inv-jul", supplierName: "NOS SA", totalWithVat: 4_949, invoiceDate: "2026-07-01", dueDate: "2026-07-19" }),
+    ]);
+
+    const result = await useCase.execute({ organizationId, bankAccountId: ACCOUNT_ID, year: 2026, month: 8 });
+    const byMovement = new Map(result.entityMatches.map((m) => [m.movementId, m.entityId]));
+    expect(byMovement.get(onDue.id)).toBe("inv-aug");
+    expect(byMovement.get(early.id)).toBe("inv-jul");
+  });
+
   it("devolve listas vazias quando não há movimentos pendentes no mês", async () => {
     const result = await useCase.execute({ organizationId, bankAccountId: ACCOUNT_ID, year: 2026, month: 8 });
     expect(result.entityMatches).toHaveLength(0);

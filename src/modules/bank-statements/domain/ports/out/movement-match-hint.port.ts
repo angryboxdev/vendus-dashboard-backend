@@ -17,7 +17,8 @@ export interface MovementMatchHintPort {
   /**
    * Procura o supplierId associado a esta descrição normalizada.
    * Devolve null se nunca foi confirmada uma reconciliação com esta descrição.
-   * Quando existem múltiplas associações, devolve a de maior use_count.
+   * Quando existem múltiplas associações, devolve a de maior use_count só se for mais do dobro da
+   * segunda; senão null (a descrição não identifica um fornecedor).
    */
   findSupplierByDescription(organizationId: OrganizationId, normalizedDesc: string): Promise<string | null>;
 

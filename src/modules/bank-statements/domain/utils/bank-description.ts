@@ -124,3 +124,22 @@ export function supplierNameMatchesDescription(supplierName: string, normalizedD
     .filter((w) => w.length > 3);
   return words.some((w) => normalizedDescription.includes(w));
 }
+
+/** Palavras de envelope que sobram na descrição normalizada e não identificam ninguém. */
+const GENERIC_KEY_WORDS = new Set([
+  "trf", "pagserv", "mdb", "compra", "compras", "duc", "prt", "eur", "www", "com", "ifthenpay", "multibanco",
+  "mbway", "instituto", "nacional", "gestao", "servicos", "pagamentos", "lda", "unip",
+]);
+
+/**
+ * Descrição normalizada que não serve para aprender um fornecedor: sem dígitos e sem as palavras de
+ * envelope sobram menos de 4 letras («duc», «pagserv instituto nacional»). Medido 2026-12-06: «duc»
+ * tinha aprendido dois fornecedores diferentes (Goldenergy e Tesouro).
+ */
+export function isGenericDescriptionKey(normalizedDesc: string): boolean {
+  const rest = normalizedDesc
+    .split(" ")
+    .filter((t) => t && !/\d/.test(t) && !GENERIC_KEY_WORDS.has(t))
+    .join("");
+  return rest.length < 4;
+}

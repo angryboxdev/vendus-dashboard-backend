@@ -1,10 +1,11 @@
 import { normalizeBankDescription } from "../../domain/utils/bank-description.js";
-import { AMOUNT_MATCH_TOLERANCE_CENTS, isStrongSuggestion, scoreCandidate, type CandidateScore } from "../../domain/services/candidate-scoring.service.js";
+import { AMOUNT_MATCH_TOLERANCE_CENTS, compareCandidates, isStrongSuggestion, scoreCandidate, type CandidateScore } from "../../domain/services/candidate-scoring.service.js";
 import type { OccurrenceMatchCandidate, OccurrenceMatchReadPort } from "../../domain/ports/out/occurrence-match-read.port.js";
 import type { BankMovement } from "../../domain/entities/bank-movement.js";
 import type { BankMovementRepositoryPort } from "../../domain/ports/out/bank-movement-repository.port.js";
 import type {
   FindMovementCandidatesPort,
+  MovementCandidate,
   GetMonthlySuggestionsPort,
   GetMonthlySuggestionsQuery,
   MonthlyEntityMatchSuggestion,
@@ -81,6 +82,7 @@ function bestOccurrence(
       candidateAmount: o.effectiveAmountCents,
       candidateOpenBalance: o.effectiveAmountCents,
       candidateDates: [o.dueDate],
+      dueDate: o.dueDate,
       candidateSupplierId: o.supplierId,
       movementAmount: movement.amount,
       movementDate: movement.bookingDate,
@@ -90,9 +92,30 @@ function bestOccurrence(
     const byPayee = scoreCandidate({ ...base, candidateName: o.supplierName });
     const score = byPayee.nameMatched ? byPayee : scoreCandidate({ ...base, candidateName: o.recurrenceName });
     if (!isStrongSuggestion(score)) continue;
-    if (!best || score.confidence > best.score.confidence) best = { occurrence: o, score };
+    if (!best || compareCandidates(score, best.score) < 0) best = { occurrence: o, score };
   }
   return best;
+}
+
+/**
+ * Cada fatura/conta a um só movimento, pelos MELHORES pares primeiro (não pela ordem dos dias): com
+ * duas faturas NOS iguais e dois débitos, a do vencimento 19/07 vai para o débito de 19/07 mesmo
+ * que o débito de 20/06 apareça antes na lista. Um movimento cujo melhor par já foi tomado fica
+ * com o seguinte forte que sobrar.
+ */
+function assignEntities(movements: readonly BankMovement[], candidates: readonly MovementCandidate[][]): Map<string, MovementCandidate> {
+  const pairs = movements.flatMap((m, i) =>
+    candidates[i]!.filter(isStrongSuggestion).map((c) => ({ movementId: m.id, candidate: c })),
+  );
+  pairs.sort((a, b) => compareCandidates(a.candidate, b.candidate) || b.candidate.confidence - a.candidate.confidence);
+  const out = new Map<string, MovementCandidate>();
+  const taken = new Set<string>();
+  for (const p of pairs) {
+    if (out.has(p.movementId) || taken.has(p.candidate.entityId)) continue;
+    out.set(p.movementId, p.candidate);
+    taken.add(p.candidate.entityId);
+  }
+  return out;
 }
 
 export class GetMonthlySuggestionsUseCase implements GetMonthlySuggestionsPort {
@@ -140,14 +163,13 @@ export class GetMonthlySuggestionsUseCase implements GetMonthlySuggestionsPort {
     const entityMatches: MonthlyEntityMatchSuggestion[] = [];
     const occurrenceMatches: MonthlyOccurrenceMatchSuggestion[] = [];
     const repeatJustifications: RepeatJustificationSuggestion[] = [];
-    const claimedEntityIds = new Set<string>();
     const claimedOccurrenceIds = new Set<string>();
+    const assigned = assignEntities(pending, candidatesByMovement);
 
-    pending.forEach((movement, i) => {
-      // Só sugestões fortes: nome E valor a bater e confiança ≥ 90% (decisão do utilizador).
-      const best = candidatesByMovement[i]!.find((c) => isStrongSuggestion(c) && !claimedEntityIds.has(c.entityId));
+    pending.forEach((movement) => {
+      // Só sugestões fortes: nome E valor a bater e confiança ≥ 70% (decisão do utilizador).
+      const best = assigned.get(movement.id);
       if (best) {
-        claimedEntityIds.add(best.entityId);
         entityMatches.push({
           movementId: movement.id,
           entityType: best.entityType,
