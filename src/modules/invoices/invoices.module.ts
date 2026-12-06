@@ -75,7 +75,9 @@ import type { OrganizationId } from "../../kernel/organization-id.js";
 import { SupabaseReceivedDocumentRepository } from "./adapters/out/supabase-received-document.repository.js";
 import { SupabaseReadAttemptLogAdapter } from "./adapters/out/supabase-read-attempt-log.adapter.js";
 import { SupabaseReceivedDocumentFileAdapter } from "./adapters/out/supabase-received-document-file.adapter.js";
-import { ReadInvoiceLinesUseCase } from "./application/use-cases/read-invoice-lines.use-case.js";
+import { ReadInvoiceLinesUseCase, ReadPendingLinesUseCase } from "./application/use-cases/read-invoice-lines.use-case.js";
+import { SupabaseInvoiceLinesPendingAdapter } from "./adapters/out/supabase-invoice-lines-pending.adapter.js";
+import { supplierNeedsLines } from "./domain/services/reading/supplier-lines-policy.js";
 import { LineCategorySuggester } from "./application/use-cases/shared-line-categories.js";
 import { ListReceivedDocumentsUseCase, ProcessReceivedDocumentsUseCase, ReadReceivedDocumentWithAiUseCase, RetryReceivedDocumentUseCase, SubmitReceivedDocumentsUseCase } from "./application/use-cases/received-documents.use-cases.js";
 import { SupabaseInvoiceSettingsRepository } from "./adapters/out/supabase-invoice-settings.repository.js";
@@ -212,6 +214,16 @@ export function createInvoicesModule(
     aiBudget,
   );
   const recurrenceCategoryHint = new SupabaseRecurrenceCategoryHintAdapter(createScopedQuery);
+  const linesPending = new SupabaseInvoiceLinesPendingAdapter(createScopedQuery);
+  // Histórico do fornecedor: as categorias de cada fatura confirmada (das linhas, ou a da fatura sem linhas).
+  const supplierCategoryHistory = async (org: OrganizationId, supplierId: string) => {
+    const confirmed = (await invoiceRepo.findAll(org, { supplierId })).filter((i) => i.status === "pending" || i.status === "paid" || i.status === "overdue").slice(-50);
+    const lines = confirmed.length ? await lineRepo.findByInvoiceIds(org, confirmed.map((i) => i.id)) : [];
+    return confirmed.map((i) => {
+      const own = [...new Set(lines.filter((l) => l.invoiceId === i.id && l.costCenterCategoryId).map((l) => l.costCenterCategoryId!))];
+      return { categoryIds: own.length ? own : i.costCenterCategoryId ? [i.costCenterCategoryId] : [] };
+    });
+  };
   const importInvoice = new ImportInvoiceUseCase(invoiceRepo, storage, aiExtraction, supplierLookup, supplierHint, organizationIdentityRead, fiscal, {
     pdf: pdfReader,
     // Layouts específicos primeiro; o genérico serve qualquer fatura com QR fiscal (só se reconciliar).
@@ -221,9 +233,12 @@ export function createInvoicesModule(
     classifyLines,
     aiBudget,
     recurrenceCategoryHint,
-    // «O QR da AT manda»: as linhas só fazem falta aos fornecedores que vão ao Stock (decisão A, 2026-12-05).
+    // As linhas fazem falta aos fornecedores que vão ao Stock (decisão A, 2026-12-05) e, pelo histórico do
+    // fornecedor nesta empresa, aos novos e aos de categorias variadas (2026-12-06).
     linesNeeded: async (org, supplier) =>
-      (await stockRouting.suggest(org, { supplierId: supplier.id, locationId: supplier.defaultLocationId ?? null, categoryIds: supplier.defaultCostCenterCategoryId ? [supplier.defaultCostCenterCategoryId] : [] })).send === true,
+      (await stockRouting.suggest(org, { supplierId: supplier.id, locationId: supplier.defaultLocationId ?? null, categoryIds: supplier.defaultCostCenterCategoryId ? [supplier.defaultCostCenterCategoryId] : [] })).send === true ||
+      supplierNeedsLines(await supplierCategoryHistory(org, supplier.id)),
+    linesPending,
   });
   const saveInvoiceDraft = new SaveInvoiceDraftUseCase(invoiceRepo, lineRepo, amountsWrite, categoryReader, allocationRepo, audit, stockLines);
 
@@ -240,6 +255,16 @@ export function createInvoicesModule(
   const importInvoiceFromEmail = new ImportInvoiceFromEmailUseCase(importInvoiceKeepingLines, invoiceRepo, readPaymentDocument, importInvoiceForStock);
 
   // Fase 3 (B1): fila de documentos recebidos — lida em segundo plano (depois do upload e pelo cron).
+  const readInvoiceLines = new ReadInvoiceLinesUseCase(
+    invoiceRepo,
+    storage,
+    aiExtraction,
+    saveInvoiceDraft,
+    aiBudget,
+    { pdf: pdfReader, layouts: [new MakroLayout(), new TaxCodeLinesLayout(), new RateLinesLayout(), new GenericQrLayout()] },
+    { suggester: new LineCategorySuggester(classifyLines, recurrenceCategoryHint), suppliers: supplierLookup },
+  );
+  const readPendingLines = new ReadPendingLinesUseCase(linesPending, lineRepo, readInvoiceLines);
   const receivedRepo = new SupabaseReceivedDocumentRepository(createScopedQuery);
   const receivedFiles = new SupabaseReceivedDocumentFileAdapter();
   const processReceived = new ProcessReceivedDocumentsUseCase(
@@ -248,7 +273,10 @@ export function createInvoicesModule(
     importInvoiceFromEmail,
     { settings: invoiceSettings, invoiceRepo, lineRepo, confirm: confirmImportedInvoice },
     (m) => console.error(m),
-    { timings: new SupabaseReadAttemptLogAdapter(createScopedQuery) },
+    {
+      timings: new SupabaseReadAttemptLogAdapter(createScopedQuery),
+      pendingLines: { list: (org, limit) => linesPending.listPending(org, limit), read: (org, id) => readPendingLines.execute(org, id) },
+    },
   );
   // Uma leitura da fila de cada vez por empresa neste processo. O «cadeado» tem validade: se uma ronda
   // ficar presa mais de 5 min, a seguinte avança na mesma (cada documento é reservado na base de dados,
@@ -274,18 +302,10 @@ export function createInvoicesModule(
     }
   };
   const router = createInvoiceRouter({
-    readInvoiceLines: new ReadInvoiceLinesUseCase(
-      invoiceRepo,
-      storage,
-      aiExtraction,
-      saveInvoiceDraft,
-      aiBudget,
-      { pdf: pdfReader, layouts: [new MakroLayout(), new TaxCodeLinesLayout(), new RateLinesLayout(), new GenericQrLayout()] },
-      { suggester: new LineCategorySuggester(classifyLines, recurrenceCategoryHint), suppliers: supplierLookup },
-    ),
+    readInvoiceLines,
     receivedDocuments: {
       submit: new SubmitReceivedDocumentsUseCase(receivedRepo, receivedFiles, () => randomUUID()),
-      list: new ListReceivedDocumentsUseCase(receivedRepo),
+      list: new ListReceivedDocumentsUseCase(receivedRepo, linesPending),
       retry: new RetryReceivedDocumentUseCase(receivedRepo),
       readWithAi: new ReadReceivedDocumentWithAiUseCase(receivedRepo),
       processLater: (org) => void setImmediate(() => void processOrg(org)),

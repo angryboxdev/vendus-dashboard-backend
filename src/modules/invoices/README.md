@@ -484,7 +484,17 @@ conta da empresa, a confirmar pelo extrato).
   - Ficam emitente, número, data, tipo, bases, IVA por taxa e total; do texto do PDF, só o vencimento impresso.
   - As linhas são as bases por taxa.
   - O registo fica «deterministic» e sem chamadas à IA.
-- **As linhas só fazem falta aos fornecedores que vão ao Stock** (`linesNeeded` → `StockRoutingPort.suggest`). Para esses, e para os fornecedores novos (é preciso o nome), a IA lê como antes.
+- **Quando as linhas fazem falta** (`linesNeeded`, revisto a 2026-12-06): fornecedores que vão ao Stock (`StockRoutingPort.suggest`) **ou** que o histórico do fornecedor nesta empresa pede (`supplierNeedsLines` em `domain/services/reading/supplier-lines-policy.ts`).
+  - O histórico pede linhas a fornecedores com menos de 3 faturas confirmadas e aos que têm mais de uma categoria (faturas mistas, ou categoria que muda de fatura para fatura).
+  - Sempre a mesma categoria → não pede; fica a categoria aprendida, sem IA.
+  - Porquê: nos dados da Angry Box, 31 de 42 fornecedores tiveram sempre a mesma categoria; as faturas mistas (10%) concentram-se em grossistas. Nada de listas fixas: serve qualquer fornecedor de qualquer cliente.
+- **«Linhas por ler» em segundo plano** (2026-12-06, coluna `invoices.lines_pending`, porta `InvoiceLinesPendingPort`):
+  - Fornecedor conhecido cujas linhas fazem falta: entra **já pelo QR** (logo em «Por rever», sem IA) e fica marcado.
+  - No fim de cada ronda da fila (e no cron, que apanha também as faturas por email), `ReadPendingLinesUseCase` lê as linhas com o «Ler linhas», uma de cada vez e com limite de tempo.
+  - Só substitui linhas que ainda são as do QR; o que o utilizador já mexeu fica. Uma tentativa por fatura, exceto com o orçamento da IA esgotado (fica para depois).
+  - A confirmação automática dessas faturas só se tenta depois das linhas.
+  - `GET /api/invoices/inbox` marca `linesPending` nos documentos cujas linhas ainda se estão a ler: o ecrã continua a acompanhar e recarrega quando chegam.
+- **Fornecedor novo** (é preciso o nome e aprender): a IA lê na hora, como antes.
 - **«Ler linhas»:** `POST /api/invoices/:id/read-lines` (`ReadInvoiceLinesUseCase`) relê as linhas de um rascunho. Tenta **primeiro o modelo do fornecedor** (Makro e outros: sem IA, conferido ao cêntimo) e só sem modelo a IA. As linhas são conferidas com o QR guardado. Também corrige rascunhos antigos cuja leitura falhou (ex.: Nº 158, de outubro). As linhas lidas chegam **já com a categoria sugerida**, pela mesma peça da importação (`LineCategorySuggester` em `shared-line-categories.ts`: regras, histórico, IA, e depois a categoria do fornecedor ou da recorrência), e guardam os dados de leitura (`reading_meta`) e os valores do documento.
 - **PDF sem QR → `MissingFiscalQrError`** (código `no_qr`), sem IA: circulares, avisos, orçamentos.
   - Na fila fica «não é fatura», com o ficheiro guardado.
@@ -572,6 +582,9 @@ apenas faz o código passar a escrever/ler através do `ScopedQuery` e a aceitar
 - `invoice_audit_logs.action` passa a aceitar `payment`. A restrição só fica mais larga; os valores antigos continuam válidos.
 - Tabela `invoice_settings`: uma linha por empresa, com RLS por organização (registada em `table-registry.ts`).
 - Só aditiva. Rollback em `docs/migrations/rollback/20261228100000_invoices_history_settings.sql`.
+
+### `20261231140000_invoices_lines_pending`
+`invoices.lines_pending boolean default false` («linhas por ler» em segundo plano), com índice parcial `(org_id, created_at) where lines_pending`. Só aditiva. Rollback em `docs/migrations/rollback/`.
 
 ### `20261231130000_invoice_lines_position`
 `invoice_lines.position`: a ordem da linha na fatura, a do documento.

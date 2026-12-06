@@ -65,7 +65,7 @@ export class ImportInvoiceFromEmailUseCase implements ImportInvoiceFromEmailPort
       }
       const invoiceIds = [r.invoice.id, ...(r.siblings ?? []).filter((s) => !s.reused).map((s) => s.invoice.id)];
       if (markEmail) for (const id of invoiceIds) await this.invoiceRepo.setIntakeSource(organizationId, id, "email");
-      return { outcome: "imported", invoiceIds, ...(r.reading ? { reading: { source: r.reading.source, aiCalls: r.reading.aiCalls } } : {}) };
+      return { outcome: "imported", invoiceIds, ...(r.reading ? { reading: { source: r.reading.source, aiCalls: r.reading.aiCalls } } : {}), ...(r.linesPending && { linesPending: true }) };
     } catch (e) {
       if (e instanceof NotAFiscalInvoiceError) return { outcome: "rejected", code: "not_invoice", message: e.message };
       if (e instanceof MissingFiscalQrError) {

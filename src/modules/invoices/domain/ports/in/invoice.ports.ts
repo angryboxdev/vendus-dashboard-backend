@@ -204,6 +204,8 @@ export interface ImportReadingDTO {
 
 export interface InvoiceImportResultDTO {
   invoice: InvoiceDTO;
+  /** Entrou só pelo QR; as linhas leem-se depois, em segundo plano («linhas por ler», 2026-12-06). */
+  linesPending?: boolean;
   aiConfidence: number;
   validationIssues: string[];
   supplierMatch: SupplierMatchDTO | null;
