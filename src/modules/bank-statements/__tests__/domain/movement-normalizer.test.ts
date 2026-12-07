@@ -12,6 +12,8 @@ describe("normalizeMovement", () => {
     ["TRF. P/O UNICRE", "credit", "Venda restaurante cartão (Unicre)", "sales"],
     ["DEP NUM MTM12345", "credit", "Venda restaurante dinheiro (depósito em numerário)", "deposit"],
     ["TRF DE CLIENTE EXEMPLO LDA", "credit", "Transferência de Cliente Exemplo Lda", "transfer_in"],
+    // Extrato do cartão: a dívida do mês passa para a conta-empresa — contrapartida do «BUS PAGAMENTO CARTAO».
+    ["TRANSF P/CONTA EMPR", "credit", "Pagamento do cartão de crédito (dívida do mês)", "internal_transfer"],
     ["DEVOL PAG SERV ENT/REF 50470/000000123", "credit", "Devolução — Pag Serv Ent/Ref", "reversal"],
     ["OPDE DEVOL COM. PACOT PACOTE M EMPRESA", "credit", "Devolução de comissão bancária", "reversal"],
     ["REVER PT18100002 Generali Tra 70636451021", "credit", "Reversão de débito direto — Generali Tra", "reversal"],

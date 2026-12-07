@@ -100,6 +100,9 @@ function byRules(description: string, type: MovementType): NormalizedMovement {
     if (/^DEP(OSITO)?\b/.test(up)) {
       return { normalizedDescription: /\bNUM/.test(up) ? "Venda restaurante dinheiro (depósito em numerário)" : "Venda restaurante dinheiro (depósito)", kind: "deposit", restaurantSale: "cash" };
     }
+    // Extrato do cartão de crédito: a dívida do mês passa para a conta-empresa (pagamento centralizado,
+    // debitado na conta à ordem como «BUS PAGAMENTO CARTAO») — contrapartida interna, não é receita.
+    if (/^TRANSF\.?\s*P\/\s*CONTA\s+EMPR\b/.test(up)) return { normalizedDescription: "Pagamento do cartão de crédito (dívida do mês)", kind: "internal_transfer" };
     if (/^TRF\.?\s*(DE|P\/O)\b/.test(up)) return { normalizedDescription: `Transferência de ${titleCase(counterpart(d.replace(/^TRF\.?\s*(DE|P\/O)\s*/i, "")))}`, kind: "transfer_in" };
     return { normalizedDescription: titleCase(counterpart(d)), kind: "to_review" };
   }
