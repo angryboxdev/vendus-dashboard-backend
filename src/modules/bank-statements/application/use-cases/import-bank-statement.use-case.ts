@@ -9,6 +9,7 @@ import type { BankReconciliationRuleRepositoryPort } from "../../domain/ports/ou
 import type { StatementAccountResolution, StatementAccountResolverPort } from "../../domain/ports/out/statement-account-resolver.port.js";
 import type { BankStatementImportRepositoryPort } from "../../domain/ports/out/bank-statement-import-repository.port.js";
 import type { BankMovementRepositoryPort } from "../../domain/ports/out/bank-movement-repository.port.js";
+import { isCreditCardAccount, toCreditCardPerspective } from "../../domain/services/credit-card.service.js";
 import type { BankAccountReadPort } from "../../domain/ports/out/bank-account-read.port.js";
 import type {
   ImportBankStatementCommand,
@@ -66,8 +67,9 @@ export class ImportBankStatementUseCase implements ImportBankStatementPort {
     return lists.flat().filter(inRange);
   }
 
-  async execute(command: ImportBankStatementCommand): Promise<ImportBankStatementResult> {
-    const { organizationId } = command;
+  async execute(input: ImportBankStatementCommand): Promise<ImportBankStatementResult> {
+    const { organizationId } = input;
+    let command = input;
 
     // 1. Resolve bank account linkage
     let resolvedBankAccountId: string | null = command.bankAccountId ?? null;
@@ -89,6 +91,16 @@ export class ImportBankStatementUseCase implements ImportBankStatementPort {
         resolvedBankAccountId = match.id;
         accountMatched = true;
       }
+    }
+
+    // Cartão de crédito: o extrato mostra a dívida (compra positiva) — passa ao sentido da conta.
+    if (resolvedBankAccountId && this.bankAccountRead && isCreditCardAccount(await this.bankAccountRead.findById(organizationId, resolvedBankAccountId))) {
+      command = {
+        ...command,
+        openingBalance: -command.openingBalance,
+        closingBalance: -command.closingBalance,
+        movements: command.movements.map(toCreditCardPerspective),
+      };
     }
 
     // 2. Create import header

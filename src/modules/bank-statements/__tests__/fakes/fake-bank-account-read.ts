@@ -6,10 +6,10 @@ function key(organizationId: OrganizationId, id: string): string {
 }
 
 export class FakeBankAccountRead implements BankAccountReadPort {
-  private accounts = new Map<string, { id: string; accountNumber?: string }>();
+  private accounts = new Map<string, { id: string; accountNumber?: string; type?: string }>();
 
-  seed(organizationId: OrganizationId, id: string, accountNumber?: string): void {
-    this.accounts.set(key(organizationId, id), { id, accountNumber });
+  seed(organizationId: OrganizationId, id: string, accountNumber?: string, type?: string): void {
+    this.accounts.set(key(organizationId, id), { id, accountNumber, ...(type && { type }) });
   }
 
   async findByAccountNumber(
@@ -23,7 +23,7 @@ export class FakeBankAccountRead implements BankAccountReadPort {
     return null;
   }
 
-  async findById(organizationId: OrganizationId, id: string): Promise<{ id: string } | null> {
+  async findById(organizationId: OrganizationId, id: string): Promise<{ id: string; type?: string } | null> {
     return this.accounts.get(key(organizationId, id)) ?? null;
   }
 }
