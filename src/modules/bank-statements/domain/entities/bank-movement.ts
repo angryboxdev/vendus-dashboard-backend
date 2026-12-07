@@ -379,6 +379,11 @@ export class BankMovement {
     return new BankMovement({ ...this.toProps(), classifiedByRuleId: null });
   }
 
+  /** O extrato foi associado a uma conta: o movimento passa a ser dessa conta. */
+  assignAccount(bankAccountId: string): BankMovement {
+    return new BankMovement({ ...this.toProps(), bankAccountId, updatedAt: new Date() });
+  }
+
   /**
    * Marks the movement as a system suggestion pending user confirmation.
    */

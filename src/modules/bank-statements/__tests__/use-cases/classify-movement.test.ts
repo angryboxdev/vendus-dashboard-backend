@@ -4,6 +4,8 @@ import { ClassifyMovementUseCase } from "../../application/use-cases/classify-mo
 import { BankMovement } from "../../domain/entities/bank-movement.js";
 import { FakeBankMovementRepository } from "../fakes/fake-bank-movement-repository.js";
 import { MovementNotFoundError } from "../../domain/errors.js";
+import { FakeBankMovementEntityLinkRepository } from "../fakes/fake-bank-movement-entity-link-repository.js";
+import type { UnreconcileMovementCommand, UnreconcileMovementPort } from "../../domain/ports/in/bank-statement.ports.js";
 
 function makeMovement(id?: string) {
   const m = BankMovement.create({
@@ -142,5 +144,42 @@ describe("ClassifyMovementUseCase", () => {
     });
     const updated = await repo.findById(organizationId, movement.id);
     expect(updated?.documentUrl).toBe("https://storage.example.com/doc.pdf");
+  });
+
+  describe("movimento conciliado com fatura que passa a ser classificado", () => {
+    class RecordingUnreconcile implements UnreconcileMovementPort {
+      calls: UnreconcileMovementCommand[] = [];
+      constructor(private readonly links: FakeBankMovementEntityLinkRepository) {}
+      async execute(c: UnreconcileMovementCommand): Promise<void> {
+        this.calls.push(c);
+        await this.links.deleteByMovementId(c.organizationId, c.movementId);
+      }
+    }
+
+    it("desfaz primeiro a conciliação (as faturas voltam a por conciliar) e depois classifica", async () => {
+      const links = new FakeBankMovementEntityLinkRepository();
+      const unreconcile = new RecordingUnreconcile(links);
+      const uc = new ClassifyMovementUseCase(repo, undefined, { linkRepo: links, unreconcile });
+      await links.saveAll(organizationId, [{
+        id: "l1", movementId: movement.id, entityType: "invoice", entityId: "inv-1",
+        amountCents: 500, allocatedAmountCents: 500, entityLabel: "Banco — FT 1",
+      }]);
+
+      await uc.execute({ organizationId, movementId: movement.id, justificationType: "despesa_bancaria_automatica" });
+
+      expect(unreconcile.calls).toEqual([{ organizationId, movementId: movement.id }]);
+      expect((await repo.findById(organizationId, movement.id))?.justificationType).toBe("despesa_bancaria_automatica");
+      expect(await links.findByMovementIds(organizationId, [movement.id])).toHaveLength(0);
+    });
+
+    it("sem ligações não desfaz nada", async () => {
+      const links = new FakeBankMovementEntityLinkRepository();
+      const unreconcile = new RecordingUnreconcile(links);
+      const uc = new ClassifyMovementUseCase(repo, undefined, { linkRepo: links, unreconcile });
+
+      await uc.execute({ organizationId, movementId: movement.id, justificationType: "despesa_bancaria_automatica" });
+
+      expect(unreconcile.calls).toHaveLength(0);
+    });
   });
 });

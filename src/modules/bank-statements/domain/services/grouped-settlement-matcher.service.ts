@@ -65,6 +65,8 @@ export interface GroupedSettlementMatchResult {
 
 export const DEFAULT_MAX_CANDIDATES = 40;
 export const DEFAULT_MAX_COMBINATIONS = 20;
+/** Teto de segurança das combinações exatas recolhidas antes de ordenar (só as melhores N saem). */
+const MAX_COMBINATIONS_SCANNED = 5_000;
 
 function parseISODate(d: string): number {
   return new Date(d + "T00:00:00.000Z").getTime();
@@ -126,10 +128,11 @@ function maskToIndices(mask: number, n: number): number[] {
 function compareCombinations(movementDate: string) {
   const movementTime = parseISODate(movementDate);
   return (a: SettlementCombination, b: SettlementCombination): number => {
-    // 1. Prefer combinations with more documents dated on/before the movement date.
-    const preA = a.candidates.filter((c) => parseISODate(bestDateForRecency(c)) <= movementTime).length;
-    const preB = b.candidates.filter((c) => parseISODate(bestDateForRecency(c)) <= movementTime).length;
-    if (preA !== preB) return preB - preA;
+    // 1. Prefer combinations with fewer documents dated AFTER the movement date (antes contava os
+    //    anteriores, o que favorecia combinações maiores só por terem mais documentos).
+    const postA = a.candidates.filter((c) => parseISODate(bestDateForRecency(c)) > movementTime).length;
+    const postB = b.candidates.filter((c) => parseISODate(bestDateForRecency(c)) > movementTime).length;
+    if (postA !== postB) return postA - postB;
 
     // 2. Prefer combinations with more overdue documents.
     const odA = a.candidates.filter((c) => c.isOverdue).length;
@@ -190,12 +193,14 @@ export class GroupedSettlementMatcherService {
         const docs = [...leftIndices.map((i) => left[i]!), ...rightIndices.map((i) => right[i]!)];
         if (docs.length === 0) continue;
         combinations.push({ candidates: docs, totalCents: target });
-        if (combinations.length >= maxCombinations) break outer;
+        if (combinations.length >= MAX_COMBINATIONS_SCANNED) break outer;
       }
     }
 
+    // Ordenar TODAS as encontradas e só depois cortar: antes cortava nas primeiras 20 pela ordem das
+    // máscaras, e a melhor podia nunca entrar (2026-12-07).
     combinations.sort(compareCombinations(input.movementDate));
 
-    return { combinations, consideredCandidateCount, totalEligibleCount };
+    return { combinations: combinations.slice(0, maxCombinations), consideredCandidateCount, totalEligibleCount };
   }
 }

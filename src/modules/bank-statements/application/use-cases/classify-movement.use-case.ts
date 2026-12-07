@@ -1,21 +1,41 @@
 import { InvalidClassificationError, MovementNotFoundError } from "../../domain/errors.js";
 import type { BankMovementRepositoryPort } from "../../domain/ports/out/bank-movement-repository.port.js";
 import type { OccurrencePaymentPort } from "../../domain/ports/out/occurrence-payment.port.js";
+import type { BankMovementEntityLinkRepositoryPort } from "../../domain/ports/out/bank-movement-entity-link-repository.port.js";
 import type {
   ClassifyMovementCommand,
   ClassifyMovementPort,
+  UnreconcileMovementPort,
 } from "../../domain/ports/in/bank-statement.ports.js";
+
+/**
+ * Para classificar um movimento que estava conciliado com faturas/contas: desfaz primeiro essa
+ * conciliação (as faturas voltam a «por conciliar»). Sem isto as ligações ficavam e a fatura continuava
+ * paga por um movimento classificado como outra coisa.
+ */
+export interface ClassifyDetachDeps {
+  linkRepo: BankMovementEntityLinkRepositoryPort;
+  unreconcile: UnreconcileMovementPort;
+}
 
 export class ClassifyMovementUseCase implements ClassifyMovementPort {
   constructor(
     private readonly movementRepo: BankMovementRepositoryPort,
     /** Recorrências: o movimento ligado a uma ocorrência deixa-a paga; mudar de ocorrência reabre a anterior. */
     private readonly occurrencePayment?: OccurrencePaymentPort,
+    private readonly detach?: ClassifyDetachDeps,
   ) {}
 
   async execute(command: ClassifyMovementCommand): Promise<void> {
-    const movement = await this.movementRepo.findById(command.organizationId, command.movementId);
+    let movement = await this.movementRepo.findById(command.organizationId, command.movementId);
     if (!movement) throw new MovementNotFoundError(command.movementId);
+    if (this.detach) {
+      const links = await this.detach.linkRepo.findByMovementIds(command.organizationId, [movement.id]);
+      if (links.length > 0) {
+        await this.detach.unreconcile.execute({ organizationId: command.organizationId, movementId: movement.id });
+        movement = (await this.movementRepo.findById(command.organizationId, command.movementId)) ?? movement;
+      }
+    }
     const previousOccurrence = movement.matchedEntityType === "recurrence_occurrence" ? movement.matchedEntityId : null;
 
     // Só classificar / remover a classificação: sem ligação a ocorrência; reabre a ocorrência que estivesse paga.

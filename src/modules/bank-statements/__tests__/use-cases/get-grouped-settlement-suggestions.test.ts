@@ -92,6 +92,8 @@ describe("GetGroupedSettlementSuggestionsUseCase", () => {
         openBalanceCents: 70_000,
         date: "2026-05-01",
         confidence: 0.9,
+        nameMatched: true,
+        amountMatched: true,
       },
     ];
 
@@ -101,6 +103,22 @@ describe("GetGroupedSettlementSuggestionsUseCase", () => {
     expect(result.singleExactMatch!.entityId).toBe("inv-1");
     expect(result.primaryCombination).toBeNull();
     expect(result.alternateCombinations).toEqual([]);
+  });
+
+  it("an invoice of ANOTHER supplier with the same amount is not an exact 1:1 match (name must match)", async () => {
+    const movement = makeDebit(70_000);
+    await movementRepo.saveBulk(organizationId, [movement]);
+    findCandidates.result = [
+      {
+        entityType: "invoice", entityId: "inv-other", entityLabel: "Outro Fornecedor — FT-9", supplierId: "sup-other",
+        amountCents: 70_000, openBalanceCents: 70_000, date: "2026-05-01", confidence: 0.75, nameMatched: false, amountMatched: true,
+      },
+    ];
+
+    const result = await useCase.execute({ organizationId, movementId: movement.id });
+
+    expect(result.singleExactMatch).toBeNull();
+    expect(result.supplierId).not.toBe("sup-other");
   });
 
   it("returns no supplier identified when the hint is absent and no candidates were found", async () => {
@@ -164,6 +182,29 @@ describe("GetGroupedSettlementSuggestionsUseCase", () => {
     expect(result.supplierId).toBe("sup-justdrinks");
     expect(result.primaryCombination).not.toBeNull();
     expect(result.primaryCombination!.netTotalCents).toBe(60_000);
+  });
+
+  it("two suppliers whose names both appear in the description → no supplier guessed", async () => {
+    const movement = makeDebit(60_000, "TRF P/ JUSTDRINKS DREAM PLUS");
+    await movementRepo.saveBulk(organizationId, [movement]);
+    findCandidates.result = [];
+    supplierNameRead.setSuppliers(organizationId, [
+      { id: "sup-dream", name: "Dream Plus Lda" },
+      { id: "sup-justdrinks", name: "Justdrinks Lda" },
+    ]);
+
+    const result = await useCase.execute({ organizationId, movementId: movement.id });
+    expect(result.supplierId).toBeNull();
+  });
+
+  it("a part of a word never identifies a supplier (substring)", async () => {
+    const movement = makeDebit(60_000, "TRF P/ JUSTDRINKSPLUS");
+    await movementRepo.saveBulk(organizationId, [movement]);
+    findCandidates.result = [];
+    supplierNameRead.setSuppliers(organizationId, [{ id: "sup-justdrinks", name: "Justdrinks Lda" }]);
+
+    const result = await useCase.execute({ organizationId, movementId: movement.id });
+    expect(result.supplierId).toBeNull();
   });
 
   it("includes a credit note in the combination, tagged distinctly and negatively valued", async () => {

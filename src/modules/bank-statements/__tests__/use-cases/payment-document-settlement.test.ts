@@ -108,7 +108,7 @@ describe("Liquidação agrupada — documento de pagamento com várias faturas",
     const m = debit(9003);
     await movementRepo.saveBulk(organizationId, [m]);
     invoiceRead.setcandidates(organizationId, [WATER, WASTE]);
-    single.result = [{ entityType: "invoice", entityId: "inv-x", entityLabel: "Outro — FT-x", supplierId: "sup-x", amountCents: 9003, openBalanceCents: 9003, date: "2026-11-01", confidence: 0.9 }];
+    single.result = [{ entityType: "invoice", entityId: "inv-x", entityLabel: "Outro — FT-x", supplierId: "sup-x", amountCents: 9003, openBalanceCents: 9003, date: "2026-11-01", confidence: 0.9, nameMatched: true, amountMatched: true }];
     const r = await useCase.execute({ organizationId, movementId: m.id });
     expect(r.singleExactMatch?.entityId).toBe("inv-x");
     expect(r.primaryCombination).toBeNull();

@@ -128,7 +128,8 @@ export function createBankStatementsModule(
     occurrencePayment && recurrencePayment?.settleRecurrence && recurrencePayment.getRecurrence
       ? { target: new PayableRecurrencesRuleTargetAdapter(recurrencePayment.getRecurrence, recurrencePayment.settleRecurrence), occurrencePayment }
       : undefined;
-  const classifyMovement = new ClassifyMovementUseCase(movementRepo, occurrencePayment);
+  const unreconcileMovement = new UnreconcileMovementUseCase(movementRepo, entityLinkRepo, invoiceRead, invoiceReconciliationWrite, occurrencePayment);
+  const classifyMovement = new ClassifyMovementUseCase(movementRepo, occurrencePayment, { linkRepo: entityLinkRepo, unreconcile: unreconcileMovement });
   const importStatement = new ImportBankStatementUseCase(statementRepo, movementRepo, bankAccountRead, accountResolver, ruleRepo, recurrenceLinking);
   const applyAutoRules = new ApplyAutoRulesUseCase(statementRepo, movementRepo, ruleRepo, recurrenceLinking);
   const suggestMatches = new SuggestMatchesUseCase(
@@ -149,12 +150,11 @@ export function createBankStatementsModule(
   const findMovementCandidates = new FindMovementCandidatesUseCase(movementRepo, invoiceRead, payableRead, movementHint, entityLinkRepo);
   const documentStorage = new SupabaseBankDocumentStorageAdapter();
   const uploadMovementDocument = new UploadMovementDocumentUseCase(movementRepo, documentStorage);
-  const linkStatementToAccount = new LinkStatementToAccountUseCase(statementRepo, bankAccountRead);
+  const linkStatementToAccount = new LinkStatementToAccountUseCase(statementRepo, bankAccountRead, movementRepo);
   const getAccountCalendar = new GetAccountCalendarUseCase(movementRepo, statementRepo);
   const getAccountMonthDetail = new GetAccountMonthDetailUseCase(movementRepo, entityLinkRepo);
   const getMovementsLinkedToInvoice = new GetMovementsLinkedToInvoiceUseCase(entityLinkRepo, movementRepo);
   const getInvoiceOpenBalances = new GetInvoiceOpenBalancesUseCase(entityLinkRepo, invoiceRead);
-  const unreconcileMovement = new UnreconcileMovementUseCase(movementRepo, entityLinkRepo, invoiceRead, invoiceReconciliationWrite, occurrencePayment);
   const searchOccurrenceCandidates = new SearchOccurrenceCandidatesUseCase(occurrenceRead);
   const getMonthlySuggestions = new GetMonthlySuggestionsUseCase(movementRepo, findMovementCandidates, occurrenceRead);
   const getGroupedSettlementSuggestions = new GetGroupedSettlementSuggestionsUseCase(
