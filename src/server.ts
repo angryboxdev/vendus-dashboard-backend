@@ -1,3 +1,4 @@
+import { createLoansModule } from "./modules/loans/loans.module.js";
 import { hashPin } from "./utils/kiosk.js";
 import compression from "compression";
 import { ENV } from "./config/env.js";
@@ -1846,6 +1847,17 @@ const bankStatementsModule = createBankStatementsModule(bankAccountsModule.accou
 }, bankAccountsModule.listBanks);
 app.use("/api", bankStatementsModule.router);
 
+// Loans module (hexagonal) — empréstimos: plano, prestações repartidas e recorrência «Prestação».
+const loansModule = createLoansModule({
+  listAccountMovements: bankStatementsModule.listAccountMovements,
+  createReconciliationRule: bankStatementsModule.createReconciliationRule,
+  createRecurrence: payableRecurrencesModule.createRecurrence,
+  setOccurrenceForecasts: payableRecurrencesModule.setOccurrenceForecasts,
+  listCostCenterCategories: financialBaseModule.listCostCenterCategories,
+  createCostCenterCategory: financialBaseModule.createCostCenterCategory,
+});
+app.use("/api", loansModule.router);
+
 // Cash flow module (hexagonal) — «Fluxo de caixa» do Mapa de rentabilidade: entradas vs saídas do
 // banco, e DRE pela conciliação bancária. Recebe portas de bank-statements, payable-entries,
 // invoices, vendus e delivery-platforms (D10). As plataformas entram pelos extratos importados quando
@@ -1879,6 +1891,7 @@ const cashFlowModule = createCashFlowModule({
   vendusGetSummary: vendusModule.getSummary,
   deliveryMarginReport: deliveryPlatformsModule.getMarginReport,
   salesAnalysisTotals: salesAnalysisModule.getStoredMonthTotals,
+  loanSplits: loansModule.loanSplits,
 });
 app.use("/api", cashFlowModule.router);
 app.use("/api", deliveryPlatformsModule.router);

@@ -1,3 +1,4 @@
+import type { CreateCostCenterCategoryPort } from "./domain/ports/in/cost-center-category.ports.js";
 import type { Router } from "express";
 import { createScopedQuery } from "../../infra/scoped-db/scoped-query.js";
 import type { CreateSupplierPort, GetSupplierPort, ListSuppliersPort, UpdateSupplierPort } from "./domain/ports/in/supplier.ports.js";
@@ -67,6 +68,8 @@ export function createFinancialBaseModule(): {
   router: Router;
   createSupplier: CreateSupplierPort;
   listCostCenterCategories: ListCostCenterCategoriesPort;
+  /** Módulo loans: criar a categoria «Juros e encargos de financiamento» quando faltar. */
+  createCostCenterCategory: CreateCostCenterCategoryPort;
   /** Módulo Stock — Compra por rever (D10): preferência de stock do fornecedor. */
   getSupplier: GetSupplierPort;
   /** Módulo Stock — Planeamento (D10): calendário de entrega por fornecedor×loja. */
@@ -173,6 +176,7 @@ export function createFinancialBaseModule(): {
   );
 
   return {
+    createCostCenterCategory,
     router: controller.router,
     createSupplier,
     listCostCenterCategories,

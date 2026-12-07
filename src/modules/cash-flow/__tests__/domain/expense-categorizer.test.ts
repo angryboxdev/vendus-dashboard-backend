@@ -138,6 +138,6 @@ describe("collectExpenseReferences", () => {
       debit({ matchedEntityType: "recurrence_occurrence", matchedEntityId: "o1" }),
       debit({ categoryId: "c-sal", matchedEntityType: "invoice", matchedEntityId: "i2" }),
     ]);
-    expect(refs).toEqual({ invoiceIds: ["i1"], payableIds: ["p1"], occurrenceIds: ["o1"] });
+    expect(refs).toEqual({ invoiceIds: ["i1"], payableIds: ["p1"], occurrenceIds: ["o1"], occurrenceDebits: [{ movementId: "m1", occurrenceId: "o1", amountCents: 10_000 }] });
   });
 });

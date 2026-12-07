@@ -99,6 +99,7 @@ export class SupabaseExpenseSourceReadAdapter implements ExpenseSourceReadPort, 
               categoryId: c?.cost_center_category_id ?? null,
               period: o.period,
               label: c?.name ?? null,
+              recurrenceId: o.recurrence_id,
             },
           ];
         }),

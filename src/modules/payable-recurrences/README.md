@@ -366,6 +366,8 @@ depende de `payable-recurrences`.
 
 ## Decisões de design
 
+- **Previsto vindo de um empréstimo (2026-12-07).** `SetOccurrenceForecastsUseCase` (`SetOccurrenceForecastsPort`, exposto para o módulo loans com `createRecurrence`) cria as ocorrências em falta dos meses pedidos e atualiza o valor das que ainda estão em previsão (`RecurrenceOccurrence.reestimate`). Com fatura, pagas ou canceladas nunca mudam. O previsto da recorrência passa a ser o da próxima prestação.
+
 **D1 — Separação estrita dos quatro conceitos.**
 Recorrência ≠ ocorrência ≠ fatura ≠ conta a pagar. O contrato nunca se converte em
 fatura. O que se converte/vincula é a ocorrência mensal. Assim o histórico contratual

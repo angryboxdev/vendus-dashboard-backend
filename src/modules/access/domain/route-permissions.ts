@@ -90,6 +90,8 @@ export const ROUTE_RULES: RouteRule[] = [
   { pattern: /^\/api\/payable-entries(\/|$)/, target: p("finance.payables") },
   { pattern: /^\/api\/payable-recurrences(\/|$)/, target: p("finance.recurrences") },
   { pattern: /^\/api\/bank-(accounts|statements)(\/|$)/, target: p("finance.banking") },
+  // Empréstimos: ligados às contas bancárias e às prestações debitadas — mesma permissão dos bancos.
+  { pattern: /^\/api\/loans(\/|$)/, target: p("finance.banking") },
   { pattern: /^\/api\/accounting(\/|$)/, target: p("finance.accounting") },
 
   // ── Stock ────────────────────────────────────────────────────────────

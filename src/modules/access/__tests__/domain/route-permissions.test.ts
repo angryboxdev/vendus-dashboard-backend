@@ -32,6 +32,9 @@ describe("Tabela rota → permissão", () => {
     ["POST", "/api/payable-recurrences/batch/generate", "finance.recurrences:MANAGE"],
     ["PATCH", "/api/bank-statements/movements/9/reconcile", "finance.banking:MANAGE"],
     ["GET", "/api/bank-accounts/banks", "finance.banking:READ"],
+    ["GET", "/api/loans", "finance.banking:READ"],
+    ["POST", "/api/loans/preview", "finance.banking:MANAGE"],
+    ["PATCH", "/api/loans/abc", "finance.banking:MANAGE"],
     ["PATCH", "/api/accounting/settings", "finance.accounting:MANAGE"],
     // Stock
     ["GET", "/api/stock/items/5/movements", "stock.movements:READ"],

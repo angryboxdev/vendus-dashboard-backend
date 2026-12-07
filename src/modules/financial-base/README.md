@@ -311,6 +311,8 @@ supplier_delivery_schedules (
 
 ## Decisões de design (ADR resumido)
 
+- **Categoria criada pelo módulo loans (2026-12-07).** O composition root expõe `createCostCenterCategory`. O loans usa-o para criar «Juros e encargos de financiamento» (grupo Administrativo & Financeiro, tipo financeiro, sem IVA dedutível) quando falta.
+
 ### Calendário de entrega de fornecedores — puramente informativo, nunca um compromisso
 
 `supplier_delivery_schedules` (uma linha por par fornecedor×loja) é
