@@ -303,6 +303,11 @@ export interface RepeatJustificationSuggestion {
   riskLevel: RiskLevel;
   vatRate: number | null;
   vatIncluded: boolean | null;
+  /**
+   * «refund»: a entrada parece devolver este gasto (`sourceMovementId` é a saída original) — sugere
+   * «Devolução / estorno» com a categoria dela (pode vir sem categoria: o utilizador escolhe).
+   */
+  kind?: "repeat" | "refund";
 }
 
 /** Ocorrência de recorrência sem fatura (salário, renda, seguro…) que bate com o movimento (nome e valor). */

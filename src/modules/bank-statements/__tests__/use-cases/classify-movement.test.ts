@@ -182,4 +182,26 @@ describe("ClassifyMovementUseCase", () => {
       expect(unreconcile.calls).toHaveLength(0);
     });
   });
+
+  describe("devolução / estorno", () => {
+    const credit = (description = "REVER PT18100002 Generali Tra") => BankMovement.create({
+      statementImportId: "s1", bookingDate: new Date("2026-09-08T00:00:00.000Z"), valueDate: new Date("2026-09-08T00:00:00.000Z"),
+      description, amount: 24_262, balanceAfter: 0, movementType: "credit", deduplicationHash: `h-${description}`,
+    });
+
+    it("entrada com categoria → justificada como devolução", async () => {
+      const c = credit();
+      await repo.saveBulk(organizationId, [c]);
+      await useCase.execute({ organizationId, movementId: c.id, justificationType: "devolucao", costCenterCategoryId: "cat-seguros" });
+      const saved = await repo.findById(organizationId, c.id);
+      expect(saved).toMatchObject({ justificationType: "devolucao", reconciliationStatus: "justificado", costCenterCategoryId: "cat-seguros" });
+    });
+
+    it("sem categoria, ou numa saída, recusa", async () => {
+      const c = credit("REVER OUTRO");
+      await repo.saveBulk(organizationId, [c]);
+      await expect(useCase.execute({ organizationId, movementId: c.id, justificationType: "devolucao" })).rejects.toThrow(/categoria/);
+      await expect(useCase.execute({ organizationId, movementId: movement.id, justificationType: "devolucao", costCenterCategoryId: "cat-x" })).rejects.toThrow(/entrada/);
+    });
+  });
 });

@@ -76,6 +76,12 @@ function validate(props: BankReconciliationRuleProps): void {
   if (props.classifyOnly && props.costCenterCategoryId === null && props.costCenterGroupId === null) {
     throw new InvalidRuleError("Uma regra que só classifica precisa da categoria.");
   }
+  if (props.justificationType === "devolucao") {
+    if (props.movementType === "debit") throw new InvalidRuleError("Uma devolução é uma entrada de dinheiro: a regra não pode ser de saídas.");
+    if (props.costCenterCategoryId === null && props.costCenterGroupId === null) {
+      throw new InvalidRuleError("Uma regra de devolução precisa da categoria a que abate.");
+    }
+  }
   if (props.recurrenceId !== null && props.bankAccountId === null) {
     throw new InvalidRuleError("Uma regra ligada a uma recorrência tem de ser de uma conta bancária.");
   }

@@ -62,6 +62,11 @@ export class ClassifyMovementUseCase implements ClassifyMovementPort {
       return;
     }
     if (!command.justificationType) throw new InvalidClassificationError("justificationType is required");
+    if (command.justificationType === "devolucao") {
+      if (movement.movementType !== "credit") throw new InvalidClassificationError("Só uma entrada de dinheiro pode ser uma devolução.");
+      const hasCategory = (command.costCenterCategoryId ?? movement.costCenterCategoryId) || (command.costCenterGroupId ?? movement.costCenterGroupId);
+      if (!hasCategory) throw new InvalidClassificationError("Escolha a categoria a que a devolução abate.");
+    }
 
     const updated = movement.classify({
       justificationType: command.justificationType,

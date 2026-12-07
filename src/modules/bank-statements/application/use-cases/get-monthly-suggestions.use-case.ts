@@ -2,6 +2,7 @@ import { normalizeBankDescription } from "../../domain/utils/bank-description.js
 import { AMOUNT_MATCH_TOLERANCE_CENTS, compareCandidates, isStrongSuggestion, scoreCandidate, type CandidateScore } from "../../domain/services/candidate-scoring.service.js";
 import type { OccurrenceMatchCandidate, OccurrenceMatchReadPort } from "../../domain/ports/out/occurrence-match-read.port.js";
 import type { BankMovement } from "../../domain/entities/bank-movement.js";
+import { findRefundOrigin } from "../../domain/services/refund-origin.service.js";
 import type { BankMovementRepositoryPort } from "../../domain/ports/out/bank-movement-repository.port.js";
 import type {
   FindMovementCandidatesPort,
@@ -241,6 +242,29 @@ export class GetMonthlySuggestionsUseCase implements GetMonthlySuggestionsPort {
           riskLevel: source.riskLevel,
           vatRate: source.vatRate,
           vatIncluded: source.vatIncluded,
+          kind: "repeat",
+        });
+        return;
+      }
+
+      // Devolução/estorno por classificar: o gasto original e a sua categoria.
+      if (movement.reconciliationStatus === "devolucao_por_classificar") {
+        const origin = findRefundOrigin(movement, [...history, ...monthMovements]);
+        if (!origin) return;
+        repeatJustifications.push({
+          movementId: movement.id,
+          sourceMovementId: origin.id,
+          sourceDescription: origin.description,
+          sourceDate: origin.bookingDate.toISOString().slice(0, 10),
+          justificationType: "devolucao",
+          costCenterGroupId: origin.costCenterGroupId,
+          costCenterCategoryId: origin.costCenterCategoryId,
+          supplierId: origin.supplierId,
+          notes: null,
+          riskLevel: "low",
+          vatRate: origin.vatRate,
+          vatIncluded: origin.vatIncluded,
+          kind: "refund",
         });
       }
     });

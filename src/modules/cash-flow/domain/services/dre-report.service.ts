@@ -21,6 +21,7 @@ import type {
 import { DELIVERY_PLATFORMS, type DeliveryPlatformKey, type ResolvedDreParameters } from "../entities/dre-parameters.js";
 import { isExcluded } from "./cash-flow-report.service.js";
 import { categorizeDebit, type ExpenseShare } from "./expense-categorizer.service.js";
+import { isRefund, refundAsDebit } from "./refunds.js";
 import { platformGross } from "./platform-gross.service.js";
 
 /** Tipos financeiros que nunca têm IVA (salários e encargos, taxas bancárias, impostos). */
@@ -181,6 +182,26 @@ function classify(input: BuildDreInput): { operating: NetShare[]; offOperation: 
         continue;
       }
       operating.push({ share, debit, competenceDate, ...toNet(share, isExempt(share), input.categoryNetRatios, input.parameters.expenseDefaultVatPct) });
+    }
+  }
+  // Devoluções/estornos: a mesma colocação, com o sinal trocado (abatem à categoria, sem IVA).
+  for (const credit of input.credits) {
+    if (!isRefund(credit) || isExcluded(credit)) continue;
+    const debit = refundAsDebit(credit);
+    for (const share of categorizeDebit(debit, sources, catalog)) {
+      if (share.amountCents <= 0 || debit.date < period.from || debit.date > monthEnd) continue;
+      if (share.groupId !== null && outOfDre.has(share.groupId)) continue;
+      const net = toNet(share, isExempt(share), input.categoryNetRatios, input.parameters.expenseDefaultVatPct);
+      operating.push({
+        share: { ...share, amountCents: -share.amountCents },
+        debit: { ...debit, amountCents: -debit.amountCents },
+        competenceDate: debit.date,
+        netCents: -net.netCents,
+        vatCents: -net.vatCents,
+        estimatedVatCents: -net.estimatedVatCents,
+        pendingVatCents: -net.pendingVatCents,
+        vatBasis: net.vatBasis,
+      });
     }
   }
   return { operating, offOperation };
