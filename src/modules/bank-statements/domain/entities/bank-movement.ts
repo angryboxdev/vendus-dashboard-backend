@@ -391,6 +391,24 @@ export class BankMovement {
     return new BankMovement({ ...this.toProps(), classifiedByRuleId: null });
   }
 
+  /**
+   * O extrato passou de/para uma conta de cartão de crédito (que mostra a dívida): troca o sentido e o
+   * sinal do saldo. Um movimento ainda intocado fica com o estado inicial do novo sentido; um já tratado
+   * mantém a classificação (o utilizador revê-o).
+   */
+  switchCreditCardSide(): BankMovement {
+    const movementType: MovementType = this.movementType === "credit" ? "debit" : "credit";
+    const untouched = this.isUntouched;
+    return new BankMovement({
+      ...this.toProps(),
+      movementType,
+      balanceAfter: -this.balanceAfter,
+      riskLevel: untouched ? computeInitialRisk(this.amount, movementType) : this.riskLevel,
+      ...(untouched && { reconciliationStatus: movementType === "debit" ? "saida_nao_justificada" : untouchedCreditStatus(this.description) }),
+      updatedAt: new Date(),
+    });
+  }
+
   /** O extrato foi associado a uma conta: o movimento passa a ser dessa conta. */
   assignAccount(bankAccountId: string): BankMovement {
     return new BankMovement({ ...this.toProps(), bankAccountId, updatedAt: new Date() });
