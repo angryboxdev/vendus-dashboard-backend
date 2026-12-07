@@ -9,7 +9,7 @@
 Em produção: Fluxo de caixa (`/dre/fluxo-caixa`), painel «Para tratar», DRE (`GET /reports/dre/resultado`), conferência de vendas e parâmetros mensais (`dre_monthly_parameters`, incl. `loanExpenseCents` — prestação de empréstimo).
 - 2026-12-02 (#195, ADR-0048): as vendas do delivery no Mapa vêm da Análise de Vendas; ads e mercadoria oferecida lançam-se à mão («Lançar ads e oferecidas»; migração `20261225100000_dre_delivery_extras`).
 - 2026-12-07 (ADR-0049): devoluções e estornos abatem à categoria do gasto no fluxo de caixa.
-- Em curso (`.scratch/aviso-mes-incompleto/`, ramo `financeiro-aviso-mes-incompleto`): **aviso de mês incompleto** — fases 1 e 2 feitas (a API do Fluxo de caixa e da DRE devolve `coverage`: contas com extrato em falta, dias em falta e severidade `none`/`info`/`warning`); fase 3 (faixa no frontend) por fazer.
+- Em curso (`.scratch/aviso-mes-incompleto/`, ramo `financeiro-aviso-mes-incompleto`): **aviso de mês incompleto** — fases 1–3 feitas (a API do Fluxo de caixa e da DRE devolve `coverage`; o frontend mostra o ✓ «Extratos completos» ou o aviso com as contas e dias em falta e «Importar extrato»). Por publicar.
 
 ## Arquitetura
 - Código: `src/modules/cash-flow/`; composição: `cash-flow.module.ts`; documentação: `src/modules/cash-flow/README.md`.
@@ -22,7 +22,7 @@ Porta de [delivery-platforms](delivery-platforms.md) (`GetPlatformMarginReportPo
 Ver «Conceitos de domínio» e «Decisões de design» no README do módulo.
 
 ## Problemas conhecidos
-Mês incompleto se faltar importar o extrato de alguma conta: a API já o indica (`coverage`), mas os ecrãs ainda não mostram aviso (fase 3 por fazer).
+Aviso de mês incompleto depende do período dos extratos importados; extratos antigos com período errado podem dar avisos falsos.
 
 ## Próximos trabalhos
 - Financiamento bancário (opção A, com gráfico): feito no computador do utilizador, por publicar — confirmar se toca este módulo quando chegar o push.

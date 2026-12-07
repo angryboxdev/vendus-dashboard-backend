@@ -11,6 +11,7 @@ Atualizado: 2026-12-07 (**redesenho do Financeiro — ramo `financeiro-v2`**, PR
 - **Conciliação bancária paga automaticamente** (2026-10-27): fatura conciliada → paga em cadeia (conta a pagar + ocorrência), anular desfaz só o que a conciliação pagou (#151); ocorrência com fatura concilia-se pela fatura e eliminar extrato reabre ocorrências (#152); «Movimentos recorrentes» ligados a uma recorrência sem fatura (rendas, salários) pagam a ocorrência do mês — `payment_period_offset` 0/-1 na recorrência, `recurrence_id` na regra (migração `20261202100000`).
 
 ## Em desenvolvimento
+- **Aviso de mês incompleto** (2026-12-07; ramo `financeiro-aviso-mes-incompleto` nos dois repositórios; spec e issues em `.scratch/aviso-mes-incompleto/`; sem migrações nem rotas novas). Fases 1–3 feitas: `bank-statements` mede a cobertura dos extratos por conta (`GetStatementCoveragePort`); `cash-flow` devolve `coverage` no Fluxo de caixa e na DRE; frontend mostra o ✓ «Extratos completos» ou o aviso com as contas/dias em falta e «Importar extrato» (Fluxo de caixa, DRE, Controle geral). Decisões Q1–Q6 na spec (Q5 = ✓ discreto).
 - **Atualização 2026-12-07:**
   - **Financiamento bancário — opção A, com gráfico**: feito no computador do utilizador, **sem push** (nenhum ramo nem commit remoto o menciona). Ao chegar: rever código, migração + rollback, testes e docs, e registar aqui.
   - Ramo `remover-vendas` (backend e frontend, 2026-12-02): 1 commit fora do `main` — «retirar a área Vendas (faturação certificada e POS)». Não integrado; perguntar ao utilizador se segue.

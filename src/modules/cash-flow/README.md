@@ -189,5 +189,5 @@ restaurante tem competência no Vendus; o banco serve para conferir, e um dia de
 - Juros: só entram se o movimento dos juros tiver a sua categoria financeira; uma prestação única (capital + juros num só movimento) fica toda de fora até ser repartida.
 - Comissão do TPA estimada pela taxa do mês, não pela taxa implícita real da conferência.
 
-- Aviso de mês incompleto: a API já devolve `coverage` (fase 2); a faixa no frontend é a fase 3 (`.scratch/aviso-mes-incompleto/issues/03-faixa-frontend.md`). Até lá, os ecrãs continuam sem aviso.
+- Aviso de mês incompleto: depende do período (`periodStart`/`periodEnd`) dos extratos importados; extratos antigos com período errado podem dar avisos falsos (confirmar com dados reais).
 - Contas a pagar só têm grupo (sem categoria): sem fatura, ficam no grupo sem detalhe.
