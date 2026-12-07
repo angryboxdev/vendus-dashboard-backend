@@ -1,0 +1,89 @@
+# Module: loans
+
+> Status: in-refactor (F1 de 5: motor do plano)
+> Last updated: 2026-12-07
+
+---
+
+## What it is and what it's for (business perspective)
+
+A gerência regista os empréstimos bancários da empresa a partir do contrato. A aplicação calcula o plano de prestações e reparte cada prestação debitada no banco em capital, juros, comissões e imposto do selo.
+
+**The problem it solves:**
+O banco cobra a prestação num só débito. Sem este módulo, a DRE fica inflacionada pelo capital (que não é custo) ou fica sem os juros. A dívida em falta e os encargos da contratação também não aparecem em lado nenhum.
+
+**The flow from the business's point of view:**
+
+```
+Gerência                                Aplicação
+──────────────────────                  ──────────────────────
+1. Carrega o contrato (ou preenche)  →  2. Lê os campos das Condições Particulares
+3. Confirma os campos                →  4. Calcula o plano e compara com o extrato
+5. Grava                             →  6. Cria/adota a recorrência e o movimento recorrente
+                                        7. Todos os meses reparte o débito da prestação
+```
+
+**Key concepts for the business:**
+
+- **Carência** — meses em que só se pagam juros e encargos, sem capital.
+- **Prestação** — o débito mensal: capital + juros + comissões + imposto do selo.
+- **Encargos de contratação** — comissão de abertura e imposto do selo, descontados no crédito do desembolso.
+
+---
+
+## Technical purpose
+
+Calcula de forma determinística o plano de um empréstimo e a repartição de cada débito real. Não lê extratos, não paga ocorrências e não escreve na DRE: liga-se a esses módulos por portas (F2–F3). Spec: `.scratch/emprestimos/spec.md`.
+
+## Domain concepts
+
+- **`LoanTerms`** — condições do contrato: montante, TAN, carência, amortização, modalidade (`equal_capital` | `annuity`), datas, comissões e imposto do selo. Valida os limites.
+- **`Installment`** — uma prestação do plano, em cêntimos, com a dívida antes e depois e a TAN usada.
+- **`buildSchedule`** — regras confirmadas ao cêntimo no piloto:
+  - juros = dívida × TAN ÷ 12;
+  - comissão de acompanhamento = máx(% × base, mínimo) ÷ 12, com base = dívida no início de cada anuidade;
+  - processamento fixo;
+  - imposto do selo arredondado à parte sobre juros e sobre comissões;
+  - vencimento ao fim de semana passa para o dia útil seguinte;
+  - mudanças de TAN só dali em diante.
+- **`openingCharges`** — encargos da contratação e valor líquido creditado.
+- **`splitDebit`** — o extrato manda. Capital, comissões e o selo das comissões vêm do plano; os juros (e o seu selo) são o resto. Fora da tolerância (2 € ou 2 %), reparte em proporção e marca `divergent`.
+- **`inferTanPct`** — TAN implícita num débito real, para projetar os meses seguintes.
+- **`matchInstallments`** — liga cada prestação ao débito mais próximo, entre 3 dias antes e 5 dias depois do vencimento.
+
+## Ports
+
+### Input (use cases)
+
+- A criar na F2 (ver spec).
+
+### Output (domain dependencies)
+
+- A criar na F2 (ver spec).
+
+## Adapters
+
+### Input
+
+- A criar na F2.
+
+### Output
+
+- A criar na F2.
+
+## Design decisions
+
+- **O extrato manda (ADR-0047).** Os juros de um mês são o débito real menos o capital e os encargos do plano. Uma mudança da Euribor fica certa no próprio mês, sem ninguém atualizar a taxa.
+- **Fórmulas do piloto.** As fórmulas são as que reproduzem o empréstimo da CGD ao cêntimo (289,02 € e 64 272,00 €). Outros bancos podem arredondar ou contar dias de outra forma; serão validados com casos reais.
+- **Prestação constante (`annuity`).** É fixada no início da amortização e recalculada só quando a TAN muda. A última prestação acerta os cêntimos.
+- **Uso interno.** A repartição serve de controlo de gestão, não de registo contabilístico oficial (decisão do utilizador, 2026-12-07).
+
+## How to test
+
+```
+npx jest src/modules/loans
+```
+
+## Known issues / tech debt
+
+- Feriados não entram no cálculo do vencimento; a ligação ao débito tolera até 5 dias.
