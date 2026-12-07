@@ -6,7 +6,9 @@
 «Fluxo de caixa» do Mapa de rentabilidade, só a partir do banco: entradas contra saídas de todas as contas, resultado e margem, despesas por centro de custo e % das saídas justificada.
 
 ## Estado atual
-Ramo `financeiro-fluxo-caixa` nos dois repositórios (commits, sem push): F1 (backend: endpoint e testes), F2 (frontend: página «Fluxo de caixa» em `/dre/fluxo-caixa`) e F3 (painel «Para tratar»: a pagar / em atraso e faturas por rever, `GET /reports/dre/fluxo-caixa/para-tratar`, `finance.payables`). DRE F1 (backend) feita: `GET /reports/dre/resultado` (`dre.statement`) — receita do restaurante pelo Vendus e das plataformas pelas liquidações no banco, gastos pelas saídas do banco, tudo sem IVA; ajustes manuais; saldo do IVA. DRE F2 (frontend) feita: o item «Mapa» mostra esta DRE.
+Em produção: Fluxo de caixa (`/dre/fluxo-caixa`), painel «Para tratar», DRE (`GET /reports/dre/resultado`), conferência de vendas e parâmetros mensais (`dre_monthly_parameters`, incl. `loanExpenseCents` — prestação de empréstimo).
+- 2026-12-02 (#195, ADR-0048): as vendas do delivery no Mapa vêm da Análise de Vendas; ads e mercadoria oferecida lançam-se à mão («Lançar ads e oferecidas»; migração `20261225100000_dre_delivery_extras`).
+- 2026-12-07 (ADR-0049): devoluções e estornos abatem à categoria do gasto no fluxo de caixa.
 
 ## Arquitetura
 - Código: `src/modules/cash-flow/`; composição: `cash-flow.module.ts`; documentação: `src/modules/cash-flow/README.md`.
@@ -22,4 +24,5 @@ Ver «Conceitos de domínio» e «Decisões de design» no README do módulo.
 Mês incompleto se faltar importar o extrato de alguma conta (sem aviso).
 
 ## Próximos trabalhos
-Validar a DRE e o fluxo de caixa com dados reais; push/PR. Conferência de vendas (F2 de `.scratch/conferencia-vendas-dre/spec.md`, ramo `financeiro-conferencia-vendas`): backend feito; F3 feita (parâmetros mensais `dre_monthly_parameters` — migração aplicada em produção 2026-10-27; delivery em bruto na DRE sem AirMenu; IVA estimado dos gastos); F4 feita (ecrãs da conferência e dos parâmetros); falta validar com dados reais e PR.
+- Financiamento bancário (opção A, com gráfico): feito no computador do utilizador, por publicar — confirmar se toca este módulo quando chegar o push.
+- Validar a DRE e o fluxo de caixa com dados reais.
