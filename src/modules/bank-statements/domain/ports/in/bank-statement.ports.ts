@@ -42,6 +42,12 @@ export interface ImportBankStatementCommand {
    * ou criados automaticamente a partir destes dados.
    */
   autoAccount?: StatementAccountHints;
+  /**
+   * Os movimentos já vêm no sentido da conta (ex.: PDF do extrato do cartão: compra = saída, saldo =
+   * −dívida). Sem isto, um ficheiro importado para um cartão de crédito é lido como «extrato da dívida»
+   * (compra positiva) e invertido.
+   */
+  movementsInAccountSense?: boolean;
 }
 
 export interface ImportBankStatementResult {

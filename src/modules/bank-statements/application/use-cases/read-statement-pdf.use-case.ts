@@ -14,7 +14,7 @@ export class ReadStatementPdfUseCase implements ReadStatementPdfPort {
     const parsed = parseStatementPdf(doc);
     if (!parsed) {
       throw new StatementPdfNotRecognizedError(
-        "Este PDF não corresponde a nenhum modelo de extrato conhecido. Por agora é suportado o «Extrato Combinado» do Millennium BCP; para outros bancos importe o CSV ou XLSX.",
+        "Este PDF não corresponde a nenhum modelo de extrato conhecido. Por agora são suportados o «Extrato Combinado» e o extrato do cartão de crédito do Millennium BCP; para outros bancos importe o CSV ou XLSX.",
       );
     }
     return parsed;

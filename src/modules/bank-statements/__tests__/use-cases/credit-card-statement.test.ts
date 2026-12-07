@@ -43,6 +43,40 @@ describe("Cartão de crédito: o extrato mostra a dívida", () => {
     expect(statement).toMatchObject({ openingBalance: -200_000, closingBalance: -50_000 });
   });
 
+  it("PDF do cartão (movimentos já no sentido da conta): não volta a inverter", async () => {
+    const statements = new FakeBankStatementImportRepository();
+    const movements = new FakeBankMovementRepository();
+    const accounts = new FakeBankAccountRead();
+    accounts.seed(organizationId, "card-1", undefined, "credit_card");
+    const result = await new ImportBankStatementUseCase(statements, movements, accounts).execute({
+      ...cardStatement("card-1"),
+      sourceType: "pdf",
+      openingBalance: 0,
+      closingBalance: 0,
+      movementsInAccountSense: true,
+      movements: [
+        { bookingDate: day("2026-06-01"), valueDate: day("2026-06-02"), description: "COMPRA 0000 GROSSISTA EXEMPLO", amount: 5_930, balanceAfter: -5_930, movementType: "debit" },
+        { bookingDate: day("2026-06-30"), valueDate: day("2026-06-30"), description: "TRANSF P/CONTA EMPR", amount: 5_930, balanceAfter: 0, movementType: "credit" },
+      ],
+    });
+    const saved = await movements.findByStatementId(organizationId, result.id);
+    const byDesc = Object.fromEntries(saved.map((m) => [m.description, m]));
+    expect(byDesc["COMPRA 0000 GROSSISTA EXEMPLO"]).toMatchObject({ movementType: "debit", balanceAfter: -5_930, reconciliationStatus: "saida_nao_justificada" });
+    expect(byDesc["TRANSF P/CONTA EMPR"]).toMatchObject({ movementType: "credit", balanceAfter: 0 });
+  });
+
+  it("PDF do cartão escolhido a partir de uma conta à ordem: recusado, nada gravado", async () => {
+    const statements = new FakeBankStatementImportRepository();
+    const movements = new FakeBankMovementRepository();
+    const accounts = new FakeBankAccountRead();
+    accounts.seed(organizationId, "acc-1", undefined, "account");
+    const hints = { template: "millennium_card_pdf" as const, bankName: "Millennium BCP", bic: null, iban: null, accountNumber: "CARTAO-0000", accountLabel: null, creditCard: { lastFourDigits: "0000", holderName: null, creditLimitCents: null, billingCycleDay: null } };
+    await expect(
+      new ImportBankStatementUseCase(statements, movements, accounts).execute({ ...cardStatement("acc-1"), movementsInAccountSense: true, autoAccount: hints }),
+    ).rejects.toThrow(/extrato de cartão de crédito/);
+    expect(await statements.findAll(organizationId)).toHaveLength(0);
+  });
+
   it("numa conta à ordem nada muda", async () => {
     const statements = new FakeBankStatementImportRepository();
     const movements = new FakeBankMovementRepository();

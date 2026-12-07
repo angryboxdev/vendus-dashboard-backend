@@ -211,6 +211,13 @@ export interface ResolveStatementAccountCommand {
   iban: string | null;
   accountNumber: string | null;
   accountLabel: string | null;
+  /** Extrato de cartão de crédito: a conta é uma conta-cartão (encontrada pelo nº ou pelos 4 últimos dígitos). */
+  creditCard?: {
+    lastFourDigits: string | null;
+    holderName: string | null;
+    creditLimitCents: number | null;
+    billingCycleDay: number | null;
+  };
   /** false = só ver o que aconteceria (pré-visualização). */
   create: boolean;
 }
