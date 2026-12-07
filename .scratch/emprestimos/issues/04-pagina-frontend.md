@@ -1,6 +1,6 @@
 # pagina-frontend
 
-Status: open
+Status: resolved
 Type: task
 Blocked by: 02
 
