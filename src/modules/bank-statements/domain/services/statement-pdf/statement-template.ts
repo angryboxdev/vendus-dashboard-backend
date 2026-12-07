@@ -1,5 +1,5 @@
 /** Modelos de extrato em PDF reconhecidos (um banco novo = um valor novo + uma entrada no registo). */
-export type StatementTemplateId = "millennium_pdf" | "millennium_card_pdf";
+export type StatementTemplateId = "millennium_pdf" | "millennium_card_pdf" | "cgd_pdf";
 
 /** Dados do cartão lidos do extrato do cartão de crédito (para encontrar ou criar a conta-cartão). */
 export interface StatementCreditCard {

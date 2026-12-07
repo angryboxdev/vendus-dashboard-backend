@@ -43,6 +43,7 @@ export type StatementFormat =
   | "generic_xlsx"
   | "generic_csv"
   | "cgd_csv"
+  | "cgd_pdf"
   | "bpi_csv"
   | "santander_csv";
 
@@ -52,6 +53,7 @@ export const STATEMENT_FORMATS: StatementFormat[] = [
   "generic_xlsx",
   "generic_csv",
   "cgd_csv",
+  "cgd_pdf",
   "bpi_csv",
   "santander_csv",
 ];

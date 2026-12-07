@@ -65,6 +65,8 @@ Gere bancos e contas bancárias como entidades de domínio independentes. Fornec
 | Valor | Parser disponível |
 |---|---|
 | `millennium_bcp_csv` | Sim |
+| `millennium_bcp_pdf` | Sim (Extrato Combinado e extrato do cartão de crédito) |
+| `cgd_pdf` | Sim («Consultar extrato» da Caixa Geral de Depósitos) |
 | `generic_xlsx` | Sim |
 | `generic_csv` / `cgd_csv` / `bpi_csv` / `santander_csv` | Futuro |
 

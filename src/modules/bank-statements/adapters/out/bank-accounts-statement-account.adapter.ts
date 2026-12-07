@@ -8,6 +8,7 @@ import type { BankLogoKey, StatementFormat } from "../../../bank-accounts/domain
 const TEMPLATE_BANK: Record<StatementTemplateId, { logoKey: BankLogoKey; statementFormat: StatementFormat; color: string; country: string }> = {
   millennium_pdf: { logoKey: "millennium_bcp", statementFormat: "millennium_bcp_pdf", color: "#C5004F", country: "PT" },
   millennium_card_pdf: { logoKey: "millennium_bcp", statementFormat: "millennium_bcp_pdf", color: "#C5004F", country: "PT" },
+  cgd_pdf: { logoKey: "cgd", statementFormat: "cgd_pdf", color: "#373FAE", country: "PT" },
 };
 
 /** Delega no `ResolveStatementAccountPort` do módulo bank-accounts (mesmo padrão dos outros adapters cross-módulo). */
