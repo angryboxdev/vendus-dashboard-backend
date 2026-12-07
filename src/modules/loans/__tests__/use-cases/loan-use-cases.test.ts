@@ -66,7 +66,7 @@ describe("Empréstimos — casos de uso", () => {
     const { id } = await new CreateLoanUseCase(repo, debits, provision, categories, TODAY).execute({ organizationId: org, ...identity, terms: TERMS });
     const withoutNov = new FakeAccountDebits(DEBITS.slice(0, 4), CREDITS);
     const list = await new ListLoansUseCase(repo, withoutNov, TODAY).execute(org);
-    expect(list).toEqual([expect.objectContaining({ id, debtCents: 6_500_000, divergentCount: 1, next: { dueDate: "2026-12-22", amountCents: 28_902 } })]);
+    expect(list).toEqual([expect.objectContaining({ id, recurrenceId: "rec-1", debtCents: 6_500_000, divergentCount: 1, next: { dueDate: "2026-12-22", amountCents: 28_902 } })]);
     expect(await new ListLoansUseCase(repo, withoutNov, TODAY).execute(other)).toEqual([]);
     const detail = (await new GetLoanUseCase(repo, withoutNov, TODAY).execute(org, id))!;
     expect(detail.installments.slice(0, 6).map((i) => i.state)).toEqual(["matched", "matched", "matched", "matched", "late", "forecast"]);

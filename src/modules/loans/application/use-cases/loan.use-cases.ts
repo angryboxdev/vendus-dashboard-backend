@@ -178,6 +178,7 @@ export class ListLoansUseCase implements ListLoansPort {
           reference: p.reference,
           bankAccountId: p.bankAccountId,
           debitDescription: p.debitDescription,
+          recurrenceId: p.recurrenceId,
           principalCents: p.terms.props.principalCents,
           debtCents: summary.debtCents,
           next: summary.next ? { dueDate: summary.next.dueDate, amountCents: summary.next.totalCents } : null,
