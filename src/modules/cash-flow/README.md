@@ -182,8 +182,15 @@ restaurante tem competência no Vendus; o banco serve para conferir, e um dia de
 - Ainda sem ecrã para editar os parâmetros nem para a conferência de vendas (F4).
 - Faturas parcialmente conciliadas (`partially_reconciled`) não entram como por pagar — a parte em falta só aparece quando for paga. Pagamentos sem documento (ex.: «Pagamento de vencimentos» sem recorrência, TSU) contam pela data do pagamento. Faturas pagas mais de 3 meses depois ficam fora da janela. As plataformas continuam pela data da liquidação no banco.
 - Ocorrência de recorrência sem fatura: o mês é o `period` da ocorrência — confirmar que os salários usam o mês do trabalho e não o do pagamento.
-- Juros: só entram se o movimento dos juros tiver a sua categoria financeira; uma prestação única (capital + juros num só movimento) fica toda de fora até ser repartida.
+- Juros de empréstimos: as prestações de um empréstimo registado no módulo `loans` repartem-se pelo plano (ver «Empréstimos» abaixo). Uma prestação de um empréstimo não registado continua a contar pela categoria do movimento.
 - Comissão do TPA estimada pela taxa do mês, não pela taxa implícita real da conferência.
 
 - O mês só está completo quando todos os extratos das contas estão importados; não há aviso de contas em falta.
 - Contas a pagar só têm grupo (sem categoria): sem fatura, ficam no grupo sem detalhe.
+
+## Empréstimos (módulo `loans`, 2026-12-07)
+
+- **Ligação ao loans:** `LoanSplitReadPort`, implementada por `LoansSplitReadAdapter` sobre o `LoanSplitsPort` do loans (D10, ligado em `server.ts` por `deps.loanSplits`).
+- **Fontes:** `LoanAwareExpenseSourceRead` decora as fontes. Cada débito ligado a uma ocorrência (`ExpenseReferences.occurrenceDebits`, recolhido mesmo com categoria própria) cuja recorrência é de um empréstimo recebe `ExpenseSources.loanSplits`: capital (Fora da DRE › Empréstimos) e encargos («Juros e encargos de financiamento»), em cêntimos, calculados sobre o débito real.
+- **`categorizeDebit`:** usa essa repartição antes da categoria do movimento, sem IVA (`netRatio` 1). O capital, sendo do grupo FDR, sai das despesas do fluxo de caixa e da operação na DRE.
+- **Encargos da contratação** (só DRE): `LoanChargesBankMovementRead` decora a leitura de movimentos dos casos de uso da DRE e acrescenta uma saída virtual na data da contratação, com a categoria dos encargos. O fluxo de caixa não a vê: esse dinheiro foi descontado no crédito do desembolso.

@@ -1,6 +1,6 @@
 # Module: loans
 
-> Status: in-refactor (F1 de 5: motor do plano)
+> Status: active (F1–F3: motor, API, repartição no fluxo de caixa/DRE; F4 página e F5 leitura do contrato por fazer)
 > Last updated: 2026-12-07
 
 ---
@@ -55,21 +55,31 @@ Calcula de forma determinística o plano de um empréstimo e a repartição de c
 
 ### Input (use cases)
 
-- A criar na F2 (ver spec).
+- `PreviewLoanUseCase` — plano + comparação com o extrato (prestações vencidas: batem / diferença / em falta) + crédito do desembolso. Não grava nada (3.º passo da gaveta).
+- `CreateLoanUseCase` — garante as categorias, cria ou adota a recorrência «Prestação» com o previsto dos próximos 3 meses, cria ou adota o movimento recorrente na conta, liga o desembolso e grava.
+- `ListLoansUseCase` / `GetLoanUseCase` — lista (dívida em falta, próxima prestação, termo, % pago, meses em atraso ou com diferença) e detalhe (plano com estado e repartição real de cada mês, cartões).
+- `UpdateLoanUseCase` — corrige condições ou regista uma nova TAN; o previsto dos meses em aberto acompanha.
+- `LoanSplitsService` (`LoanSplitsPort`, para o cash-flow) — repartição de um débito de prestação (recorrência + mês) em capital e encargos, e encargos da contratação num intervalo.
 
 ### Output (domain dependencies)
 
-- A criar na F2 (ver spec).
+- `LoanRepositoryPort` — empréstimos e mudanças de TAN.
+- `AccountDebitsReadPort` — débitos da conta com o texto da prestação; crédito do desembolso.
+- `RecurrenceProvisionPort` — criar/adotar a recorrência e o movimento recorrente; previsto por mês.
+- `LoanCategoriesPort` — capital (código FDR.04) e «Juros e encargos de financiamento» (criada se faltar).
 
 ## Adapters
 
 ### Input
 
-- A criar na F2.
+- `createLoanRouter` → `GET /api/loans`, `GET /api/loans/:id`, `POST /api/loans/preview`, `POST /api/loans`, `PATCH /api/loans/:id` (permissão `finance.banking`).
 
 ### Output
 
-- A criar na F2.
+- `SupabaseLoanRepository` — tabelas `loans` e `loan_rate_changes` (migração `20261231160000_loans.sql`). O plano não se grava: calcula-se na leitura.
+- `BankStatementsAccountDebitsAdapter` — `ListAccountMovementsPort` do bank-statements.
+- `RecurrenceProvisionAdapter` — `CreateRecurrencePort` e `SetOccurrenceForecastsPort` (payable-recurrences) e `CreateReconciliationRulePort` (bank-statements). A regra criada não tem categoria: a repartição vem do plano.
+- `FinancialBaseLoanCategoriesAdapter` — `ListCostCenterCategoriesPort` e `CreateCostCenterCategoryPort` (financial-base).
 
 ## Design decisions
 
@@ -77,6 +87,12 @@ Calcula de forma determinística o plano de um empréstimo e a repartição de c
 - **Fórmulas do piloto.** As fórmulas são as que reproduzem o empréstimo da CGD ao cêntimo (289,02 € e 64 272,00 €). Outros bancos podem arredondar ou contar dias de outra forma; serão validados com casos reais.
 - **Prestação constante (`annuity`).** É fixada no início da amortização e recalculada só quando a TAN muda. A última prestação acerta os cêntimos.
 - **Uso interno.** A repartição serve de controlo de gestão, não de registo contabilístico oficial (decisão do utilizador, 2026-12-07).
+
+- **Plano calculado na leitura, sem prestações gravadas.** As ligações prestação ↔ débito também se calculam a partir do extrato, por isso ficam sempre atuais. Mudanças de TAN gravam-se à parte, para os meses anteriores não mudarem.
+- **Previsto só nos próximos 3 meses.** Criar as 55 ocorrências até ao fim encheria «A pagar». Os meses seguintes ficam com o valor da recorrência, que acompanha a próxima prestação.
+- **Repartição no fluxo de caixa.** O débito de uma prestação ligado à ocorrência fica repartido pelo plano, mesmo que o movimento tenha categoria própria (ex.: uma regra antiga).
+- **«Próxima prestação».** É a primeira por vencer; as vencidas sem débito contam como «em atraso».
+- **`loan_expense_cents`.** A despesa de empréstimos lançada à mão nos parâmetros da DRE (prestações fora do banco) é outra coisa e não se sobrepõe.
 
 ## How to test
 

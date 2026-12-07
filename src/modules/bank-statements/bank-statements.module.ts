@@ -1,3 +1,6 @@
+import { ListAccountMovementsUseCase } from "./application/use-cases/list-account-movements.use-case.js";
+import type { ListAccountMovementsPort } from "./domain/ports/in/account-movements.ports.js";
+import type { CreateReconciliationRulePort } from "./domain/ports/in/bank-statement.ports.js";
 import { PayableRecurrencesOccurrencePaymentAdapter } from "./adapters/out/payable-recurrences-occurrence-payment.adapter.js";
 import type { ReopenOccurrenceFromBankPort, SettleOccurrenceFromBankPort } from "../payable-recurrences/domain/ports/in/bank-payment.ports.js";
 import type { ReopenInvoiceFromBankPort, SettleInvoiceFromBankPort } from "../invoices/domain/ports/in/bank-payment.ports.js";
@@ -96,7 +99,7 @@ export function createBankStatementsModule(
   } | undefined,
   /** Portas do módulo invoices: fatura conciliada por inteiro → paga em cadeia; anulada → reabre. */
   invoicePayment: { settle: SettleInvoiceFromBankPort; reopen: ReopenInvoiceFromBankPort },
-): { router: Router; describeMovement: DescribeMovementPort } {
+): { router: Router; describeMovement: DescribeMovementPort; createReconciliationRule: CreateReconciliationRulePort; listAccountMovements: ListAccountMovementsPort } {
   // V2 (F3): banco e conta encontrados ou criados a partir do extrato (módulo bank-accounts, D10).
   const accountResolver = resolveStatementAccount ? new BankAccountsStatementAccountAdapter(resolveStatementAccount) : undefined;
   // Adapters out
@@ -202,5 +205,6 @@ export function createBankStatementsModule(
   );
 
   // Para o módulo cash-flow (ligado em server.ts): tipo genérico de um movimento.
-  return { router: controller.router, describeMovement: new DescribeMovementUseCase() };
+  // Para o módulo loans (ligado em server.ts): movimento recorrente da prestação e movimentos da conta.
+  return { router: controller.router, describeMovement: new DescribeMovementUseCase(), createReconciliationRule: createRule, listAccountMovements: new ListAccountMovementsUseCase(movementRepo) };
 }

@@ -175,6 +175,9 @@ export const TABLE_REGISTRY = {
   invoice_received_documents: { organizationColumn: "org_id", locationBearing: false },
   // Registo dos tempos de leitura da fila (migração 20261231110000).
   invoice_read_attempts: { organizationColumn: "org_id", locationBearing: false },
+  // Empréstimos: condições do contrato e mudanças da TAN (migração 20261231160000).
+  loans: { organizationColumn: "org_id", locationBearing: false },
+  loan_rate_changes: { organizationColumn: "org_id", locationBearing: false },
   invoice_inbound_attachments: { organizationColumn: "org_id", locationBearing: false },
   // spec E ticket 01: pairing codes and location tokens, both keyed by
   // (org_id, location_id) — see supabase/migrations/20260903072439_create_location_credentials_tables.sql.

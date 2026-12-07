@@ -137,6 +137,16 @@ export class RecurrenceOccurrence {
    * Valid from: forecast, awaiting_invoice
    * Result: invoice_linked
    */
+  /**
+   * Novo valor previsto (ex.: prestação de empréstimo, que muda de mês para mês). Só enquanto a ocorrência
+   * está em previsão; com fatura, paga ou cancelada fica como está.
+   */
+  reestimate(estimatedAmountCents: number): RecurrenceOccurrence {
+    if (this.status !== "forecast" || estimatedAmountCents === this.estimatedAmountCents) return this;
+    if (!Number.isInteger(estimatedAmountCents) || estimatedAmountCents < 0) throw new Error("estimatedAmountCents must be a non-negative integer");
+    return new RecurrenceOccurrence({ ...this.toProps(), estimatedAmountCents, updatedAt: new Date() });
+  }
+
   linkInvoice(invoiceId: string, realAmountCents: number): RecurrenceOccurrence {
     if (this.status !== "forecast" && this.status !== "awaiting_invoice") {
       throw new OccurrenceInvalidTransitionError(this.id, this.status, "invoice_linked");

@@ -97,8 +97,12 @@ export interface ExpenseSources {
       period?: string | null;
       /** Nome do contrato, para listar. */
       label?: string | null;
+      /** Recorrência da ocorrência (para a repartição das prestações de empréstimos). */
+      recurrenceId?: string | null;
     }
   >;
+  /** Prestações de empréstimos: repartição do débito (id do movimento) em capital / encargos, em cêntimos. */
+  loanSplits?: Map<string, { groupId: string; categoryId: string; cents: number }[]>;
 }
 
 /**
@@ -115,6 +119,8 @@ export interface ExpenseReferences {
   invoiceIds: string[];
   payableIds: string[];
   occurrenceIds: string[];
+  /** Débitos ligados a uma ocorrência (com o valor), mesmo com categoria própria — para as prestações de empréstimos. */
+  occurrenceDebits?: { movementId: string; occurrenceId: string; amountCents: number }[];
 }
 
 export interface CostCenterGroupInfo {

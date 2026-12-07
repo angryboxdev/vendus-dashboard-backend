@@ -1,3 +1,5 @@
+import type { LoanSplitsPort } from "../loans/domain/ports/in/loan.ports.js";
+import { LoanAwareExpenseSourceRead, LoanChargesBankMovementRead, LoansSplitReadAdapter } from "./adapters/out/loan-split.adapters.js";
 import type { Router } from "express";
 import { createScopedQuery } from "../../infra/scoped-db/scoped-query.js";
 import type { DescribeMovementPort } from "../bank-statements/domain/ports/in/describe-movement.port.js";
@@ -40,6 +42,8 @@ export interface CashFlowModuleDeps {
   deliveryMarginReport?: GetPlatformMarginReportPort;
   /** Totais guardados na Análise de Vendas (módulo `sales-analysis`): a DRE lê daí as vendas da AirMenu. */
   salesAnalysisTotals?: GetStoredMonthTotalsPort;
+  /** Empréstimos (módulo `loans`): repartição das prestações e encargos da contratação. */
+  loanSplits?: LoanSplitsPort;
 }
 
 /**
@@ -56,16 +60,20 @@ export function createCashFlowModule(deps: CashFlowModuleDeps): CashFlowModule {
   const movementKind = new BankStatementsMovementKindAdapter(deps.describeMovement);
   const parameters = new SupabaseDreParametersRepository(createScopedQuery);
   const categoryVatRatios = new SupabaseCategoryVatRatioReadAdapter(createScopedQuery);
+  // Empréstimos: prestações repartidas (fluxo de caixa e DRE) e encargos da contratação (só DRE).
+  const loanRead = deps.loanSplits ? new LoansSplitReadAdapter(deps.loanSplits) : null;
+  const sourcesWithLoans = loanRead ? new LoanAwareExpenseSourceRead(expenseSources, loanRead) : expenseSources;
+  const dreMovements = loanRead ? new LoanChargesBankMovementRead(bankMovements, loanRead) : bankMovements;
 
-  const getCashFlow = new GetCashFlowUseCase(bankMovements, expenseSources, catalog, movementKind);
+  const getCashFlow = new GetCashFlowUseCase(bankMovements, sourcesWithLoans, catalog, movementKind);
   const getToHandle = new GetCashFlowToHandleUseCase(
     new PayableEntriesSummaryAdapter(deps.getPayableSummary),
     new InvoiceAlertsToReviewAdapter(deps.getInvoiceAlerts),
   );
   const restaurantSales = new VendusRestaurantSalesAdapter(deps.vendusGetSummary);
   const getDre = new GetDreUseCase(
-    bankMovements,
-    expenseSources,
+    dreMovements,
+    sourcesWithLoans,
     catalog,
     movementKind,
     restaurantSales,
@@ -90,7 +98,7 @@ export function createCashFlowModule(deps: CashFlowModuleDeps): CashFlowModule {
     new GetDreParametersUseCase(parameters),
     new SaveDreParametersUseCase(parameters),
     new GetDreRestaurantSalesUseCase(restaurantSales, parameters),
-    new GetDreEntriesUseCase(bankMovements, expenseSources, catalog, movementKind, parameters, categoryVatRatios, expenseSources),
+    new GetDreEntriesUseCase(dreMovements, sourcesWithLoans, catalog, movementKind, parameters, categoryVatRatios, expenseSources),
     new SaveDreDeliveryExtrasUseCase(parameters),
   );
   return { router: controller.router };

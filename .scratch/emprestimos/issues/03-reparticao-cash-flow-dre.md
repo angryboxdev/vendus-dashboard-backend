@@ -1,6 +1,6 @@
 # reparticao-cash-flow-dre
 
-Status: open
+Status: resolved
 Type: task
 Blocked by: 02
 

@@ -1,6 +1,6 @@
 # persistencia-e-api
 
-Status: open
+Status: resolved
 Type: task
 Blocked by: 01
 

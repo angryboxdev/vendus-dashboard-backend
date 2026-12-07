@@ -95,7 +95,7 @@ O extrato manda (ADR-0047). Os juros reais de um mês são o débito menos o cap
   - comissões e selo: `opening_fee_pct`, `opening_fee_min_cents`, `monitoring_fee_pct`, `monitoring_fee_min_cents`, `processing_fee_cents`, `stamp_credit_pct`, `stamp_fees_pct`;
   - ligações e estado: `recurrence_id`, `rule_id`, `disbursement_movement_id`, `contract_path`, `status`, `created_at`, `updated_at`.
   - RLS por organização (padrão do projeto).
-- **`loan_installments`:**
+- ~~**`loan_installments`**~~ — **não se criou** (decisão da F2): o plano calcula-se na leitura e as ligações aos débitos também. Ficou só `loans` + `loan_rate_changes`. Campos previstos que ficaram por criar:
   - `id`, `org_id`, `loan_id`, `n`, `due_date`, `phase`;
   - valores: `capital_cents`, `interest_cents`, `fees_cents`, `stamp_cents`, `total_cents`, `debt_after_cents`;
   - extrato: `occurrence_id`, `movement_id`, `actual_cents`;
