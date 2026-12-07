@@ -68,6 +68,10 @@ export class SupabaseBankMovementReadAdapter implements BankMovementReadPort {
       description: r.description ?? "",
       reconciliationStatus: r.reconciliation_status,
       justificationType: r.justification_type,
+      groupId: r.cost_center_group_id,
+      categoryId: r.cost_center_category_id,
+      vatRate: r.vat_rate === null || r.vat_rate === undefined ? null : Number(r.vat_rate),
+      vatIncluded: r.vat_included,
     }));
   }
 

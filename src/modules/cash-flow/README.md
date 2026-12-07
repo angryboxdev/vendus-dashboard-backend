@@ -157,6 +157,8 @@ restaurante tem competência no Vendus; o banco serve para conferir, e um dia de
 
 ## Decisões de design
 
+- **Devoluções abatem à categoria (ADR-0049, 2026-12-07).** Uma entrada justificada como «devolucao» (`domain/services/refunds.ts`) entra como saída NEGATIVA: na DRE na categoria dela, sem IVA (o mesmo `toNet`, sinal trocado), e no fluxo de caixa reduz o gasto da categoria e as saídas (`countedRefunds`), sem contar como entrada nem para a % justificada. Só esta justificação abate — entradas com categoria e outra justificação (Stripe) não.
+
 - **«Para tratar» num endpoint à parte, com a permissão de Contas a pagar.** São valores de outra área (Financeiro); quem só vê o Mapa (`dre.statement`) recebe 403 e o frontend esconde o painel. Reutiliza os mesmos números de Contas a pagar e dos alertas das faturas — nunca os recalcula.
 
 - **Só o banco (decisão do utilizador, 2026-10-26).** O extrato já mostra as entradas (TPA, plataformas…); o Vendus não entra neste ecrã — fica para a DRE.

@@ -18,6 +18,11 @@ export interface BankCredit {
   restaurantSale?: "card" | "cash" | null;
   reconciliationStatus: string;
   justificationType: string | null;
+  /** Categoria e IVA postos na entrada — só contam numa devolução/estorno (abate à categoria). */
+  groupId?: string | null;
+  categoryId?: string | null;
+  vatRate?: number | null;
+  vatIncluded?: boolean | null;
 }
 
 /** Saída do banco (débito) já com o tipo genérico calculado a partir do descritivo. */

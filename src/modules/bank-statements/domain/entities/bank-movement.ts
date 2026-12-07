@@ -1,3 +1,4 @@
+import { looksLikeRefund } from "../utils/refund-detection.js";
 export type MovementType = "debit" | "credit";
 
 export type ReconciliationStatus =
@@ -10,7 +11,9 @@ export type ReconciliationStatus =
   | "saida_nao_justificada"
   | "transferencia_interna"
   | "divergente"
-  | "ignorado_com_motivo";
+  | "ignorado_com_motivo"
+  /** Entrada que parece devolução/estorno, por classificar (não é receita nem fica aceite sozinha). */
+  | "devolucao_por_classificar";
 
 export type JustificationType =
   | "fatura"
@@ -19,7 +22,9 @@ export type JustificationType =
   | "despesa_bancaria_automatica"
   | "transferencia_interna"
   | "emprestimo_financiamento"
-  | "sem_justificativa";
+  | "sem_justificativa"
+  /** Entrada que devolve um gasto (compra devolvida, estorno, débito revertido): abate à categoria. */
+  | "devolucao";
 
 export type RiskLevel = "low" | "medium" | "high" | "critical";
 
@@ -52,8 +57,14 @@ function justificationToStatus(jt: JustificationType): ReconciliationStatus {
     case "contrato_recorrencia":
     case "despesa_bancaria_automatica":
     case "emprestimo_financiamento":
+    case "devolucao":
       return "justificado";
   }
+}
+
+/** Estado de uma entrada intocada: aceite sozinha, ou por classificar se parecer uma devolução. */
+function untouchedCreditStatus(description: string): ReconciliationStatus {
+  return looksLikeRefund(description) ? "devolucao_por_classificar" : "conciliado_sem_fatura";
 }
 
 /** Returns true if the justification type requires a document. */
@@ -187,12 +198,13 @@ export class BankMovement {
     if (this.justificationType !== null || this.classifiedByRuleId !== null || this.matchedEntityType !== null) return false;
     return this.movementType === "debit"
       ? this.reconciliationStatus === "saida_nao_justificada"
-      : this.reconciliationStatus === "conciliado_sem_fatura";
+      : this.reconciliationStatus === "conciliado_sem_fatura" || this.reconciliationStatus === "devolucao_por_classificar";
   }
 
   /**
    * Factory for a newly imported movement.
-   * Debits start as "saida_nao_justificada"; credits are auto-resolved as "conciliado_sem_fatura".
+   * Debits start as "saida_nao_justificada"; credits are auto-resolved as "conciliado_sem_fatura", except
+   * those that look like refunds (`looksLikeRefund`), which start as "devolucao_por_classificar".
    */
   static create(props: {
     bankAccountId?: string | null;
@@ -210,7 +222,7 @@ export class BankMovement {
     if (!props.description.trim()) throw new Error("Movement description is required");
 
     const initialStatus: ReconciliationStatus =
-      props.movementType === "debit" ? "saida_nao_justificada" : "conciliado_sem_fatura";
+      props.movementType === "debit" ? "saida_nao_justificada" : untouchedCreditStatus(props.description);
 
     const now = new Date();
     return new BankMovement({
@@ -459,7 +471,7 @@ export class BankMovement {
       ? "pendente_de_documento"
       : this.movementType === "debit"
         ? "saida_nao_justificada"
-        : "conciliado_sem_fatura";
+        : untouchedCreditStatus(this.description);
     return new BankMovement({
       ...this.toProps(),
       reconciliationStatus: resetStatus,

@@ -14,6 +14,7 @@ import type {
 } from "../entities/cash-flow.js";
 import { daysBetween } from "./cash-flow-period.js";
 import { categorizeDebit, type ExpenseShare } from "./expense-categorizer.service.js";
+import { isRefund, refundAsDebit } from "./refunds.js";
 
 /** Grupo de centro de custo fora da DRE (retiradas, transferências internas, IVA, empréstimos). */
 const OUT_OF_DRE_GROUP_CODE = "FDR";
@@ -66,6 +67,25 @@ export function countedDebits(debits: BankDebit[], sources: ExpenseSources, cata
     );
     const amountCents = shares.reduce((a, s) => a + s.amountCents, 0);
     if (amountCents > 0) out.push({ debit, shares, amountCents });
+  }
+  return out;
+}
+
+/**
+ * Devoluções/estornos como saídas NEGATIVAS na categoria onde foram postos: reduzem o gasto dessa
+ * categoria e o total de saídas, em vez de contarem como receita.
+ */
+export function countedRefunds(credits: BankCredit[], sources: ExpenseSources, catalog: CostCenterCatalog): CountedDebit[] {
+  const outOfDre = new Set(catalog.groups.filter((g) => g.code === OUT_OF_DRE_GROUP_CODE).map((g) => g.id));
+  const out: CountedDebit[] = [];
+  for (const credit of credits) {
+    if (!isRefund(credit) || isExcluded(credit)) continue;
+    const debit = refundAsDebit(credit);
+    const shares = categorizeDebit(debit, sources, catalog)
+      .filter((s) => s.amountCents > 0 && !(s.groupId && outOfDre.has(s.groupId)))
+      .map((s) => ({ ...s, amountCents: -s.amountCents }));
+    const amountCents = shares.reduce((a, s) => a + s.amountCents, 0);
+    if (amountCents < 0) out.push({ debit, shares, amountCents });
   }
   return out;
 }
@@ -204,11 +224,13 @@ function categories(current: CountedDebit[], previous: CountedDebit[], catalog: 
  */
 export function buildCashFlowReport(input: BuildCashFlowInput): CashFlowReport {
   const { period, sources, catalog } = input;
-  const current = countedDebits(input.current.debits, sources, catalog);
-  const previous = countedDebits(input.previous.debits, sources, catalog);
+  const currentDebits = countedDebits(input.current.debits, sources, catalog);
+  const current = [...currentDebits, ...countedRefunds(input.current.credits, sources, catalog)];
+  const previous = [...countedDebits(input.previous.debits, sources, catalog), ...countedRefunds(input.previous.credits, sources, catalog)];
 
-  const currentCredits = input.current.credits.filter((c) => !isExcluded(c));
-  const previousCredits = input.previous.credits.filter((c) => !isExcluded(c));
+  // Devoluções não são receita: entram nas saídas (negativas), não nas entradas.
+  const currentCredits = input.current.credits.filter((c) => !isExcluded(c) && !isRefund(c));
+  const previousCredits = input.previous.credits.filter((c) => !isExcluded(c) && !isRefund(c));
 
   const days = dailySeries(period.from, period.to, currentCredits, current);
   const previousDays = dailySeries(period.previous.from, period.previous.to, previousCredits, previous);
@@ -221,6 +243,6 @@ export function buildCashFlowReport(input: BuildCashFlowInput): CashFlowReport {
     previousTotals: totals(previousDays),
     inflowKinds: inflowKinds(currentCredits, previousCredits),
     categories: categories(current, previous, catalog),
-    justification: justification(current),
+    justification: justification(currentDebits),
   };
 }
