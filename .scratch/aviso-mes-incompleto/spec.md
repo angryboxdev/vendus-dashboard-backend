@@ -1,6 +1,6 @@
 # Spec — Aviso de mês incompleto (Fluxo de caixa, DRE e Controle geral)
 
-Status: rascunho — por aprovar pelo utilizador
+Status: aprovada (2026-12-07 — utilizador: «segue o recomendado»)
 Data: 2026-12-07
 Módulos: `bank-statements` (dono da cobertura), `cash-flow` (expõe), `bank-accounts` (lista de contas); frontend `cash-flow`.
 
@@ -29,19 +29,19 @@ Para uma janela `[from, to]` e cada conta considerada:
 
 Generalizar `monthCoverage` numa função `rangeCoverage(periods, from, to)` que devolve também `missingRanges: {from, to}[]`; `monthCoverage` passa a usá-la (sem mudar o seu resultado — testes atuais continuam verdes).
 
-**Cobertura pelo período do extrato, não pelos movimentos:** um dia sem movimentos dentro do período do extrato está coberto; um movimento fora de qualquer período (importação antiga sem período fiável) — ver pergunta Q4.
+**Cobertura pelo período do extrato, não pelos movimentos:** um dia sem movimentos dentro do período do extrato está coberto; um dia com movimentos importados fora de qualquer período (importação antiga sem período fiável) também conta como coberto (Q4).
 
 ### 4.2 Contas consideradas
-Proposta (ver Q1/Q2): contas **ativas** da organização, de todos os tipos (conta e cartão de crédito); contas inativas só se tiverem extrato que toque a janela.
+Decisão (Q1/Q2): contas **ativas** da organização, de todos os tipos (conta e cartão de crédito); contas inativas só se tiverem extrato que toque a janela.
 
 ### 4.3 Mês corrente
-Os extratos chegam com atraso. Proposta (Q3): no mês corrente, a janela esperada termina **ontem**, e o aviso é **informativo** («Extratos até 05/12; faltam 06/12–07/12 em Conta X»); num mês fechado é **aviso** (âmbar).
+Os extratos chegam com atraso. Decisão (Q3): no mês corrente, a janela esperada termina **ontem**, e o aviso é **informativo** («Extratos até 05/12; faltam 06/12–07/12 em Conta X»); num mês fechado é **aviso** (âmbar).
 
 ### 4.4 Onde aparece (frontend)
 - **Fluxo de caixa** (`CashFlowView`), **DRE** (`DreView`) e **Controle geral** (`ControleGeralView`): faixa no topo, só quando incompleto:
   «Mês incompleto — falta o extrato de: **Millennium ···1234** (16/12–31/12), **CGD** (todo o mês). Os valores podem estar abaixo do real.» + botão «Importar extrato» por conta (vai para Bancos → conta → mês).
 - Fluxo de caixa: se o **período de comparação** (mês anterior) estiver incompleto, nota curta junto à comparação («Comparação com mês incompleto»).
-- Mês completo: nada (ou um ✓ discreto «Extratos completos» — Q5).
+- Mês completo: nada (Q5).
 
 ## 5. Desenho técnico (hexagonal)
 
@@ -72,13 +72,13 @@ Sem migração (usa `bank_statement_imports.period_start/period_end` e `bank_acc
 - `cash-flow`: severidade (mês corrente vs. fechado, janela até ontem), cobertura do período anterior, `GetCashFlowUseCase`/`GetDreUseCase` com fake da porta.
 - Frontend: typecheck (`npx tsc -p tsconfig.app.json --noEmit`); faixa visível/ausente.
 
-## 7. Perguntas para o utilizador (com proposta)
-- **Q1** Cartões de crédito contam para «mês completo»? Proposta: **sim** (as despesas do cartão entram no fluxo de caixa).
-- **Q2** Contas inativas: proposta **só se tiverem extrato na janela**. Alternativa: ignorar sempre.
-- **Q3** Mês corrente: janela esperada até **ontem**, aviso só informativo? Ou até ao último dia útil?
-- **Q4** Movimentos importados sem período de extrato fiável (importações antigas): contam como cobertura desses dias? Proposta: **sim**, o dia com movimentos conta como coberto (alinhado com `computeMonthFigures`).
-- **Q5** Mês completo mostra um ✓ discreto, ou nada?
-- **Q6** DRE: avisar também se faltar extrato nos meses vizinhos da janela de pagamentos (faturas pagas adiantadas/a prazo)? Proposta: **não** nesta fase.
+## 7. Decisões (2026-12-07, utilizador: «segue o recomendado»)
+- **Q1** Cartões de crédito contam para «mês completo»: **sim**.
+- **Q2** Contas inativas: **só se tiverem extrato na janela**.
+- **Q3** Mês corrente: janela esperada **até ontem**; aviso **informativo**. Mês fechado: aviso âmbar.
+- **Q4** Dias com movimentos importados contam como cobertos, mesmo fora do período de um extrato: **sim** (alinhado com `computeMonthFigures`).
+- **Q5** Mês completo: **nada** (sem ✓) — não havia recomendação; escolhida a opção mínima, fácil de mudar.
+- **Q6** DRE: **não** avisa pelos meses vizinhos da janela de pagamentos nesta fase.
 
 ## 8. Fases (uma de cada vez, com relatório e autorização)
 1. `issues/01` — Backend `bank-statements`: `rangeCoverage` + `GetStatementCoveragePort` + caso de uso + ligação ao `bank-accounts`.

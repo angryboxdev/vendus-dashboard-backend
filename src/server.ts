@@ -1843,7 +1843,7 @@ const bankStatementsModule = createBankStatementsModule(bankAccountsModule.accou
 }, {
   settle: invoicesModule.settleInvoiceFromBank,
   reopen: invoicesModule.reopenInvoiceFromBank,
-});
+}, bankAccountsModule.listBanks);
 app.use("/api", bankStatementsModule.router);
 
 // Cash flow module (hexagonal) — «Fluxo de caixa» do Mapa de rentabilidade: entradas vs saídas do

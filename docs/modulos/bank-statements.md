@@ -13,6 +13,7 @@ Implementado e em produção. Último trabalho (ramo `financeiro-v2`, 2026-12-04
 - Devoluções e estornos: entradas que abatem à categoria do gasto (ADR-0049; migração `20261231150000_bank_movements_refunds`).
 - Extratos em PDF lidos por posição: «Extrato Combinado» Millennium, cartão de crédito Millennium (`millennium_card_pdf`) e «Consultar extrato» da CGD (`cgd_pdf`); também TXT, CSV e XLSX do Millennium (datas dos XLSX corrigidas).
 - «TRANSF P/CONTA EMPR» do cartão é transferência interna.
+- Em curso (`.scratch/aviso-mes-incompleto/`, fase 1 feita, sem push): `GetStatementCoveragePort` — cobertura dos extratos por conta numa janela de dias, para o aviso de mês incompleto no Fluxo de caixa e na DRE.
 
 ## Arquitetura
 - Código: `src/modules/bank-statements/` (domain, application, adapters); composição: `bank-statements.module.ts`; documentação detalhada: `src/modules/bank-statements/README.md`.
