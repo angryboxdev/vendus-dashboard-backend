@@ -57,7 +57,9 @@ export class SupabasePayableEntryMatchReadAdapter implements PayableEntryMatchRe
       .gte("amount", min)
       .lte("amount", max)
       .gte("due_date", opts.dateFrom)
-      .lte("due_date", opts.dateTo);
+      .lte("due_date", opts.dateTo)
+      // Contrato do port: só pendentes/em atraso — pagas e anuladas voltavam a ser sugeridas.
+      .not("status", "in", "(paid,cancelled)");
 
     if (error) throw new Error(error.message);
 

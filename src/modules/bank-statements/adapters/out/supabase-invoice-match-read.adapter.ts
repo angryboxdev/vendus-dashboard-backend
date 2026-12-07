@@ -40,7 +40,7 @@ export class SupabaseInvoiceMatchReadAdapter implements InvoiceMatchReadPort {
       .not("payment_group_id", "is", null)
       .eq("currency", opts.currency)
       .neq("reconciliation_status", "reconciled")
-      .neq("status", "cancelled")
+      .not("status", "in", "(cancelled,draft_ai)")
       .or(
         `and(due_date.gte.${opts.dateFrom},due_date.lte.${opts.dateTo}),and(invoice_date.gte.${opts.dateFrom},invoice_date.lte.${opts.dateTo})`
       )
@@ -71,6 +71,7 @@ export class SupabaseInvoiceMatchReadAdapter implements InvoiceMatchReadPort {
       .eq("currency", opts.currency)
       .in("document_type", ["invoice", "credit_note"])
       .neq("reconciliation_status", "reconciled")
+      .not("status", "in", "(cancelled,draft_ai)")
       .lte("invoice_date", opts.maxDate)
       .order("invoice_date", { ascending: false })
       .limit(200);
@@ -106,6 +107,8 @@ export class SupabaseInvoiceMatchReadAdapter implements InvoiceMatchReadPort {
       .gte("total_with_vat", min)
       .lte("total_with_vat", max)
       .neq("reconciliation_status", "reconciled")
+      // Anuladas e rascunhos por rever nunca são candidatas (2026-12-06).
+      .not("status", "in", "(cancelled,draft_ai)")
       .or(
         `and(paid_at.gte.${opts.dateFrom},paid_at.lte.${opts.dateTo}),and(due_date.gte.${opts.dateFrom},due_date.lte.${opts.dateTo}),and(invoice_date.gte.${opts.dateFrom},invoice_date.lte.${opts.dateTo})`
       );

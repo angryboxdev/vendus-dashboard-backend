@@ -27,8 +27,17 @@ export const AMOUNT_MATCH_TOLERANCE_CENTS = 100;
 
 /** Formas jurídicas e termos genéricos que não identificam o fornecedor. */
 const NAME_STOP_WORDS = new Set([
-  "lda", "limitada", "sa", "unipessoal", "ltda", "sl", "slu", "sociedade", "comercial", "comercio", "portugal",
-  "portuguesa", "servicos", "industria", "distribuicao", "grupo", "cia", "companhia", "the", "and",
+  "lda", "limitada", "sa", "unipessoal", "unip", "ltda", "sl", "slu", "sociedade", "comercial", "comercio", "portugal",
+  "portuguesa", "portugues", "servicos", "servico", "industria", "distribuicao", "distribuidora", "grupo", "cia",
+  "companhia", "the", "and", "com", "www",
+  // Setor/atividade: aparecem em fornecedores diferentes (2026-12-06 — «energia» casava Goldenergy com
+  // Águas e Energia do Porto, «comunicacoes» casava qualquer operadora).
+  "energia", "energy", "aguas", "agua", "seguros", "seguro", "comunicacoes", "telecomunicacoes", "gestao",
+  "solucoes", "instituto", "nacional", "internacional", "alimentar", "alimentares",
+  // Localidades: «Águas e Energia do Porto» casava com «MAKRO GAIA PORTO».
+  "porto", "lisboa", "gaia", "vila", "nova", "braga", "coimbra", "norte", "sul", "centro",
+  // Envelope do banco que às vezes fica no nome do fornecedor.
+  "trf", "transf", "pagserv", "compra", "pagamento", "pagamentos", "debito", "direto", "mdb",
 ]);
 
 /**
@@ -47,8 +56,31 @@ export function supplierNameInDescription(supplierName: string, movementDesc: st
     .some((w) => desc.includes(` ${w} `));
 }
 
+/**
+ * Uma fatura emitida mais de 1 dia DEPOIS do pagamento é implausível como «a» fatura deste pagamento
+ * (o dia de margem cobre o cartão lançado na véspera). Medido 2026-12-06: com 3 dias, o débito NOS de
+ * 21/09 ia para a fatura emitida a 24/09 (a do mês seguinte). Pagamentos adiantados continuam
+ * sugeridos — só nunca com 1 clique.
+ */
+export const LATE_ISSUE_DAYS = 1;
+/** Teto da confiança quando a sugestão não pode ser «segura» (o «Confirmar» de 1 clique só abaixo de 90%). */
+export const NOT_SAFE_CAP = 0.85;
+/** A partir daqui a sugestão é «segura» (frontend: SAFE_CONFIDENCE) — a ambiguidade tem de ficar abaixo. */
+export const SAFE_CONFIDENCE = 0.9;
+
 export interface CandidateScore {
   confidence: number;
+  /**
+   * Pontuação sem teto, para ordenar: com o teto em 1 duas faturas do mesmo fornecedor e valor
+   * (NOS 49,49 todos os meses) empatavam sempre e ganhava a ordem da base de dados.
+   */
+  rankScore: number;
+  /** Documento emitido mais de 1 dia depois do movimento (pagar antes da fatura existir é raro). */
+  issuedLate: boolean;
+  /** O vencimento é o próprio dia do movimento (débito direto). */
+  dueOnDay: boolean;
+  /** Dias até à data mais próxima do documento (999 sem datas). */
+  nearestDays: number;
   /** Fornecedor aprendido para esta descrição, ou o nome do fornecedor aparece na descrição. */
   nameMatched: boolean;
   /** Valor do documento (total ou saldo em aberto) a ≤ 1 € do movimento. */
@@ -63,6 +95,9 @@ export function scoreCandidate(opts: {
   candidateDates: (string | null)[];
   candidateName: string;
   candidateSupplierId: string | null;
+  /** Vencimento e emissão em separado (YYYY-MM-DD), para o desempate fino e a fatura emitida depois. */
+  dueDate?: string | null;
+  issueDate?: string | null;
   movementAmount: number;
   movementDate: Date;
   movementDesc: string;
@@ -80,11 +115,11 @@ export function scoreCandidate(opts: {
 
   // A data mais próxima: numa compra com cartão a fatura é do próprio dia mas vence 30 dias depois —
   // usar só o vencimento tirava o bónus a uma correspondência certa.
-  const diffs = opts.candidateDates
-    .filter((d): d is string => !!d)
-    .map((d) => Math.abs((opts.movementDate.getTime() - new Date(d.slice(0, 10) + "T00:00:00.000Z").getTime()) / 86_400_000));
+  const signed = (d: string) => Math.round((new Date(d.slice(0, 10) + "T00:00:00.000Z").getTime() - opts.movementDate.getTime()) / 86_400_000);
+  const diffs = opts.candidateDates.filter((d): d is string => !!d).map((d) => Math.abs(signed(d)));
+  const nearestDays = diffs.length > 0 ? Math.min(...diffs) : 999;
   if (diffs.length > 0) {
-    const diff = Math.min(...diffs);
+    const diff = nearestDays;
     if (diff <= 7) score += DATE_CLOSE_BONUS;
     else if (diff <= 30) score += DATE_NEAR_BONUS;
   }
@@ -99,7 +134,52 @@ export function scoreCandidate(opts: {
     amountDiff <= AMOUNT_MATCH_TOLERANCE_CENTS ||
     Math.abs(opts.candidateOpenBalance - opts.movementAmount) <= AMOUNT_MATCH_TOLERANCE_CENTS;
 
-  return { confidence: Math.min(1, score), nameMatched: hinted || named, amountMatched };
+  const issuedLate = !!opts.issueDate && signed(opts.issueDate) > LATE_ISSUE_DAYS;
+  const dueOnDay = !!opts.dueDate && signed(opts.dueDate) === 0;
+  const confidence = issuedLate ? Math.min(NOT_SAFE_CAP, score) : Math.min(1, score);
+  return { confidence, rankScore: score, issuedLate, dueOnDay, nearestDays, nameMatched: hinted || named, amountMatched };
+}
+
+type Ranked = Pick<CandidateScore, "rankScore" | "issuedLate" | "dueOnDay" | "nearestDays">;
+
+/**
+ * Ordem dos candidatos (o melhor primeiro): pontuação sem teto; depois o emitido antes do pagamento;
+ * depois o que vence no próprio dia; depois a data mais próxima. Medido 2026-12-06 nas 82 conciliações
+ * feitas à mão: a ordem antiga só acertava à primeira em 71 (empates a 100% entre faturas iguais).
+ */
+export function compareCandidates(a: Ranked, b: Ranked): number {
+  if (a.rankScore !== b.rankScore) return b.rankScore - a.rankScore;
+  if (a.issuedLate !== b.issuedLate) return a.issuedLate ? 1 : -1;
+  if (a.dueOnDay !== b.dueOnDay) return a.dueOnDay ? -1 : 1;
+  return a.nearestDays - b.nearestDays;
+}
+
+/** Diferença de pontuação a partir da qual o primeiro ganha claramente ao segundo. */
+const CLEAR_LEAD = 0.1;
+
+/**
+ * Dois candidatos fortes que nada separa com clareza (mesma plausibilidade de data, mesmo «vence no
+ * dia» e pontuações a menos de 0,1): escolher um seria adivinhar — nunca pode ser «segura».
+ */
+export function isAmbiguousPair(best: Ranked, second: Ranked): boolean {
+  return (
+    best.issuedLate === second.issuedLate &&
+    best.dueOnDay === second.dueOnDay &&
+    Math.abs(best.rankScore - second.rankScore) < CLEAR_LEAD
+  );
+}
+
+/**
+ * Ordena os candidatos e, quando o melhor forte é ambíguo com outro forte, baixa a confiança de
+ * ambos para menos de 90%: continuam sugeridos, mas o «Confirmar» de um clique não dispara.
+ */
+export function rankCandidates<T extends CandidateScore>(list: readonly T[]): T[] {
+  const sorted = [...list].sort(compareCandidates);
+  const strong = sorted.filter(isStrongSuggestion);
+  const [best, second] = strong;
+  if (!best || !second || !isAmbiguousPair(best, second)) return sorted;
+  const tied = new Set(strong.filter((c) => isAmbiguousPair(best, c)));
+  return sorted.map((c) => (tied.has(c) && c.confidence >= SAFE_CONFIDENCE ? { ...c, confidence: NOT_SAFE_CAP } : c));
 }
 
 /** Uma sugestão só aparece com nome E valor a bater e confiança ≥ 70%. */

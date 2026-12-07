@@ -583,6 +583,11 @@ export interface MovementCandidate {
   nameMatched: boolean;
   /** Total ou saldo em aberto a ≤ 1 € do movimento. */
   amountMatched: boolean;
+  /** Pontuação sem teto e sinais de data para ordenar e desempatar (ver `compareCandidates`). */
+  rankScore: number;
+  issuedLate: boolean;
+  dueOnDay: boolean;
+  nearestDays: number;
 }
 
 export interface FindMovementCandidatesQuery {

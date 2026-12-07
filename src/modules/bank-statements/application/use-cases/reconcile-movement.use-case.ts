@@ -1,5 +1,5 @@
 import { MovementNotFoundError } from "../../domain/errors.js";
-import { normalizeBankDescription } from "../../domain/utils/bank-description.js";
+import { isGenericDescriptionKey, normalizeBankDescription } from "../../domain/utils/bank-description.js";
 import type { BankMovementRepositoryPort } from "../../domain/ports/out/bank-movement-repository.port.js";
 import type { MovementMatchHintPort } from "../../domain/ports/out/movement-match-hint.port.js";
 import type { InvoiceMatchReadPort } from "../../domain/ports/out/invoice-match-read.port.js";
@@ -153,12 +153,18 @@ export class ReconcileMovementUseCase implements ReconcileMovementPort {
 
     // ── 10. Save learning hint — only for single-entity full-movement matches ─
 
+    // O fornecedor vem da fatura/conta gravada (não do pedido do cliente) e descrições genéricas
+    // («duc», «pagserv instituto nacional») não ensinam nada — ligavam o fornecedor errado.
     const isFull = updated.reconciliationAmountDiff === null;
     const firstLink = command.entityLinks[0]!;
-    if (isFull && command.entityLinks.length === 1 && firstLink.supplierId) {
+    if (isFull && command.entityLinks.length === 1) {
+      const supplierId =
+        firstLink.entityType === "invoice"
+          ? invoiceMap.get(firstLink.entityId)?.supplierId
+          : payableMap.get(firstLink.entityId)?.supplierId;
       const normalizedDesc = normalizeBankDescription(movement.description);
-      if (normalizedDesc.length > 0) {
-        await this.hint.save(organizationId, normalizedDesc, firstLink.supplierId);
+      if (supplierId && normalizedDesc.length > 0 && !isGenericDescriptionKey(normalizedDesc)) {
+        await this.hint.save(organizationId, normalizedDesc, supplierId);
       }
     }
 

@@ -202,8 +202,8 @@ describe("FindMovementCandidatesUseCase", () => {
     expect(ids).toContain("inv-free");
   });
 
-  it("includes invoice partially allocated to another movement (openBalance > 0)", async () => {
-    // Invoice total = 12_000, partially allocated (3_000) → openBalance = 9_000 > 0 → included
+  it("scores a partially paid invoice by its open balance (no longer by its total)", async () => {
+    // Fatura 12 000 com 3 000 já pagos: falta 9 000 — um movimento de 12 000 não a paga.
     invoiceRead.setcandidates(organizationId, [
       makeInvoiceCandidate({ id: "inv-partial", totalWithVat: 12_000 }),
     ]);
@@ -219,9 +219,96 @@ describe("FindMovementCandidatesUseCase", () => {
 
     const result = await useCase.execute({ organizationId, movementId: movement.id });
     const candidate = result.find((c) => c.entityId === "inv-partial");
+    expect(candidate?.amountMatched ?? false).toBe(false);
+  });
+
+  it("matches a partially paid invoice whose open balance equals the movement", async () => {
+    invoiceRead.setcandidates(organizationId, [
+      makeInvoiceCandidate({ id: "inv-partial", totalWithVat: 15_000 }),
+    ]);
+    await linkRepo.saveAll(organizationId, [{
+      id: "link-1",
+      movementId: "other-movement-id",
+      entityType: "invoice",
+      entityId: "inv-partial",
+      amountCents: 15_000,
+      allocatedAmountCents: 3_000,
+      entityLabel: "EDP SA — FT 2026/partial",
+    }]);
+
+    const result = await useCase.execute({ organizationId, movementId: movement.id });
+    const candidate = result.find((c) => c.entityId === "inv-partial");
     expect(candidate).toBeDefined();
-    expect(candidate!.openBalanceCents).toBe(9_000);   // 12_000 - 3_000
-    expect(candidate!.amountCents).toBe(12_000);        // entity total preserved
+    expect(candidate!.openBalanceCents).toBe(12_000);
+    expect(candidate!.amountCents).toBe(15_000); // total da fatura preservado
+    expect(candidate!.amountMatched).toBe(true);
+  });
+
+  it("never suggests purchase invoices or payables for money coming in (credit)", async () => {
+    const credit = BankMovement.create({
+      statementImportId: "stmt-1", bookingDate: BOOKING_DATE, valueDate: BOOKING_DATE,
+      description: "TRF EDP SA REEMBOLSO", amount: 12_000, balanceAfter: 100_000,
+      movementType: "credit", deduplicationHash: "h-credit",
+    });
+    await movementRepo.saveBulk(organizationId, [credit]);
+    invoiceRead.setcandidates(organizationId, [makeInvoiceCandidate()]);
+    payableRead.setCandidates(organizationId, [makePayableCandidate()]);
+
+    expect(await useCase.execute({ organizationId, movementId: credit.id })).toEqual([]);
+  });
+
+  it("excludes cancelled / draft invoices and paid / cancelled payables", async () => {
+    invoiceRead.setcandidates(organizationId, [
+      makeInvoiceCandidate({ id: "inv-cancelled", status: "cancelled" }),
+      makeInvoiceCandidate({ id: "inv-draft", status: "draft_ai" }),
+      makeInvoiceCandidate({ id: "inv-ok" }),
+    ]);
+    payableRead.setCandidates(organizationId, [
+      makePayableCandidate({ id: "pe-paid", status: "paid" }),
+      makePayableCandidate({ id: "pe-cancelled", status: "cancelled" }),
+      makePayableCandidate({ id: "pe-ok" }),
+    ]);
+
+    const ids = (await useCase.execute({ organizationId, movementId: movement.id })).map((c) => c.entityId);
+    expect(ids.sort()).toEqual(["inv-ok", "pe-ok"]);
+  });
+
+  it("two identical open invoices of the same supplier: the one due on the movement's day comes first, neither is 'safe'", async () => {
+    // Débito direto NOS 49,49 — duas faturas iguais em aberto (junho e julho).
+    invoiceRead.setcandidates(organizationId, [
+      makeInvoiceCandidate({ id: "inv-jun", invoiceDate: "2026-06-01", dueDate: "2026-06-30" }),
+      makeInvoiceCandidate({ id: "inv-jul", invoiceDate: "2026-07-01", dueDate: "2026-07-03" }),
+    ]);
+
+    const result = await useCase.execute({ organizationId, movementId: movement.id });
+    expect(result.map((c) => c.entityId)).toEqual(["inv-jul", "inv-jun"]);
+  });
+
+  it("an invoice issued days AFTER the payment is ranked below and never reaches 90%", async () => {
+    invoiceRead.setcandidates(organizationId, [
+      makeInvoiceCandidate({ id: "inv-later", invoiceDate: "2026-07-10", dueDate: "2026-07-10" }),
+      makeInvoiceCandidate({ id: "inv-before", invoiceDate: "2026-06-28", dueDate: "2026-06-28" }),
+    ]);
+
+    const result = await useCase.execute({ organizationId, movementId: movement.id });
+    expect(result[0]!.entityId).toBe("inv-before");
+    const later = result.find((c) => c.entityId === "inv-later")!;
+    expect(later.issuedLate).toBe(true);
+    expect(later.confidence).toBeLessThan(0.9);
+  });
+
+  it("ignores the learned supplier of a generic description", async () => {
+    const generic = BankMovement.create({
+      statementImportId: "stmt-1", bookingDate: BOOKING_DATE, valueDate: BOOKING_DATE,
+      description: "DUC 123456789", amount: 12_000, balanceAfter: 88_000,
+      movementType: "debit", deduplicationHash: "h-duc",
+    });
+    await movementRepo.saveBulk(organizationId, [generic]);
+    await hint.save(organizationId, "duc", "sup-1");
+    invoiceRead.setcandidates(organizationId, [makeInvoiceCandidate()]);
+
+    const [c] = await useCase.execute({ organizationId, movementId: generic.id });
+    expect(c!.nameMatched).toBe(false);
   });
 
   it("excludes payable_entry fully allocated to another movement (openBalance = 0)", async () => {
