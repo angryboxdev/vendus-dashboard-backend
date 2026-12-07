@@ -30,6 +30,7 @@ export class SetOccurrenceForecastsUseCase implements SetOccurrenceForecastsPort
         if (next !== existing) await this.occurrenceRepo.update(organizationId, next);
         continue;
       }
+      if (command.createUntilPeriod && f.period > command.createUntilPeriod) continue;
       await this.occurrenceRepo.save(
         organizationId,
         RecurrenceOccurrence.create({ recurrenceId, period: f.period, estimatedAmountCents: f.amountCents, dueDate: new Date(`${f.dueDate}T00:00:00.000Z`), requireInvoice: recurrence.requireInvoice }),

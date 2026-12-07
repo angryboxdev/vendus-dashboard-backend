@@ -53,6 +53,8 @@ export interface CreateLoanPort {
 
 export interface LoanListItem extends LoanIdentity {
   id: string;
+  /** Recorrência «Prestação» do empréstimo (o ecrã das Recorrências abre o empréstimo a partir dela). */
+  recurrenceId: string | null;
   principalCents: number;
   debtCents: number;
   next: { dueDate: string; amountCents: number } | null;

@@ -41,6 +41,17 @@ describe("Previsto mês a mês vindo do plano de um empréstimo", () => {
     expect(nov).toMatchObject({ status: "paid", estimatedAmountCents: 28_902 });
   });
 
+  it("depois do horizonte só atualiza as ocorrências que já existem (não cria)", async () => {
+    const { occurrenceRepo, rec, forecasts } = await setup();
+    await forecasts.execute({ organizationId, recurrenceId: rec.id, forecasts: [{ period: "2027-03", dueDate: "2027-03-22", amountCents: 28_902 }] });
+    await forecasts.execute({
+      organizationId, recurrenceId: rec.id, createUntilPeriod: "2027-02",
+      forecasts: [{ period: "2027-03", dueDate: "2027-03-22", amountCents: 148_427 }, { period: "2027-04", dueDate: "2027-04-22", amountCents: 148_004 }],
+    });
+    const occ = await occurrenceRepo.findAll(organizationId, { recurrenceId: rec.id });
+    expect(occ.map((o) => [o.period, o.estimatedAmountCents])).toEqual([["2027-03", 148_427]]);
+  });
+
   it("previsto que mudou numa ocorrência em previsão → atualizado", async () => {
     const { occurrenceRepo, rec, forecasts } = await setup();
     await forecasts.execute({ organizationId, recurrenceId: rec.id, forecasts: [{ period: "2027-02", dueDate: "2027-02-22", amountCents: 148_850 }] });
