@@ -6,12 +6,9 @@
 A Angrybox tem custos que vêm de muitos sítios diferentes — fornecedores de ingredientes, serviços de limpeza, rendas, plataformas de marketing, software. Sem uma estrutura que organize esses custos, é impossível responder a perguntas simples como "quanto gastámos em operações este mês?" ou "este custo entra na DRE ou é CAPEX?".
 
 ## Estado atual
-Implementado (fornecedores, grupos/subcategorias de CC, canais, identidade da organização, calendário de entregas). F2 §2.1 no ramo `financeiro`.
-
-**Funcionalidades relevantes** (`[ramo financeiro]` = commits locais/ramo não integrado em `main`):
-- [ramo financeiro] Ficha do fornecedor: modo financeiro preferido, destino habitual (loja), tipo financeiro editável, política «Decidir no documento» (`default_stock_policy = decide_per_document`).
-- [ramo financeiro] Exceções por loja (`supplier_location_rules`): política de Stock e/ou CC; `GET/PUT/DELETE /financial-base/suppliers/:id/location-rules[/:locationId]`.
-- [ramo financeiro] Validação no servidor: subcategoria ativa e do grupo; loja da organização e ativa (erros 400).
+Implementado e em produção (fornecedores, grupos/subcategorias de CC, canais, identidade da organização, calendário de entregas; F2 — ficha do fornecedor, exceções por loja — em `main`).
+- 2026-12-04 (#200): **um NIF = um fornecedor por organização** — NIF normalizado como `normalizeSupplierNif`, duplicados juntos no mais antigo (referências transferidas), índice único parcial `(org_id, nif)`; sem órfãos na confirmação de faturas. Migração `20261226100000_suppliers_nif_unique` (**sem rollback** em `docs/migrations/rollback/`).
+- Frontend: Fornecedores passou a entrada própria no menu (2026-12-06).
 
 ## Arquitetura
 - Código: `src/modules/financial-base/` (domain, application, adapters); composição: `financial-base.module.ts`; documentação detalhada: `src/modules/financial-base/README.md`.
@@ -27,4 +24,5 @@ Sem dependências diretas de outros módulos (integrações via portas no compos
 Ver «Pontos de atenção» no README do módulo.
 
 ## Próximos trabalhos
-- Frontend F2: SupplierDrawer já tem os campos (não commitado); falta testar e integrar.
+- Escrever o rollback de `20261226100000` (só retira o índice; a junção não é reversível).
+- 38 fornecedores com NIF incompleto (29 Financeiro, 9 Stock) sem proteção contra duplicados — candidato: ecrã «Fornecedores por corrigir».

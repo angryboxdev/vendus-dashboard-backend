@@ -17,7 +17,7 @@ import { GetBankAccountUseCase } from "./application/use-cases/get-bank-account.
 import { UpdateBankAccountUseCase } from "./application/use-cases/update-bank-account.use-case.js";
 import { DeleteBankAccountUseCase } from "./application/use-cases/delete-bank-account.use-case.js";
 import { ResolveStatementAccountUseCase } from "./application/use-cases/resolve-statement-account.use-case.js";
-import type { ResolveStatementAccountPort } from "./domain/ports/in/bank-accounts.ports.js";
+import type { ListBanksPort, ResolveStatementAccountPort } from "./domain/ports/in/bank-accounts.ports.js";
 
 // Adapter in
 import { BankAccountsController } from "./adapters/in/bank-accounts.controller.js";
@@ -48,6 +48,8 @@ export function createBankAccountsModule(): {
   accountRepo: BankAccountRepositoryPort;
   /** bank-statements (Conciliação V2, F3): banco e conta encontrados ou criados a partir do extrato. */
   resolveStatementAccount: ResolveStatementAccountPort;
+  /** bank-statements (aviso de mês incompleto): contas de todos os bancos, para medir a cobertura dos extratos. */
+  listBanks: ListBanksPort;
 } {
   // Adapters out
   const bankRepo = new SupabaseBankRepository(createScopedQuery);
@@ -77,5 +79,5 @@ export function createBankAccountsModule(): {
     deleteBankAccount
   );
 
-  return { router: controller.router, accountRepo, resolveStatementAccount: new ResolveStatementAccountUseCase(bankRepo, accountRepo) };
+  return { router: controller.router, accountRepo, resolveStatementAccount: new ResolveStatementAccountUseCase(bankRepo, accountRepo), listBanks };
 }

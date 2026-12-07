@@ -1,3 +1,4 @@
+import type { CoverageSummary } from "./statement-coverage.js";
 import type { ResolvedDreParameters } from "./dre-parameters.js";
 
 /**
@@ -270,6 +271,8 @@ export interface DreEntries {
 
 export interface DreReport {
   period: { year: number; month: number; from: string; to: string; isCurrentMonth: boolean };
+  /** Extratos do mês completos? (aviso de mês incompleto; só o mês, não a janela de pagamentos — Q6). `null` sem a porta. */
+  coverage: CoverageSummary | null;
   /**
    * false = pedido rápido sem as vendas do restaurante (Vendus): a receita do restaurante vem a zero e
    * o resultado, a margem e o IVA das vendas não estão completos (`resultCents` / `marginPct` = null).

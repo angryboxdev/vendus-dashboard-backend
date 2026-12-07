@@ -569,6 +569,7 @@ export function buildDreReport(input: BuildDreInput): DreReport {
   const purchasesVat = exp.vatCents + sumP((p) => p.commissionVatCents + p.marketingVatCents);
   return {
     period: input.period,
+    coverage: null,
     restaurantSalesLoaded: loaded,
     parameters: input.parameters,
     revenue,

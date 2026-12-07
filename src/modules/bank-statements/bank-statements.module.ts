@@ -7,7 +7,7 @@ import { InvoicesInvoicePaymentAdapter } from "./adapters/out/invoices-invoice-p
 import { GroupedSettlementPaymentCascadeWrite, InvoicePaymentCascadeWrite } from "./adapters/out/invoice-payment-cascade.decorators.js";
 import { BankAccountsStatementAccountAdapter } from "./adapters/out/bank-accounts-statement-account.adapter.js";
 import { PreviewStatementAccountUseCase } from "./application/use-cases/preview-statement-account.use-case.js";
-import type { ResolveStatementAccountPort } from "../bank-accounts/domain/ports/in/bank-accounts.ports.js";
+import type { ListBanksPort, ResolveStatementAccountPort } from "../bank-accounts/domain/ports/in/bank-accounts.ports.js";
 import { ReadStatementPdfUseCase } from "./application/use-cases/read-statement-pdf.use-case.js";
 import { PdfjsStatementTextAdapter } from "./adapters/out/pdfjs-statement-text.adapter.js";
 import { DescribeMovementUseCase } from "./application/use-cases/describe-movement.use-case.js";
@@ -63,6 +63,10 @@ import { BankStatementController } from "./adapters/in/bank-statement.controller
 
 // Cross-module port
 import type { BankAccountReadPort } from "./domain/ports/out/bank-account-read.port.js";
+import type { GetStatementCoveragePort } from "./domain/ports/in/statement-coverage.port.js";
+import { GetStatementCoverageUseCase } from "./application/use-cases/get-statement-coverage.use-case.js";
+import { BankAccountsCoverageAccountsAdapter } from "./adapters/out/bank-accounts-coverage-accounts.adapter.js";
+import { SupabaseMovementDaysReadAdapter } from "./adapters/out/supabase-movement-days-read.adapter.js";
 import type { ListSuppliersPort } from "../financial-base/domain/ports/in/supplier.ports.js";
 
 /**
@@ -96,7 +100,9 @@ export function createBankStatementsModule(
   } | undefined,
   /** Portas do módulo invoices: fatura conciliada por inteiro → paga em cadeia; anulada → reabre. */
   invoicePayment: { settle: SettleInvoiceFromBankPort; reopen: ReopenInvoiceFromBankPort },
-): { router: Router; describeMovement: DescribeMovementPort } {
+  /** Porta do módulo bank-accounts: contas de todos os bancos, para a cobertura dos extratos (aviso de mês incompleto). */
+  listBanks: ListBanksPort,
+): { router: Router; describeMovement: DescribeMovementPort; getStatementCoverage: GetStatementCoveragePort } {
   // V2 (F3): banco e conta encontrados ou criados a partir do extrato (módulo bank-accounts, D10).
   const accountResolver = resolveStatementAccount ? new BankAccountsStatementAccountAdapter(resolveStatementAccount) : undefined;
   // Adapters out
@@ -202,5 +208,12 @@ export function createBankStatementsModule(
   );
 
   // Para o módulo cash-flow (ligado em server.ts): tipo genérico de um movimento.
-  return { router: controller.router, describeMovement: new DescribeMovementUseCase() };
+  // Cobertura dos extratos por conta, para o cash-flow avisar de um mês incompleto (sem rota HTTP).
+  const getStatementCoverage = new GetStatementCoverageUseCase(
+    statementRepo,
+    new BankAccountsCoverageAccountsAdapter(listBanks),
+    new SupabaseMovementDaysReadAdapter(createScopedQuery),
+  );
+
+  return { router: controller.router, describeMovement: new DescribeMovementUseCase(), getStatementCoverage };
 }

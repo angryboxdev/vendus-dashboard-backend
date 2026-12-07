@@ -1,3 +1,5 @@
+import type { CoverageSummary } from "./statement-coverage.js";
+
 /**
  * Fluxo de caixa do mês só a partir do banco: entradas (créditos) contra saídas (débitos) de todas as
  * contas da organização, com as saídas repartidas por centro de custo. Tudo em cêntimos.
@@ -216,6 +218,11 @@ export interface CashFlowReport {
   inflowKinds: CashFlowInflowKind[];
   categories: CashFlowCategory[];
   justification: CashFlowJustification;
+  /**
+   * Extratos completos? Do mês e do período de comparação (aviso de mês incompleto). `null` quando o
+   * módulo foi montado sem a porta de cobertura (testes antigos).
+   */
+  coverage: { current: CoverageSummary; previous: CoverageSummary } | null;
 }
 
 // ─── Para tratar (estado atual, não depende do mês) ───────────────────────────

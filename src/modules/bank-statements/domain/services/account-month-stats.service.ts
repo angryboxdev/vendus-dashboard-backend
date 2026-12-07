@@ -1,4 +1,5 @@
 import { RESOLVED_STATUSES, type BankMovement } from "../entities/bank-movement.js";
+import { monthBounds, rangeCoverage } from "./statement-coverage.service.js";
 
 /**
  * Estado do mês na vista anual da conta (task «Conciliação bancária V2», §6.2/§12):
@@ -93,29 +94,19 @@ export function computeMonthFigures(movements: BankMovement[], statementCoversMo
   };
 }
 
-/** Dias do calendário como inteiro (UTC), para unir períodos sem problemas de hora/fuso. */
-const dayNumber = (d: Date) => Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 86_400_000);
-
 /**
  * Que parte do mês os extratos cobrem (task Bancos V3 §9.1): une os períodos (sobrepostos ou não) e conta
  * os dias do mês cobertos. `partial` quando há extrato mas não cobre o mês todo (ex.: 15 a 30 de setembro,
- * ou o mês corrente ainda a meio). Sem extratos → `covered: false`.
+ * ou o mês corrente ainda a meio). Sem extratos → `covered: false`. Delega em `rangeCoverage`.
  */
 export function monthCoverage(
   periods: { start: Date; end: Date }[],
   year: number,
   month: number,
 ): { covered: boolean; partial: boolean; coveredDays: number; daysInMonth: number } {
-  const first = dayNumber(new Date(Date.UTC(year, month - 1, 1)));
-  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const last = first + daysInMonth - 1;
-  const days = new Set<number>();
-  for (const p of periods) {
-    const from = Math.max(dayNumber(p.start), first);
-    const to = Math.min(dayNumber(p.end), last);
-    for (let d = from; d <= to; d++) days.add(d);
-  }
-  const covered = days.size > 0;
-  return { covered, partial: covered && days.size < daysInMonth, coveredDays: days.size, daysInMonth };
+  const { from, to } = monthBounds(year, month);
+  const { coveredDays, totalDays } = rangeCoverage(periods, from, to);
+  const covered = coveredDays > 0;
+  return { covered, partial: covered && coveredDays < totalDays, coveredDays, daysInMonth: totalDays };
 }
 

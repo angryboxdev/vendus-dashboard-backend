@@ -11,6 +11,8 @@ import type { MovementKindPort } from "../../domain/ports/out/movement-kind.port
 import type { PlatformSalesReadPort } from "../../domain/ports/out/platform-sales-read.port.js";
 import type { RestaurantSalesReadPort } from "../../domain/ports/out/restaurant-sales-read.port.js";
 import type { UnpaidInvoicesReadPort } from "../../domain/ports/out/unpaid-invoices-read.port.js";
+import type { StatementCoverageReadPort } from "../../domain/ports/out/statement-coverage-read.port.js";
+import { expectedCoverageWindow, summarizeCoverage } from "../../domain/services/statement-coverage.service.js";
 import type { OrganizationId } from "../../../../kernel/organization-id.js";
 import { cashFlowPeriod, drePaymentsWindow } from "../../domain/services/cash-flow-period.js";
 import { resolveDreParameters } from "../../domain/services/dre-parameters.service.js";
@@ -92,11 +94,13 @@ export class GetDreUseCase implements GetDrePort {
     categoryVatRatios: CategoryVatRatioReadPort,
     unpaidInvoices: UnpaidInvoicesReadPort,
     /** Hoje, YYYY-MM-DD (injetado para os testes). */
-    today: () => string = () => new Date().toISOString().slice(0, 10),
+    private readonly today: () => string = () => new Date().toISOString().slice(0, 10),
     /** Extratos das plataformas (módulo `delivery-platforms`); sem eles, as plataformas vêm do banco. */
     deliveryStatements: DeliveryStatementsReadPort | null = null,
     /** Vendas das plataformas guardadas na Análise de Vendas (módulo `sales-analysis`). */
     platformSales: PlatformSalesReadPort | null = null,
+    /** Cobertura dos extratos (módulo bank-statements); sem ela, `coverage: null`. */
+    private readonly statementCoverage: StatementCoverageReadPort | null = null,
   ) {
     this.loader = new DreInputLoader(
       bankMovements,
@@ -114,7 +118,18 @@ export class GetDreUseCase implements GetDrePort {
   }
 
   async execute({ withRestaurantSales = true, ...query }: DreQuery & { withRestaurantSales?: boolean }): Promise<DreReport> {
-    return buildDreReport(await this.loader.load(query, withRestaurantSales));
+    const [input, coverage] = await Promise.all([this.loader.load(query, withRestaurantSales), this.coverage(query)]);
+    return { ...buildDreReport(input), coverage };
+  }
+
+  /** Só o mês da DRE (até ontem, se corrente), não a janela alargada de pagamentos (Q6). */
+  private async coverage({ organizationId, year, month }: DreQuery): Promise<DreReport["coverage"]> {
+    if (!this.statementCoverage) return null;
+    const today = this.today();
+    const period = cashFlowPeriod(year, month, today);
+    const expected = expectedCoverageWindow(period, today);
+    const coverage = await this.statementCoverage.coverage(organizationId, expected.from, expected.to);
+    return summarizeCoverage(coverage, expected, period.isCurrentMonth);
   }
 }
 
