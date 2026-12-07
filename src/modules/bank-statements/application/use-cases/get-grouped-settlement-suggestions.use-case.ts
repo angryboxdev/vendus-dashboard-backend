@@ -1,5 +1,6 @@
 import { MovementNotFoundError } from "../../domain/errors.js";
-import { normalizeBankDescription, supplierNameMatchesDescription } from "../../domain/utils/bank-description.js";
+import { isGenericDescriptionKey, normalizeBankDescription } from "../../domain/utils/bank-description.js";
+import { supplierNameInDescription } from "../../domain/services/candidate-scoring.service.js";
 import {
   GroupedSettlementMatcherService,
   DEFAULT_MAX_CANDIDATES,
@@ -81,7 +82,9 @@ export class GetGroupedSettlementSuggestionsUseCase implements GetGroupedSettlem
     const singleCandidates = await this.findMovementCandidates.execute({ organizationId, movementId });
     const invoiceCandidates = singleCandidates.filter((c) => c.entityType === "invoice");
 
-    const exactSingle = invoiceCandidates.find((c) => c.openBalanceCents === movement.amount) ?? null;
+    // Só do fornecedor certo: antes, uma fatura de OUTRO fornecedor com o mesmo valor contava como
+    // «correspondência exata» e escondia a liquidação agrupada (2026-12-07).
+    const exactSingle = invoiceCandidates.find((c) => c.nameMatched && c.openBalanceCents === movement.amount) ?? null;
 
     // ── 2. Identify the supplier ──────────────────────────────────────────
     // Signal 1: a learned hint (exact single-match reconciliations only —
@@ -95,15 +98,18 @@ export class GetGroupedSettlementSuggestionsUseCase implements GetGroupedSettlem
     // against every active supplier's name instead of only against
     // already-amount-matched candidates.
     const normalizedDesc = normalizeBankDescription(movement.description);
-    const hintSupplierId = normalizedDesc.length > 0
+    const hintSupplierId = normalizedDesc.length > 0 && !isGenericDescriptionKey(normalizedDesc)
       ? await this.hint.findSupplierByDescription(organizationId, normalizedDesc)
       : null;
-    let supplierId = hintSupplierId ?? invoiceCandidates[0]?.supplierId ?? null;
+    // O candidato de topo só identifica o fornecedor se o NOME bater (antes bastava o valor, a 40%).
+    let supplierId = hintSupplierId ?? invoiceCandidates.find((c) => c.nameMatched)?.supplierId ?? null;
 
     if (!supplierId && normalizedDesc.length > 0 && !exactSingle) {
+      // Palavra inteira (sem formas jurídicas, setores nem localidades) e um só fornecedor: com dois a
+      // bater, não se adivinha (antes ganhava o primeiro da lista, por pedaço de palavra).
       const suppliers = await this.supplierNameRead.listActive(organizationId);
-      const matched = suppliers.find((s) => supplierNameMatchesDescription(s.name, normalizedDesc));
-      supplierId = matched?.id ?? null;
+      const matched = suppliers.filter((s) => supplierNameInDescription(s.name, movement.description));
+      supplierId = matched.length === 1 ? matched[0]!.id : null;
     }
 
     if (exactSingle) {

@@ -233,6 +233,14 @@ export class SupabaseBankMovementRepository implements BankMovementRepositoryPor
     if (error) throw new Error(error.message);
   }
 
+  async assignAccountByStatement(organizationId: OrganizationId, statementImportId: string, bankAccountId: string): Promise<void> {
+    const { error } = await this.scopedQuery(organizationId)
+      .table("bank_movements")
+      .update({ bank_account_id: bankAccountId, updated_at: new Date().toISOString() })
+      .eq("statement_import_id", statementImportId);
+    if (error) throw new Error(error.message);
+  }
+
   async ruleUsage(organizationId: OrganizationId): Promise<RuleUsage[]> {
     const byRule = new Map<string, RuleUsage>();
     for (let offset = 0; ; offset += PAGE_SIZE) {

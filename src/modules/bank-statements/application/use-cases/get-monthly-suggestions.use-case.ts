@@ -46,6 +46,12 @@ function monthRange(year: number, month: number): { from: Date; to: Date } {
  * movement (`saida_nao_justificada` isn't a resolved status) — there is
  * nothing useful to repeat.
  */
+/** Chave do índice: a mesma descrição no mesmo sentido (um reembolso não repete a classificação de uma compra). */
+function repeatKey(m: BankMovement): string | null {
+  const key = normalizeBankDescription(m.description);
+  return key ? `${m.movementType}:${key}` : null;
+}
+
 function buildRecurringJustificationIndex(history: BankMovement[]): Map<string, BankMovement> {
   const latestByDescription = new Map<string, BankMovement>();
   for (const m of history) {
@@ -56,7 +62,7 @@ function buildRecurringJustificationIndex(history: BankMovement[]): Map<string, 
       m.justificationType === "sem_justificativa" ||
       m.matchedEntityType !== null
     ) continue;
-    const key = normalizeBankDescription(m.description);
+    const key = repeatKey(m);
     if (!key) continue;
     const current = latestByDescription.get(key);
     if (!current || m.bookingDate.getTime() > current.bookingDate.getTime()) {
@@ -67,6 +73,18 @@ function buildRecurringJustificationIndex(history: BankMovement[]): Map<string, 
 }
 
 const DAY_MS = 86_400_000;
+
+/**
+ * Quando se espera o pagamento de uma ocorrência: o vencimento, ou um mês depois se a recorrência
+ * se paga no mês seguinte (`paymentPeriodOffset = -1`: salário de setembro pago em outubro). Sem
+ * isto, o pagamento de outubro ia para a ocorrência de outubro (vence no dia) em vez da de setembro.
+ */
+function expectedPaymentDate(o: OccurrenceMatchCandidate): string {
+  if (o.paymentPeriodOffset !== -1) return o.dueDate;
+  const [y, m, d] = o.dueDate.split("-").map(Number) as [number, number, number];
+  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m, Math.min(d, last))).toISOString().slice(0, 10);
+}
 
 /** A melhor ocorrência para um movimento: nome (beneficiário ou nome da recorrência) e valor previsto. */
 function bestOccurrence(
@@ -81,8 +99,8 @@ function bestOccurrence(
     const base = {
       candidateAmount: o.effectiveAmountCents,
       candidateOpenBalance: o.effectiveAmountCents,
-      candidateDates: [o.dueDate],
-      dueDate: o.dueDate,
+      candidateDates: [expectedPaymentDate(o)],
+      dueDate: expectedPaymentDate(o),
       candidateSupplierId: o.supplierId,
       movementAmount: movement.amount,
       movementDate: movement.bookingDate,
@@ -205,7 +223,7 @@ export class GetMonthlySuggestionsUseCase implements GetMonthlySuggestionsPort {
         return;
       }
 
-      const key = normalizeBankDescription(movement.description);
+      const key = repeatKey(movement);
       const source = key ? recurringIndex.get(key) : undefined;
       // Repetir uma classificação: mesma descrição (nome) e mesmo valor (± 1 €). Valores que variam
       // (taxas TPA…) ficam para os «movimentos recorrentes» (regras), que aceitam qualquer valor.

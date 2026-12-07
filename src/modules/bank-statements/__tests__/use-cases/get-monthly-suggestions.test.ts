@@ -85,6 +85,16 @@ describe("GetMonthlySuggestionsUseCase", () => {
     expect(byMovement.get(early.id)).toBe("inv-jul");
   });
 
+  it("não repete a classificação de uma compra num reembolso com a mesma descrição (sentido diferente)", async () => {
+    const july = makeMovement({ bookingDate: new Date("2026-07-15T00:00:00.000Z"), description: "COMPRA LOJA EXEMPLO", amount: 9_000, movementType: "credit" })
+      .classify({ justificationType: "recibo_comprovativo" });
+    const august = makeMovement({ bookingDate: new Date("2026-08-15T00:00:00.000Z"), description: "COMPRA LOJA EXEMPLO", amount: 9_000 });
+    await movementRepo.saveBulk(organizationId, [july, august]);
+
+    const result = await useCase.execute({ organizationId, bankAccountId: ACCOUNT_ID, year: 2026, month: 8 });
+    expect(result.repeatJustifications).toHaveLength(0);
+  });
+
   it("devolve listas vazias quando não há movimentos pendentes no mês", async () => {
     const result = await useCase.execute({ organizationId, bankAccountId: ACCOUNT_ID, year: 2026, month: 8 });
     expect(result.entityMatches).toHaveLength(0);

@@ -91,6 +91,12 @@ export class FakeBankMovementRepository implements BankMovementRepositoryPort {
     }
   }
 
+  async assignAccountByStatement(organizationId: OrganizationId, statementImportId: string, bankAccountId: string): Promise<void> {
+    for (const [k, m] of this.store) {
+      if (k.startsWith(`${organizationId}:`) && m.statementImportId === statementImportId) this.store.set(k, m.assignAccount(bankAccountId));
+    }
+  }
+
   async ruleUsage(organizationId: OrganizationId): Promise<RuleUsage[]> {
     const byRule = new Map<string, RuleUsage>();
     for (const [k, m] of this.store) {

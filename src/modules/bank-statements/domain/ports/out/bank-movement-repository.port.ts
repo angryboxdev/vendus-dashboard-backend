@@ -41,4 +41,6 @@ export interface BankMovementRepositoryPort {
   /** Tira a ligação à regra dos movimentos que ela conciliou (a classificação mantém-se). */
   detachRule(organizationId: OrganizationId, ruleId: string): Promise<void>;
   ruleUsage(organizationId: OrganizationId): Promise<RuleUsage[]>;
+  /** Todos os movimentos de um extrato passam para a conta (associar o extrato a uma conta). */
+  assignAccountByStatement(organizationId: OrganizationId, statementImportId: string, bankAccountId: string): Promise<void>;
 }
