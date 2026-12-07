@@ -1873,6 +1873,7 @@ const salesAnalysisModule = createSalesAnalysisModule(vendusModule.getSummary, a
 
 const cashFlowModule = createCashFlowModule({
   describeMovement: bankStatementsModule.describeMovement,
+  getStatementCoverage: bankStatementsModule.getStatementCoverage,
   getPayableSummary: payableEntriesModule.getPayableSummary,
   getInvoiceAlerts: invoicesModule.getInvoiceAlerts,
   vendusGetSummary: vendusModule.getSummary,

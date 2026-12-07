@@ -244,5 +244,6 @@ export function buildCashFlowReport(input: BuildCashFlowInput): CashFlowReport {
     inflowKinds: inflowKinds(currentCredits, previousCredits),
     categories: categories(current, previous, catalog),
     justification: justification(currentDebits),
+    coverage: null,
   };
 }

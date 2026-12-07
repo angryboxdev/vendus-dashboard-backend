@@ -1,6 +1,6 @@
 # Spec — Aviso de mês incompleto (Fluxo de caixa, DRE e Controle geral)
 
-Status: aprovada (2026-12-07 — utilizador: «segue o recomendado»)
+Status: aprovada (2026-12-07 — Q1–Q4 e Q6 «segue o recomendado»; Q5 escolhida pelo utilizador; fase 1 aprovada, fase 2 autorizada)
 Data: 2026-12-07
 Módulos: `bank-statements` (dono da cobertura), `cash-flow` (expõe), `bank-accounts` (lista de contas); frontend `cash-flow`.
 
@@ -41,7 +41,7 @@ Os extratos chegam com atraso. Decisão (Q3): no mês corrente, a janela esperad
 - **Fluxo de caixa** (`CashFlowView`), **DRE** (`DreView`) e **Controle geral** (`ControleGeralView`): faixa no topo, só quando incompleto:
   «Mês incompleto — falta o extrato de: **Millennium ···1234** (16/12–31/12), **CGD** (todo o mês). Os valores podem estar abaixo do real.» + botão «Importar extrato» por conta (vai para Bancos → conta → mês).
 - Fluxo de caixa: se o **período de comparação** (mês anterior) estiver incompleto, nota curta junto à comparação («Comparação com mês incompleto»).
-- Mês completo: nada (Q5).
+- Mês completo: ✓ discreto «Extratos completos» (Q5).
 
 ## 5. Desenho técnico (hexagonal)
 
@@ -72,12 +72,12 @@ Sem migração (usa `bank_statement_imports.period_start/period_end` e `bank_acc
 - `cash-flow`: severidade (mês corrente vs. fechado, janela até ontem), cobertura do período anterior, `GetCashFlowUseCase`/`GetDreUseCase` com fake da porta.
 - Frontend: typecheck (`npx tsc -p tsconfig.app.json --noEmit`); faixa visível/ausente.
 
-## 7. Decisões (2026-12-07, utilizador: «segue o recomendado»)
+## 7. Decisões (2026-12-07)
 - **Q1** Cartões de crédito contam para «mês completo»: **sim**.
 - **Q2** Contas inativas: **só se tiverem extrato na janela**.
 - **Q3** Mês corrente: janela esperada **até ontem**; aviso **informativo**. Mês fechado: aviso âmbar.
 - **Q4** Dias com movimentos importados contam como cobertos, mesmo fora do período de um extrato: **sim** (alinhado com `computeMonthFigures`).
-- **Q5** Mês completo: **nada** (sem ✓) — não havia recomendação; escolhida a opção mínima, fácil de mudar.
+- **Q5** Mês completo: **✓ discreto «Extratos completos»** (decisão do utilizador, 2026-12-07).
 - **Q6** DRE: **não** avisa pelos meses vizinhos da janela de pagamentos nesta fase.
 
 ## 8. Fases (uma de cada vez, com relatório e autorização)
