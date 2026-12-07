@@ -46,7 +46,7 @@ export interface RecurrenceProvisionPort {
    * Valor previsto dos próximos meses (AAAA-MM): cria as ocorrências em falta e atualiza as que estão em
    * previsão; o previsto da recorrência passa a ser `recurrenceEstimateCents` (o gerador mensal usa-o).
    */
-  setForecasts(organizationId: OrganizationId, recurrenceId: string, input: { forecasts: { period: string; dueDate: string; amountCents: number }[]; recurrenceEstimateCents: number }): Promise<void>;
+  setForecasts(organizationId: OrganizationId, recurrenceId: string, input: { forecasts: { period: string; dueDate: string; amountCents: number }[]; createUntilPeriod: string; recurrenceEstimateCents: number }): Promise<void>;
   ensureRule(organizationId: OrganizationId, input: RuleInput): Promise<string>;
 }
 

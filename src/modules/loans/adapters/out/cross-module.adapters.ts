@@ -54,8 +54,8 @@ export class RecurrenceProvisionAdapter implements RecurrenceProvisionPort {
     return r.id;
   }
 
-  async setForecasts(organizationId: OrganizationId, recurrenceId: string, input: { forecasts: { period: string; dueDate: string; amountCents: number }[]; recurrenceEstimateCents: number }): Promise<void> {
-    await this.setOccurrenceForecasts.execute({ organizationId, recurrenceId, forecasts: input.forecasts, recurrenceEstimateCents: input.recurrenceEstimateCents });
+  async setForecasts(organizationId: OrganizationId, recurrenceId: string, input: { forecasts: { period: string; dueDate: string; amountCents: number }[]; createUntilPeriod: string; recurrenceEstimateCents: number }): Promise<void> {
+    await this.setOccurrenceForecasts.execute({ organizationId, recurrenceId, forecasts: input.forecasts, createUntilPeriod: input.createUntilPeriod, recurrenceEstimateCents: input.recurrenceEstimateCents });
   }
 
   async ensureRule(organizationId: OrganizationId, input: RuleInput): Promise<string> {

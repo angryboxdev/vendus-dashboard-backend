@@ -56,13 +56,19 @@ async function evaluate(
 /** Meses à frente com ocorrência criada já (mais do que isto encheria «A pagar» de previsões). */
 export const FORECAST_HORIZON_MONTHS = 3;
 
-/** Previsto das prestações ainda sem débito: as dos próximos meses e o valor da próxima para a recorrência. */
+/**
+ * Previsto das prestações ainda sem débito: atualiza todas as ocorrências em previsão que já existam, cria
+ * só as dos próximos meses (mais encheria «A pagar») e a recorrência fica com o valor do 1.º mês depois do
+ * horizonte — o que o gerador mensal usa para os meses seguintes.
+ */
 function forecastsOf(views: InstallmentView[], today: string) {
   const open = views.filter((v) => !v.debit);
   const limit = addDays(today, FORECAST_HORIZON_MONTHS * 31);
+  const afterHorizon = open.find((v) => v.dueDate > limit);
   return {
-    forecasts: open.filter((v) => v.dueDate <= limit).map((v) => ({ period: v.dueDate.slice(0, 7), dueDate: v.dueDate, amountCents: v.totalCents })),
-    recurrenceEstimateCents: (open.find((v) => v.dueDate >= today) ?? open[0] ?? views[views.length - 1]!).totalCents,
+    forecasts: open.map((v) => ({ period: v.dueDate.slice(0, 7), dueDate: v.dueDate, amountCents: v.totalCents })),
+    createUntilPeriod: limit.slice(0, 7),
+    recurrenceEstimateCents: (afterHorizon ?? open[open.length - 1] ?? views[views.length - 1]!).totalCents,
   };
 }
 

@@ -89,7 +89,7 @@ Calcula de forma determinística o plano de um empréstimo e a repartição de c
 - **Uso interno.** A repartição serve de controlo de gestão, não de registo contabilístico oficial (decisão do utilizador, 2026-12-07).
 
 - **Plano calculado na leitura, sem prestações gravadas.** As ligações prestação ↔ débito também se calculam a partir do extrato, por isso ficam sempre atuais. Mudanças de TAN gravam-se à parte, para os meses anteriores não mudarem.
-- **Previsto só nos próximos 3 meses.** Criar as 55 ocorrências até ao fim encheria «A pagar». Os meses seguintes ficam com o valor da recorrência, que acompanha a próxima prestação.
+- **Previsto: criar só nos próximos 3 meses, atualizar todos.** Criar as 55 ocorrências até ao fim encheria «A pagar». Todas as ocorrências em previsão que já existam são atualizadas para o valor do plano. A recorrência fica com o valor do 1.º mês depois do horizonte, que é o que o gerador mensal usa a seguir (corrigido a 2026-12-07: uma ocorrência de março já gerada tinha ficado com o valor da carência).
 - **Repartição no fluxo de caixa.** O débito de uma prestação ligado à ocorrência fica repartido pelo plano, mesmo que o movimento tenha categoria própria (ex.: uma regra antiga).
 - **«Próxima prestação».** É a primeira por vencer; as vencidas sem débito contam como «em atraso».
 - **`loan_expense_cents`.** A despesa de empréstimos lançada à mão nos parâmetros da DRE (prestações fora do banco) é outra coisa e não se sobrepõe.

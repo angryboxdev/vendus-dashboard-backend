@@ -46,11 +46,13 @@ describe("Empréstimos — casos de uso", () => {
     const loan = (await repo.findById(org, id))!;
     expect(loan.props).toMatchObject({ recurrenceId: "rec-existente", ruleId: "rule-existente", disbursementMovementId: "desembolso", costsCategory: { categoryId: "c-encargos" } });
     const f = provision.forecasts.get("rec-existente")!;
-    // Só os próximos 3 meses ganham ocorrência já (dez, jan, fev); a recorrência fica com o valor da próxima.
-    expect(f.map((x) => x.period)).toEqual(["2026-12", "2027-01", "2027-02"]);
+    // Todas as prestações em aberto (55) atualizam ocorrências que existam; só se criam até fevereiro (3 meses);
+    // a recorrência fica com o valor de março (1.º mês depois do horizonte), o que o gerador usará a seguir.
+    expect(f).toHaveLength(55);
     expect(f[0]).toEqual({ period: "2026-12", dueDate: "2026-12-22", amountCents: 28_902 });
     expect(f[1]).toEqual({ period: "2027-01", dueDate: "2027-01-22", amountCents: 149_272 });
-    expect(provision.estimates.get("rec-existente")).toBe(28_902);
+    expect(provision.createUntil.get("rec-existente")).toBe("2027-03");
+    expect(provision.estimates.get("rec-existente")).toBe(f.find((x) => x.period === "2027-03")!.amountCents);
     expect(provision.rules[0]).toMatchObject({ existingId: "rule-existente", bankAccountId: "acc", descriptionContains: "COBRANCA PRESTACAO", recurrenceId: "rec-existente" });
   });
 

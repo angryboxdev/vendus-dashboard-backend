@@ -29,7 +29,8 @@ export class FakeRecurrenceProvision implements RecurrenceProvisionPort {
   readonly forecasts = new Map<string, { period: string; dueDate: string; amountCents: number }[]>();
   readonly estimates = new Map<string, number>();
   async ensureRecurrence(_org: OrganizationId, input: RecurrenceInput) { this.recurrences.push(input); return input.existingId ?? `rec-${this.recurrences.length}`; }
-  async setForecasts(_org: OrganizationId, id: string, input: { forecasts: { period: string; dueDate: string; amountCents: number }[]; recurrenceEstimateCents: number }) { this.forecasts.set(id, input.forecasts); this.estimates.set(id, input.recurrenceEstimateCents); }
+  readonly createUntil = new Map<string, string>();
+  async setForecasts(_org: OrganizationId, id: string, input: { forecasts: { period: string; dueDate: string; amountCents: number }[]; createUntilPeriod: string; recurrenceEstimateCents: number }) { this.forecasts.set(id, input.forecasts); this.createUntil.set(id, input.createUntilPeriod); this.estimates.set(id, input.recurrenceEstimateCents); }
   async ensureRule(_org: OrganizationId, input: RuleInput) { this.rules.push(input); return input.existingId ?? `rule-${this.rules.length}`; }
 }
 
