@@ -12,6 +12,8 @@ export interface CoverageDayRange {
 
 export interface AccountStatementCoverage {
   accountId: string;
+  /** Banco da conta (para o atalho «Importar extrato»). */
+  bankId: string;
   /** «Banco · Conta». */
   label: string;
   type: "account" | "credit_card";

@@ -9,7 +9,7 @@ export class BankAccountsCoverageAccountsAdapter implements CoverageAccountsRead
   async listAccounts(organizationId: OrganizationId): Promise<CoverageAccount[]> {
     const banks = await this.listBanks.execute({ organizationId });
     return banks.flatMap((bank) =>
-      bank.accountPreviews.map((a) => ({ id: a.id, label: `${bank.name} · ${a.label}`, type: a.type, isActive: a.isActive })),
+      bank.accountPreviews.map((a) => ({ id: a.id, bankId: bank.id, label: `${bank.name} · ${a.label}`, type: a.type, isActive: a.isActive })),
     );
   }
 }

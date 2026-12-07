@@ -10,6 +10,8 @@ export interface StatementCoverageQuery {
 
 export interface AccountCoverageDto {
   accountId: string;
+  /** Banco da conta — o frontend abre `bank-statements/banks/:bankId/accounts/:accountId/:ano/:mês`. */
+  bankId: string;
   /** Banco + conta, para mostrar (ex.: «Millennium BCP · Conta ···1234»). */
   label: string;
   type: "account" | "credit_card";

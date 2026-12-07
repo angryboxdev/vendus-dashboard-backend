@@ -13,6 +13,7 @@ export class BankStatementsCoverageAdapter implements StatementCoverageReadPort 
       complete: r.complete,
       accounts: r.accounts.map((a) => ({
         accountId: a.accountId,
+        bankId: a.bankId,
         label: a.label,
         type: a.type,
         isActive: a.isActive,

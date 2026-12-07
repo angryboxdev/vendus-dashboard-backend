@@ -19,7 +19,7 @@ class FakeMovementDays implements MovementDaysReadPort {
   }
 }
 
-const account = (id: string, label: string, extra: Partial<CoverageAccount> = {}): CoverageAccount => ({ id, label, type: "account", isActive: true, ...extra });
+const account = (id: string, label: string, extra: Partial<CoverageAccount> = {}): CoverageAccount => ({ id, bankId: "bank-1", label, type: "account", isActive: true, ...extra });
 
 function statement(bankAccountId: string | null, start: string, end: string) {
   return BankStatementImport.create({
@@ -67,6 +67,7 @@ describe("GetStatementCoverageUseCase", () => {
     expect(r.accounts.map((a) => [a.accountId, a.status])).toEqual([["b1", "missing"], ["c1", "partial"], ["a1", "complete"]]);
     expect(r.accounts[1]!.missingRanges).toEqual([{ from: "2026-11-16", to: "2026-11-30" }]);
     expect(r.accounts[1]!.type).toBe("credit_card");
+    expect(r.accounts[1]!.bankId).toBe("bank-1");
   });
 
   it("conta inativa só conta se tiver extrato ou movimentos na janela (Q2)", async () => {

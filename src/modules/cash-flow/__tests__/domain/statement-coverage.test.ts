@@ -4,7 +4,7 @@ import type { StatementCoverage } from "../../domain/entities/statement-coverage
 
 const incomplete: StatementCoverage = {
   complete: false,
-  accounts: [{ accountId: "a1", label: "Banco A · Conta", type: "account", isActive: true, status: "missing", coveredDays: 0, totalDays: 30, missingRanges: [{ from: "2026-11-01", to: "2026-11-30" }], lastCoveredDate: null }],
+  accounts: [{ accountId: "a1", bankId: "b1", label: "Banco A · Conta", type: "account", isActive: true, status: "missing", coveredDays: 0, totalDays: 30, missingRanges: [{ from: "2026-11-01", to: "2026-11-30" }], lastCoveredDate: null }],
 };
 
 describe("expectedCoverageWindow", () => {

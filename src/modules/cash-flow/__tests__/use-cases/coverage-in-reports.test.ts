@@ -17,7 +17,7 @@ class FakeCoverage implements StatementCoverageReadPort {
     if (!this.missing.includes(from)) return { complete: true, accounts: [] };
     return {
       complete: false,
-      accounts: [{ accountId: "c1", label: "Banco A · Cartão ···9999", type: "credit_card", isActive: true, status: "partial", coveredDays: 10, totalDays: 30, missingRanges: [{ from: "2026-11-11", to: "2026-11-30" }], lastCoveredDate: "2026-11-10" }],
+      accounts: [{ accountId: "c1", bankId: "b1", label: "Banco A · Cartão ···9999", type: "credit_card", isActive: true, status: "partial", coveredDays: 10, totalDays: 30, missingRanges: [{ from: "2026-11-11", to: "2026-11-30" }], lastCoveredDate: "2026-11-10" }],
     };
   }
 }

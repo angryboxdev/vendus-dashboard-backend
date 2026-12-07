@@ -51,6 +51,7 @@ export class GetStatementCoverageUseCase implements GetStatementCoveragePort {
       if (!account.isActive && coverage.coveredDays === 0) continue;
       result.push({
         accountId: account.id,
+        bankId: account.bankId,
         label: account.label,
         type: account.type,
         isActive: account.isActive,
