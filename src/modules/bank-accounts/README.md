@@ -1,7 +1,7 @@
 # Módulo: bank-accounts
 
 > Status: ativo
-> Última atualização: 2026-12-07 (conta-cartão reconhecida/criada pelo PDF do extrato do cartão — ver «Decisões de design»). Antes: 2026-10-26.
+> Última atualização: 2026-12-07 (`listBanks` exposto pelo composition root para o bank-statements medir a cobertura dos extratos — ver «Cross-módulo»; conta-cartão reconhecida/criada pelo PDF do extrato do cartão — ver «Decisões de design»). Antes: 2026-10-26.
 
 ---
 
@@ -196,6 +196,8 @@ sobreconjunto dos métodos que `BankAccountReadPort` pede, devolvendo
 injecta-o em `createBankStatementsModule(bankAccountRead)`, que agora exige
 este parâmetro (deixou de ter fallback próprio — ver README de
 bank-statements).
+
+**`listBanks` (2026-12-07):** `createBankAccountsModule()` devolve também o `ListBanksPort`, que o `server.ts` passa a `createBankStatementsModule(..., listBanks)`: o bank-statements lista todas as contas (com o nome do banco) para a cobertura dos extratos usada no aviso de mês incompleto do `cash-flow`.
 
 ## Decisões de design (ADR resumido)
 

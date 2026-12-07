@@ -1844,7 +1844,7 @@ const bankStatementsModule = createBankStatementsModule(bankAccountsModule.accou
 }, {
   settle: invoicesModule.settleInvoiceFromBank,
   reopen: invoicesModule.reopenInvoiceFromBank,
-});
+}, bankAccountsModule.listBanks);
 app.use("/api", bankStatementsModule.router);
 
 // Loans module (hexagonal) — empréstimos: plano, prestações repartidas e recorrência «Prestação».
@@ -1885,6 +1885,7 @@ const salesAnalysisModule = createSalesAnalysisModule(vendusModule.getSummary, a
 
 const cashFlowModule = createCashFlowModule({
   describeMovement: bankStatementsModule.describeMovement,
+  getStatementCoverage: bankStatementsModule.getStatementCoverage,
   getPayableSummary: payableEntriesModule.getPayableSummary,
   getInvoiceAlerts: invoicesModule.getInvoiceAlerts,
   vendusGetSummary: vendusModule.getSummary,

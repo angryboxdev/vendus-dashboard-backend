@@ -22,6 +22,8 @@ import { SalesAnalysisPlatformSalesAdapter } from "./adapters/out/sales-analysis
 import { SupabaseDreParametersRepository } from "./adapters/out/supabase-dre-parameters.repository.js";
 import { SupabaseCategoryVatRatioReadAdapter } from "./adapters/out/supabase-category-vat-ratio-read.adapter.js";
 import { GetCashFlowUseCase } from "./application/use-cases/get-cash-flow.use-case.js";
+import { BankStatementsCoverageAdapter } from "./adapters/out/bank-statements-coverage.adapter.js";
+import type { GetStatementCoveragePort } from "../bank-statements/domain/ports/in/statement-coverage.port.js";
 import { GetCashFlowToHandleUseCase } from "./application/use-cases/get-cash-flow-to-handle.use-case.js";
 import { GetDreEntriesUseCase, GetDreUseCase } from "./application/use-cases/get-dre.use-case.js";
 import { GetSalesReconciliationUseCase } from "./application/use-cases/get-sales-reconciliation.use-case.js";
@@ -44,6 +46,8 @@ export interface CashFlowModuleDeps {
   salesAnalysisTotals?: GetStoredMonthTotalsPort;
   /** Empréstimos (módulo `loans`): repartição das prestações e encargos da contratação. */
   loanSplits?: LoanSplitsPort;
+  /** Cobertura dos extratos por conta (bank-statements): aviso de mês incompleto no Fluxo de caixa e na DRE. */
+  getStatementCoverage?: GetStatementCoveragePort;
 }
 
 /**
@@ -65,7 +69,9 @@ export function createCashFlowModule(deps: CashFlowModuleDeps): CashFlowModule {
   const sourcesWithLoans = loanRead ? new LoanAwareExpenseSourceRead(expenseSources, loanRead) : expenseSources;
   const dreMovements = loanRead ? new LoanChargesBankMovementRead(bankMovements, loanRead) : bankMovements;
 
-  const getCashFlow = new GetCashFlowUseCase(bankMovements, sourcesWithLoans, catalog, movementKind);
+  // Aviso de mês incompleto: cobertura dos extratos pelo bank-statements (sem a porta → `coverage: null`).
+  const statementCoverage = deps.getStatementCoverage ? new BankStatementsCoverageAdapter(deps.getStatementCoverage) : null;
+  const getCashFlow = new GetCashFlowUseCase(bankMovements, sourcesWithLoans, catalog, movementKind, undefined, statementCoverage);
   const getToHandle = new GetCashFlowToHandleUseCase(
     new PayableEntriesSummaryAdapter(deps.getPayableSummary),
     new InvoiceAlertsToReviewAdapter(deps.getInvoiceAlerts),
@@ -83,6 +89,7 @@ export function createCashFlowModule(deps: CashFlowModuleDeps): CashFlowModule {
     undefined,
     deps.deliveryMarginReport ? new DeliveryPlatformsStatementsAdapter(deps.deliveryMarginReport) : null,
     deps.salesAnalysisTotals ? new SalesAnalysisPlatformSalesAdapter(deps.salesAnalysisTotals) : null,
+    statementCoverage,
   );
   const getSalesReconciliation = new GetSalesReconciliationUseCase(
     bankMovements,

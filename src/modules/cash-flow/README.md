@@ -1,7 +1,7 @@
 # Módulo: cash-flow
 
 > Status: active
-> Última atualização: 2026-12-02 (DRE: vendas do delivery pela Análise de Vendas — só o já guardado; ads e mercadoria oferecida lançados à mão no fim do mês, ADR-0048). Antes: 2026-10-28 (DRE: plataformas pelos extratos importados quando os há no mês — `delivery-platforms`, F3b; faturas do mês por pagar nos gastos; faturas do mês por pagar nos gastos; gastos pelo mês da fatura; bloco «Fora da operação»; pagamentos por rubrica em `GET /reports/dre/pagamentos`; comissão do TPA; juros dos empréstimos). Antes: 2026-10-27 (DRE: delivery em bruto sem AirMenu, parâmetros mensais, IVA estimado dos gastos; conferência de vendas Vendus × banco). Antes: 2026-10-26 (fluxo de caixa só a partir do banco; «Para tratar»; DRE F1 pela conciliação bancária)
+> Última atualização: 2026-12-07 (aviso de mês incompleto, fase 2: `coverage` no Fluxo de caixa e na DRE — cobertura dos extratos por conta, pelo `bank-statements`; spec `.scratch/aviso-mes-incompleto/spec.md`). Antes: 2026-12-02 (DRE: vendas do delivery pela Análise de Vendas — só o já guardado; ads e mercadoria oferecida lançados à mão no fim do mês, ADR-0048). Antes: 2026-10-28 (DRE: plataformas pelos extratos importados quando os há no mês — `delivery-platforms`, F3b; faturas do mês por pagar nos gastos; faturas do mês por pagar nos gastos; gastos pelo mês da fatura; bloco «Fora da operação»; pagamentos por rubrica em `GET /reports/dre/pagamentos`; comissão do TPA; juros dos empréstimos). Antes: 2026-10-27 (DRE: delivery em bruto sem AirMenu, parâmetros mensais, IVA estimado dos gastos; conferência de vendas Vendus × banco). Antes: 2026-10-26 (fluxo de caixa só a partir do banco; «Para tratar»; DRE F1 pela conciliação bancária)
 
 ---
 
@@ -126,6 +126,7 @@ restaurante tem competência no Vendus; o banco serve para conferir, e um dia de
 - `ExpenseSourceReadPort` — categoria das faturas, contas a pagar e ocorrências referidas.
 - `CostCenterCatalogReadPort` — grupos e categorias de centro de custo.
 - `MovementKindPort` — tipo genérico de um movimento a partir do descritivo do banco.
+- `StatementCoverageReadPort` — `coverage(from, to)`: cobertura dos extratos por conta numa janela (estado, dias cobertos, intervalos em falta).
 - `PayablesSummaryReadPort` — total a pagar em aberto e em atraso (cêntimos).
 - `InvoicesToReviewReadPort` — número de faturas por rever.
 - `RestaurantSalesReadPort` — vendas do restaurante (sem IVA + IVA, bruto por classe de pagamento) num intervalo.
@@ -148,6 +149,7 @@ restaurante tem competência no Vendus; o banco serve para conferir, e um dia de
 - `SupabaseExpenseSourceReadAdapter` → `invoices`, `invoice_lines`, `invoice_allocations`, `payable_entries`, `recurring_occurrences`, `recurring_contracts`; implementa também `UnpaidInvoicesReadPort` (valores das faturas em cêntimos).
 - `SupabaseCostCenterCatalogReadAdapter` → `cost_center_groups`, `cost_center_categories`.
 - `BankStatementsMovementKindAdapter` → `DescribeMovementPort` do módulo `bank-statements`.
+- `BankStatementsCoverageAdapter` → `GetStatementCoveragePort` do módulo `bank-statements` (opcional em `CashFlowModuleDeps.getStatementCoverage`; sem ela, `coverage: null`).
 - `PayableEntriesSummaryAdapter` → `GetPayableSummaryPort` do módulo `payable-entries`.
 - `InvoiceAlertsToReviewAdapter` → `GetInvoiceAlertsPort` do módulo `invoices`.
 - `VendusRestaurantSalesAdapter` → `GetSummaryPort` do módulo `vendus` (euros → cêntimos; sem o canal «apps»; bruto por classe de `byPaymentMethod`).
@@ -156,6 +158,8 @@ restaurante tem competência no Vendus; o banco serve para conferir, e um dia de
 - `VendusDailyPaymentsAdapter` → `GetSummaryPort` do módulo `vendus` (`analytics.dailyPayments`, euros → cêntimos; Eatz, Apps e outros métodos ficam de fora).
 
 ## Decisões de design
+
+- **Aviso de mês incompleto (2026-12-07, spec `.scratch/aviso-mes-incompleto/spec.md`).** `GET /reports/dre/fluxo-caixa` devolve `coverage: { current, previous }` e `GET /reports/dre/resultado` devolve `coverage` (só o mês da DRE, não a janela alargada de pagamentos — Q6). Cada `CoverageSummary` traz `complete`, as contas (incompletas primeiro, com `missingRanges`), `expectedFrom`/`expectedTo` e `severity`: `none` (completo → o ecrã mostra um ✓ discreto, Q5), `info` (mês corrente incompleto: os extratos chegam com atraso, Q3) ou `warning` (mês fechado incompleto). No mês corrente a janela esperada acaba **ontem** (`expectedCoverageWindow`); no dia 1 fica vazia e conta como completa. O período de comparação do Fluxo de caixa já é passado: conta como fechado. A cobertura é calculada no `bank-statements` (dono dos extratos) e só a severidade é regra deste módulo. Campos acrescentados — nada removido das respostas.
 
 - **Devoluções abatem à categoria (ADR-0049, 2026-12-07).** Uma entrada justificada como «devolucao» (`domain/services/refunds.ts`) entra como saída NEGATIVA: na DRE na categoria dela, sem IVA (o mesmo `toNet`, sinal trocado), e no fluxo de caixa reduz o gasto da categoria e as saídas (`countedRefunds`), sem contar como entrada nem para a % justificada. Só esta justificação abate — entradas com categoria e outra justificação (Stripe) não.
 
@@ -172,7 +176,7 @@ restaurante tem competência no Vendus; o banco serve para conferir, e um dia de
 
 ## Como testar
 
-- Domínio e caso de uso: `npx jest --config jest.config.cjs src/modules/cash-flow` (rápido, com fakes).
+- Domínio e caso de uso: `npx jest --config jest.config.cjs src/modules/cash-flow` (rápido, com fakes; cobertura dos extratos em `__tests__/domain/statement-coverage.test.ts` e `__tests__/use-cases/coverage-in-reports.test.ts`).
 - Adapters: sem testes de integração (precisam da stack Supabase local).
 
 ## Lacunas conhecidas
@@ -185,7 +189,7 @@ restaurante tem competência no Vendus; o banco serve para conferir, e um dia de
 - Juros de empréstimos: as prestações de um empréstimo registado no módulo `loans` repartem-se pelo plano (ver «Empréstimos» abaixo). Uma prestação de um empréstimo não registado continua a contar pela categoria do movimento.
 - Comissão do TPA estimada pela taxa do mês, não pela taxa implícita real da conferência.
 
-- O mês só está completo quando todos os extratos das contas estão importados; não há aviso de contas em falta.
+- Aviso de mês incompleto: depende do período (`periodStart`/`periodEnd`) dos extratos importados; extratos antigos com período errado podem dar avisos falsos (confirmar com dados reais).
 - Contas a pagar só têm grupo (sem categoria): sem fatura, ficam no grupo sem detalhe.
 
 ## Empréstimos (módulo `loans`, 2026-12-07)
