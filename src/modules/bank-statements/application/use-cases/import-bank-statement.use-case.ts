@@ -11,6 +11,7 @@ import type { BankStatementImportRepositoryPort } from "../../domain/ports/out/b
 import type { BankMovementRepositoryPort } from "../../domain/ports/out/bank-movement-repository.port.js";
 import { isCreditCardAccount, toCreditCardPerspective } from "../../domain/services/credit-card.service.js";
 import type { BankAccountReadPort } from "../../domain/ports/out/bank-account-read.port.js";
+import { StatementAccountTypeMismatchError } from "../../domain/errors.js";
 import type {
   ImportBankStatementCommand,
   ImportBankStatementPort,
@@ -93,8 +94,13 @@ export class ImportBankStatementUseCase implements ImportBankStatementPort {
       }
     }
 
+    const isCard = resolvedBankAccountId && this.bankAccountRead ? isCreditCardAccount(await this.bankAccountRead.findById(organizationId, resolvedBankAccountId)) : null;
+    // Extrato do cartão (PDF) escolhido a partir de uma conta à ordem: as compras iam parar à conta errada.
+    if (command.autoAccount?.creditCard && isCard === false) {
+      throw new StatementAccountTypeMismatchError("Este é um extrato de cartão de crédito: importe-o na conta do cartão (ou sem escolher conta, para ser reconhecida pelo extrato).");
+    }
     // Cartão de crédito: o extrato mostra a dívida (compra positiva) — passa ao sentido da conta.
-    if (resolvedBankAccountId && this.bankAccountRead && isCreditCardAccount(await this.bankAccountRead.findById(organizationId, resolvedBankAccountId))) {
+    if (!command.movementsInAccountSense && isCard) {
       command = {
         ...command,
         openingBalance: -command.openingBalance,

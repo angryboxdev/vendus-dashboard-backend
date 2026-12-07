@@ -1,5 +1,5 @@
 import type { OrganizationId } from "../../../../../kernel/organization-id.js";
-import type { StatementTemplateId } from "../../services/statement-pdf/statement-template.js";
+import type { StatementCreditCard, StatementTemplateId } from "../../services/statement-pdf/statement-template.js";
 
 /** O que o extrato diz sobre o banco e a conta (para os encontrar ou criar). */
 export interface StatementAccountHints {
@@ -9,6 +9,8 @@ export interface StatementAccountHints {
   iban: string | null;
   accountNumber: string | null;
   accountLabel: string | null;
+  /** Extrato de cartão de crédito: procura (ou cria) uma conta-cartão, nunca uma conta à ordem. */
+  creditCard?: StatementCreditCard;
 }
 
 export interface StatementAccountResolution {

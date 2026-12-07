@@ -24,6 +24,18 @@ export function matchesStatementAccount(account: BankAccount, statement: { iban:
   return false;
 }
 
+/**
+ * A conta-cartão registada é a do extrato do cartão? Mesmo nº de conta-cartão (sem traços/zeros à
+ * esquerda) ou, se a conta não o tiver, os mesmos 4 últimos dígitos do cartão. Só compara cartões.
+ */
+export function matchesStatementCard(account: BankAccount, statement: { accountNumber: string | null; lastFourDigits: string | null }): boolean {
+  if (account.type !== "credit_card") return false;
+  const accNo = digits(account.accountNumber);
+  const stNo = digits(statement.accountNumber);
+  if (accNo && stNo) return accNo === stNo;
+  return !!statement.lastFourDigits && account.lastFourDigits === statement.lastFourDigits;
+}
+
 /** O banco registado é o do extrato: mesmo logótipo predefinido (ex.: «millennium_bcp») ou mesmo nome. */
 export function matchesStatementBank(bank: Bank, statement: { logoKey: string; bankName: string }): boolean {
   const name = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]/gi, "").toLowerCase();

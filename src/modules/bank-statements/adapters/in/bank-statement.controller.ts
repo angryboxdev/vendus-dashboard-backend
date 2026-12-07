@@ -24,6 +24,7 @@ import {
   StaleDocumentBalanceError,
   OccurrenceRequiresInvoiceError,
   StatementPdfNotRecognizedError,
+  StatementAccountTypeMismatchError,
   InvalidClassificationError,
 } from "../../domain/errors.js";
 import type { ImportBankStatementPort } from "../../domain/ports/in/bank-statement.ports.js";
@@ -304,12 +305,15 @@ export class BankStatementController {
             closingBalance,
             movements: parsed.movements,
             // PDF reconhecido sem conta escolhida: banco e conta encontrados ou criados pelo próprio extrato.
-            ...(pdfStatement && !bankAccountId && { autoAccount: statementAccountHints(pdfStatement) }),
+            // PDF do cartão com conta escolhida: as pistas servem para recusar uma conta à ordem.
+            ...(pdfStatement && (!bankAccountId || pdfStatement.creditCard) && { autoAccount: statementAccountHints(pdfStatement) }),
+            // PDF do cartão: compras já como saídas e saldo = −dívida (não se volta a inverter).
+            ...(pdfStatement?.creditCard && { movementsInAccountSense: true }),
           });
 
           res.status(201).json(result);
         } catch (e) {
-          if (e instanceof ParseError || e instanceof StatementPdfNotRecognizedError) {
+          if (e instanceof ParseError || e instanceof StatementPdfNotRecognizedError || e instanceof StatementAccountTypeMismatchError) {
             res.status(422).json({ error: e.message });
             return;
           }

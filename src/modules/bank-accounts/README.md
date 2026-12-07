@@ -1,7 +1,7 @@
 # Módulo: bank-accounts
 
 > Status: ativo
-> Última atualização: 2026-10-26 (Conciliação bancária V2, F3: banco e conta criados a partir do primeiro extrato — ver «Decisões de design»). Antes: 2026-08-28.
+> Última atualização: 2026-12-07 (conta-cartão reconhecida/criada pelo PDF do extrato do cartão — ver «Decisões de design»). Antes: 2026-10-26.
 
 ---
 
@@ -198,6 +198,8 @@ bank-statements).
 ## Decisões de design (ADR resumido)
 
 **Banco e conta nascem do primeiro extrato (V2, F3, 2026-10-26)** — `ResolveStatementAccountUseCase` (porta `ResolveStatementAccountPort`, exposta como `resolveStatementAccount` e usada pelo bank-statements): procura em todas as contas à ordem da organização pelo IBAN / nº de conta com `matchesStatementAccount` (`domain/services/statement-account-match.ts` — IBAN sem espaços, nº de conta sem zeros à esquerda, nº de conta contido no IBAN; nunca um cartão), sem criar duplicados. Se não houver, reutiliza o banco (mesmo logótipo predefinido ou nome) ou cria-o com os dados do extrato (nome, logótipo, formato `millennium_bcp_pdf`, BIC, país) e cria a conta («corrente», IBAN, nº, nome a partir da designação do produto, ex.: «Conta Negocio Emp.»). Com `create: false` só diz o que faria (pré-visualização). A correspondência antiga (`findByAccountNumber`, texto exato) continua para os CSV/XLSX.
+
+**Extrato do cartão de crédito (2026-12-07)** — Com `creditCard` no comando (vem do PDF do cartão), o `ResolveStatementAccountUseCase` só procura contas `credit_card`, com `matchesStatementCard`: mesmo nº de conta-cartão (sem traços/zeros) quando os dois o têm; senão os mesmos 4 últimos dígitos (cartões registados à mão só com os dígitos). Se não houver, cria a conta como `credit_card` (nº da conta-cartão, 4 dígitos, titular, limite, dia do débito, nome a partir de «CARTÃO SILVER EMPRESAS»). Um extrato de cartão nunca vai parar a uma conta à ordem, nem o contrário.
 
 **Logos como enum de string, não como ficheiro** — o logótipo é uma chave predefinida (ex: `"millennium_bcp"`). Os assets reais (SVG/PNG) vivem no frontend. O backend guarda apenas a chave, tornando a validação simples e evitando upload de imagens.
 
