@@ -282,11 +282,11 @@ describe("Funcionalidades opcionais da empresa", () => {
     expect((await uc.features(ORG))["time_tracking.bank.enabled"]).toBe(false);
   });
 
-  test("opções avançadas das Configurações: 9 interruptores, desligados por omissão, ligam-se como as outras", async () => {
+  test("opções avançadas das Configurações: 8 interruptores, desligados por omissão, ligam-se como as outras", async () => {
     const { uc } = setup();
     const f = await uc.features(ORG);
     const options = Object.keys(f).filter((k) => k.startsWith("security.options."));
-    expect(options).toHaveLength(9);
+    expect(options).toHaveLength(8);
     expect(options.every((k) => f[k] === false)).toBe(true);
     await uc.setCompanyValue(ORG, "security.options.legal_limits", true, "Ligado em Funcionalidades", ADMIN);
     expect((await uc.features(ORG))["security.options.legal_limits"]).toBe(true);

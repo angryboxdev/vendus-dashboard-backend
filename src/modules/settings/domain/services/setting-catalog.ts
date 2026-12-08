@@ -720,7 +720,6 @@ function optionDefinitions(): SettingDefinition[] {
     toValidate: false,
   });
   return [
-    opt("legal_entities", "Várias entidades (NIF)", "Separador Entidades: mais do que uma empresa com NIF próprio."),
     opt("invitations", "Convites de adesão", "Separador Convites: o colaborador preenche os próprios dados por um link."),
     opt("custom_alerts", "Alertas personalizados", "Separador Alertas: regras de alerta à medida."),
     opt("approval_flows", "Aprovações em vários níveis", "Fluxos de aprovação de ausências e correções com mais de um aprovador."),
@@ -746,7 +745,6 @@ export const FEATURE_KEYS = [
   "time_tracking.auto_close.enabled",
   "time_tracking.correction.employee_can_refuse",
   "security.mfa.required",
-  "security.options.legal_entities",
   "security.options.invitations",
   "security.options.custom_alerts",
   "security.options.approval_flows",
