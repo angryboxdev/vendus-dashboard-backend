@@ -60,11 +60,6 @@ export const ROUTE_RULES: RouteRule[] = [
   { pattern: /^\/api\/sales-declaration\/export$/, target: p("sales.dashboard", "READ") },
   { pattern: /^\/api\/cash-closings(\/|$)/, target: p("sales.cash_closings") },
   { pattern: /^\/api\/air-menu(\/|$)/, target: p("sales.air_menu") },
-  // SAF-T: um ano de dados de clientes num ficheiro — exige MANAGE (e fica registado).
-  { pattern: /^\/api\/invoicing\/saft$/, target: p("sales.invoicing", "MANAGE") },
-  { pattern: /^\/api\/invoicing(\/|$)/, target: p("sales.invoicing") },
-  // POS do Mezza (fase 1, documentos de formação): a mesma permissão da faturação.
-  { pattern: /^\/api\/pos(\/|$)/, target: p("sales.invoicing") },
 
   // ── DRE ──────────────────────────────────────────────────────────────
   { pattern: /^\/api\/reports\/dre\/(receita-bruta|kpis|fluxo-caixa|resultado|conferencia-vendas|parametros|plataformas-extras|vendas-restaurante)$/, target: p("dre.statement") },

@@ -130,33 +130,6 @@ export const ENV = {
   INBOUND_EMAIL_ALLOWED_ORGS: (process.env.INBOUND_EMAIL_ALLOWED_ORGS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
 
   /**
-   * Faturação certificada AT (módulo invoicing). Sem a chave, a emissão responde 503. Valores só no
-   * Render / .env local — nunca no código.
-   *  - INVOICING_SIGNING_PRIVATE_KEY: PEM da chave privada RSA de 1024 bits do produtor (pode vir com `\n`).
-   *  - INVOICING_SIGNING_KEY_VERSION: versão da chave (1, 2, …) — muda só com novo Modelo 24.
-   *  - INVOICING_CERTIFICATE_NUMBER: n.º do certificado da AT; vazio = programa não certificado (só formação).
-   */
-  INVOICING_SIGNING_PRIVATE_KEY: process.env.INVOICING_SIGNING_PRIVATE_KEY || null,
-  INVOICING_SIGNING_KEY_VERSION: process.env.INVOICING_SIGNING_KEY_VERSION || null,
-  INVOICING_CERTIFICATE_NUMBER: process.env.INVOICING_CERTIFICATE_NUMBER || null,
-  /** Empresa produtora do software no SAF-T (NIF e nome); vazio = o próprio emitente. Versão do programa. */
-  INVOICING_PRODUCER_TAX_ID: process.env.INVOICING_PRODUCER_TAX_ID || null,
-  INVOICING_PRODUCER_NAME: process.env.INVOICING_PRODUCER_NAME || null,
-  INVOICING_PRODUCT_VERSION: process.env.INVOICING_PRODUCT_VERSION || "1.0.0",
-  INVOICING_PRODUCT_NAME: process.env.INVOICING_PRODUCT_NAME || "Mezza",
-  /**
-   * Comunicação à AT por webservice (F6). Sem certificado e chave pública, fica desligada (503).
-   *  - INVOICING_AT_ENVIRONMENT: só "test" nesta fase (portas de testes da AT).
-   *  - INVOICING_AT_TLS_PFX: certificado do produtor assinado pela AT + chave (.pfx em Base64).
-   *  - INVOICING_AT_TLS_PASSPHRASE: senha do .pfx.
-   *  - INVOICING_AT_AUTH_PUBLIC_KEY: chave pública do Sistema de Autenticação da AT (PEM).
-   */
-  INVOICING_AT_ENVIRONMENT: process.env.INVOICING_AT_ENVIRONMENT || "test",
-  INVOICING_AT_TLS_PFX: process.env.INVOICING_AT_TLS_PFX || null,
-  INVOICING_AT_TLS_PASSPHRASE: process.env.INVOICING_AT_TLS_PASSPHRASE || null,
-  INVOICING_AT_AUTH_PUBLIC_KEY: process.env.INVOICING_AT_AUTH_PUBLIC_KEY || null,
-
-  /**
    * URL pública deste servidor para registar o webhook na AirMenu.
    * Ex: https://meu-servidor.com/api/air-menu/webhook/receive
    * Opcional — apenas necessário ao chamar POST /api/air-menu/webhook/register.

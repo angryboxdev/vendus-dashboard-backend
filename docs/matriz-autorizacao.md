@@ -4,7 +4,7 @@
 > Perfis de sistema com as permissões por defeito; exceções individuais não entram.
 > ✔ permitido · ✖ negado (403) · — montada antes da autenticação (quiosque, dispositivos, públicas, cron), fora do guarda.
 
-Endpoints: 795 · pré-autenticação: 20 · não classificados: 0
+Endpoints: 763 · pré-autenticação: 20 · não classificados: 0
 
 | Método | Endpoint | Regra | admin | manager | rh | financeiro | colaborador |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -226,23 +226,6 @@ Endpoints: 795 · pré-autenticação: 20 · não classificados: 0
 | POST | `/api/invoices/stock-routing-suggestion` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/invoices/suggest-classification/:supplierId` | permission:finance.invoices:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | POST | `/api/invoices/supplier-logos/fill` | permission:finance.suppliers:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
-| GET | `/api/invoicing/at` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
-| POST | `/api/invoicing/at/communicate` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
-| DELETE | `/api/invoicing/at/credentials/:id` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
-| PUT | `/api/invoicing/at/credentials/:id` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
-| GET | `/api/invoicing/at/documents/:id` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
-| POST | `/api/invoicing/at/series/:id/cancel` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
-| POST | `/api/invoicing/at/series/:id/finalize` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
-| POST | `/api/invoicing/at/series/:id/register` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
-| GET | `/api/invoicing/documents` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
-| POST | `/api/invoicing/documents` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
-| GET | `/api/invoicing/documents/:id` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
-| POST | `/api/invoicing/documents/:id/cancel` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
-| GET | `/api/invoicing/meta` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
-| GET | `/api/invoicing/saft` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
-| GET | `/api/invoicing/series` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
-| POST | `/api/invoicing/series` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
-| PUT | `/api/invoicing/series/:id/validation-code` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
 | PATCH | `/api/kds/air-menu-deliveries/:id/status` | pré-auth | — | — | — | — | — |
 | GET | `/api/kds/deliveries` | pré-auth | — | — | — | — | — |
 | PATCH | `/api/kds/deliveries/:id/status` | pré-auth | — | — | — | — | — |
@@ -653,21 +636,6 @@ Endpoints: 795 · pré-autenticação: 20 · não classificados: 0
 | POST | `/api/pizzas/:pizzaId/recipes/:recipeId/items` | permission:stock.recipes:MANAGE | ✔ | ✔ | ✖ | ✖ | ✖ |
 | DELETE | `/api/pizzas/:pizzaId/recipes/:recipeId/items/:itemId` | permission:stock.recipes:MANAGE | ✔ | ✔ | ✖ | ✖ | ✖ |
 | PUT | `/api/pizzas/:pizzaId/recipes/:recipeId/items/:itemId` | permission:stock.recipes:MANAGE | ✔ | ✔ | ✖ | ✖ | ✖ |
-| GET | `/api/pos/documents` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
-| GET | `/api/pos/employees` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
-| POST | `/api/pos/pin` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
-| GET | `/api/pos/products` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
-| PUT | `/api/pos/products/:id` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
-| POST | `/api/pos/products/:id/stock` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
-| POST | `/api/pos/products/import` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
-| POST | `/api/pos/products/import/preview` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
-| POST | `/api/pos/sales` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
-| POST | `/api/pos/sales/:id/refund` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
-| GET | `/api/pos/settings` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
-| PUT | `/api/pos/settings` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
-| GET | `/api/pos/stock` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
-| GET | `/api/pos/summary` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
-| PUT | `/api/pos/view` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
 | GET | `/api/preparations` | permission:stock.recipes:READ | ✔ | ✔ | ✖ | ✖ | ✖ |
 | POST | `/api/preparations` | permission:stock.recipes:MANAGE | ✔ | ✔ | ✖ | ✖ | ✖ |
 | DELETE | `/api/preparations/:id` | permission:stock.recipes:MANAGE | ✔ | ✔ | ✖ | ✖ | ✖ |
