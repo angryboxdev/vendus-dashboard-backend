@@ -136,6 +136,7 @@ function creditParts(c: BankCredit, sources: ExpenseSources, idx: CatalogIndex, 
   if (c.platform) return [{ ...base, activity: "operating", key: `p:${c.platform}`, label: PLATFORM_LABELS[c.platform] ?? c.platform, groupId: null, code: null }];
   if (c.restaurantSale === "card") return [{ ...base, activity: "operating", key: "r:card", label: "Terminal de pagamento (TPA)", groupId: null, code: null }];
   if (c.restaurantSale === "cash") return [{ ...base, activity: "operating", key: "r:cash", label: "Depósitos de numerário", groupId: null, code: null }];
+  if (c.onlineSale) return [{ ...base, activity: "operating", key: "r:online", label: "Vendas online (site)", groupId: null, code: null }];
   const unexplained = UNEXPLAINED_IN.has(c.kind);
   return [{ ...base, activity: unexplained ? "unclassified" : "operating", key: `k:${c.kind}`, label: null, groupId: null, code: null }];
 }

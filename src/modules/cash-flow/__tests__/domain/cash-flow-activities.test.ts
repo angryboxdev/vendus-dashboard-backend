@@ -98,6 +98,11 @@ describe("fluxo de caixa por atividade (operacional | real)", () => {
     ]);
   });
 
+  it("Stripe (venda online do site, sem categoria) = operação, «Vendas online (site)»", () => {
+    const f = flows({ credits: [credit({ id: "s1", kind: "sales", onlineSale: true, amountCents: 5_000 }), credit({ id: "s2", kind: "sales", onlineSale: true, amountCents: 2_500 })], debits: [] });
+    expect(f.lines).toEqual([expect.objectContaining({ key: "in:operating:r:online", label: "Vendas online (site)", amountCents: 7_500, count: 2 })]);
+  });
+
   it("devolução abate às saídas da sua categoria (não é entrada)", () => {
     const f = flows({ credits: [credit({ id: "dev", justificationType: "devolucao", categoryId: "c-ing", amountCents: 1_500 })], debits: [debit({ id: "ing", categoryId: "c-ing", amountCents: 10_000 })] });
     expect(sum(f, "in", "operating")).toBe(0);

@@ -18,6 +18,8 @@ export interface BankCredit {
   platform: string | null;
   /** Venda do restaurante: «card» = liquidação TPA, «cash» = depósito; senão null/ausente. */
   restaurantSale?: "card" | "cash" | null;
+  /** Venda online do site próprio (Stripe); já conta no Vendus. */
+  onlineSale?: boolean;
   reconciliationStatus: string;
   justificationType: string | null;
   /** Categoria e IVA postos na entrada — só contam numa devolução/estorno (abate à categoria). */
