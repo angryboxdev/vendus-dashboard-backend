@@ -105,6 +105,7 @@ import { SupabaseAbsencesDirectory } from "./modules/absences/adapters/out/supab
 import type { OrganizationId } from "./kernel/organization-id.js";
 import { SupabaseEmployeeSegments, SupabaseSettingsImpact } from "./modules/settings/adapters/out/supabase-settings.adapters.js";
 import { SupabasePeopleRepository } from "./modules/people/adapters/out/supabase-people.repository.js";
+import { directOn } from "./modules/people/domain/entities/employment.js";
 import { portugueseNationalHolidays } from "./modules/calendar/domain/services/portuguese-holidays.service.js";
 import { OrganizationTimezoneClock } from "./modules/settings/adapters/out/supabase-settings.adapters.js";
 import { can } from "./modules/access/domain/services/effective-access.service.js";
@@ -402,7 +403,26 @@ const stockPlanningModule = createStockPlanningModule(
 
 // Documents (motor único). O RH antigo (módulo `hr`, rotas e serviços hr*) saiu (ADR-0040, fase 4);
 // os Cargos passaram para o módulo `positions`.
-const documentsModule = createDocumentsModule();
+// Envio de documento no Portal → aviso a quem valida: administradores e responsáveis diretos em vigor.
+const documentsModule = createDocumentsModule({
+  submissionNotifier: {
+    submitted: async (org, info) => {
+      const today = new Date().toISOString().slice(0, 10);
+      const [admins, links, person] = await Promise.all([notificationsModule.notifications.adminUserIds(org), peopleRepo.listManagers(org, info.employeeId), peopleRepo.get(org, info.employeeId)]);
+      const managerUsers = await Promise.all(directOn(links, today).map((m) => absencesDirectory.userOfEmployee(org, m.managerEmployeeId)));
+      const recipients = [...new Set([...admins, ...managerUsers.filter((u): u is string => !!u)])];
+      if (!recipients.length) return;
+      await notificationsModule.notifications.notify(org, {
+        recipientUserIds: recipients,
+        kind: "documents.submitted",
+        title: `Documento para validar: ${info.categoryLabel}`,
+        body: `${person?.fullName ?? "Um colaborador"} enviou «${info.categoryLabel}» no Portal. Valide ou rejeite.`,
+        link: `/hr/novo/pessoas/${info.employeeId}?tab=documents`,
+        dedupeKey: `documents:submitted:${info.documentId}`,
+      });
+    },
+  },
+});
 const positionsModule = createPositionsModule();
 
 // Internal cron routes: authenticated via requireCronSecret (Bearer

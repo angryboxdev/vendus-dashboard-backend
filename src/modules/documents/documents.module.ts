@@ -39,6 +39,7 @@ import { ImportPayslipsUseCase, PreviewPayslipImportUseCase } from "./applicatio
 import { GetMyDocumentUrlUseCase, ListMyDocumentsUseCase } from "./application/use-cases/my-documents.use-cases.js";
 import { GetMyDocumentChecklistUseCase, SubmitMyDocumentUseCase } from "./application/use-cases/my-document-submit.use-cases.js";
 import { PendingDocumentsController } from "./adapters/in/pending-documents.controller.js";
+import { NO_SUBMISSION_NOTIFIER, type DocumentSubmissionNotifierPort } from "./domain/ports/out/document-submission-notifier.port.js";
 import { EmployeeDocumentsController } from "./adapters/in/employee-documents.controller.js";
 import { PayslipsController } from "./adapters/in/payslips.controller.js";
 import { MyDocumentsController } from "./adapters/in/my-documents.controller.js";
@@ -53,7 +54,7 @@ import type { ListPendingDocumentsPort } from "./domain/ports/in/employee-docume
  * importação de recibos; aliases `/hr/*` até à fase 4) e os do Portal
  * (`meRouter`, `/me/documents*` — montado com as outras rotas `/me`).
  */
-export function createDocumentsModule(): {
+export function createDocumentsModule(deps: { submissionNotifier?: DocumentSubmissionNotifierPort } = {}): {
   router: Router;
   meRouter: Router;
   listCompanyDocuments: ListCompanyDocumentsPort;
@@ -104,13 +105,14 @@ export function createDocumentsModule(): {
     new PreviewPayslipImportUseCase(employees, documentRepository, categoryRepository, new PdfParseTextExtractorAdapter()),
     new ImportPayslipsUseCase(documentRepository, categoryRepository, uploadEmployeeDocument, replaceEmployeeDocument),
   );
-  const replaceMyDocument = new ReplaceMyDocumentUseCase(employees, documentRepository, categoryRepository, employeeFiles, auditLog, lisbonToday);
+  const notifier = deps.submissionNotifier ?? NO_SUBMISSION_NOTIFIER;
+  const replaceMyDocument = new ReplaceMyDocumentUseCase(employees, documentRepository, categoryRepository, employeeFiles, auditLog, lisbonToday, notifier);
   const myDocumentsController = new MyDocumentsController(
     new ListMyDocumentsUseCase(employees, documentRepository, categoryRepository, lisbonToday),
     new GetMyDocumentUrlUseCase(employees, getEmployeeDocumentDownloadUrl),
     replaceMyDocument,
     new GetMyDocumentChecklistUseCase(employees, documentRepository, categoryRepository, lisbonToday),
-    new SubmitMyDocumentUseCase(employees, documentRepository, categoryRepository, employeeFiles, auditLog, replaceMyDocument, lisbonToday),
+    new SubmitMyDocumentUseCase(employees, documentRepository, categoryRepository, employeeFiles, auditLog, replaceMyDocument, lisbonToday, notifier),
   );
   const listPendingDocuments = new ListPendingDocumentsUseCase(documentRepository, employees, categoryRepository);
 

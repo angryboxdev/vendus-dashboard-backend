@@ -26,6 +26,7 @@ import {
 } from "../../domain/services/document-status.service.js";
 import { computeDocumentDisplayStatus } from "../../domain/services/document-validity.service.js";
 import { resolvePortalEmployeeId } from "./employee-document-shared.js";
+import { NO_SUBMISSION_NOTIFIER, type DocumentSubmissionNotifierPort } from "../../domain/ports/out/document-submission-notifier.port.js";
 import { toMyDocumentDTO } from "./my-documents.use-cases.js";
 
 /** O que o Portal aceita (o telemóvel envia PDF ou foto); a categoria pode restringir mais. */
@@ -125,6 +126,7 @@ export class SubmitMyDocumentUseCase implements SubmitMyDocumentPort {
     private readonly auditLog: DocumentAuditLogPort,
     private readonly replace: ReplaceMyDocumentPort,
     private readonly today: () => string,
+    private readonly notifier: DocumentSubmissionNotifierPort = NO_SUBMISSION_NOTIFIER,
   ) {}
 
   async execute(command: SubmitMyDocumentCommand): Promise<MyDocumentDTO> {
@@ -185,6 +187,8 @@ export class SubmitMyDocumentUseCase implements SubmitMyDocumentPort {
       before: null,
       after: saved.toProps(),
     });
+    // Avisar quem valida; uma falha no aviso não desfaz o envio. (A substituição avisa no próprio caso de uso.)
+    await this.notifier.submitted(org, { employeeId, documentId: saved.id, categoryLabel: target.label }).catch(() => {});
     const def = defs.find((c) => c.slug === target.slug) ?? null;
     return toMyDocumentDTO(saved, def ?? { label: target.label, requiresPeriod: target.requiresPeriod }, today, null);
   }

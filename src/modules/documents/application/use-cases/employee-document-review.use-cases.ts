@@ -14,6 +14,7 @@ import type {
 import { canReplaceDocument } from "../../domain/services/document-replacement.service.js";
 import { DOCUMENT_CATEGORY_BASE_LABELS } from "../../domain/services/document-status.service.js";
 import { resolvePortalEmployeeId } from "./employee-document-shared.js";
+import { NO_SUBMISSION_NOTIFIER, type DocumentSubmissionNotifierPort } from "../../domain/ports/out/document-submission-notifier.port.js";
 import { toMyDocumentDTO } from "./my-documents.use-cases.js";
 import { toEmployeeDocumentDTO } from "./employee-document-shared.js";
 
@@ -32,6 +33,7 @@ export class ReplaceMyDocumentUseCase implements ReplaceMyDocumentPort {
     private readonly storage: EmployeeFileStoragePort,
     private readonly auditLog: DocumentAuditLogPort,
     private readonly today: () => string,
+    private readonly notifier: DocumentSubmissionNotifierPort = NO_SUBMISSION_NOTIFIER,
   ) {}
 
   async execute(command: ReplaceMyDocumentCommand): Promise<MyDocumentDTO> {
@@ -78,6 +80,8 @@ export class ReplaceMyDocumentUseCase implements ReplaceMyDocumentPort {
       before: previous.toProps(),
       after: saved.toProps(),
     });
+    // Avisar quem valida; uma falha no aviso não desfaz o envio.
+    await this.notifier.submitted(org, { employeeId, documentId: saved.id, categoryLabel: toMyDocumentDTO(saved, category ?? null, today, null).categoryLabel }).catch(() => {});
     return toMyDocumentDTO(saved, category ?? null, today, null);
   }
 }

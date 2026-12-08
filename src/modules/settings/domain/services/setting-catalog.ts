@@ -699,7 +699,37 @@ export const SETTING_CATALOG: SettingDefinition[] = [
     legal: false,
     toValidate: false,
   },
+  ...optionDefinitions(),
 ];
+
+/**
+ * Opções avançadas das Configurações (2026-11-03, pedido do utilizador: para
+ * restauração há opções a mais). Desligadas por omissão: o ecrã esconde a
+ * secção ou o separador. Só mudam o que se vê — nunca o valor das regras.
+ */
+function optionDefinitions(): SettingDefinition[] {
+  const opt = (key: string, label: string, description: string): SettingDefinition => ({
+    key: `security.options.${key}`,
+    domain: "security",
+    type: "bool",
+    label,
+    description: `${description} Desligado: fica escondido (os valores já definidos continuam a valer).`,
+    defaultValue: false,
+    sensitive: false,
+    legal: false,
+    toValidate: false,
+  });
+  return [
+    opt("invitations", "Convites de adesão", "Separador Convites: o colaborador preenche os próprios dados por um link."),
+    opt("custom_alerts", "Alertas personalizados", "Separador Alertas: regras de alerta à medida."),
+    opt("approval_flows", "Aprovações em vários níveis", "Fluxos de aprovação de ausências e correções com mais de um aprovador."),
+    opt("advanced_time_rules", "Regras avançadas de ponto", "Arredondamento, bloquear entrada antes da hora, IP permitidos, horas de incidentes, contagem das horas teóricas e jornadas da meia-noite."),
+    opt("legal_limits", "Limites legais", "Limites diário, semanal e anual, período noturno e mínimo de férias."),
+    opt("privacy", "Segurança e privacidade", "Retenção de dados, fim de sessão por inatividade e o que os colegas veem."),
+    opt("exceptions", "Exceções por centro ou pessoa", "«Perfis e exceções»: regras diferentes para um centro, grupo ou pessoa, e o histórico."),
+    opt("audit", "Registo de auditoria", "Separador Auditoria: quem alterou o quê no RH."),
+  ];
+}
 
 /**
  * Funcionalidades opcionais da empresa (interruptores em Configurações →
@@ -715,4 +745,12 @@ export const FEATURE_KEYS = [
   "time_tracking.auto_close.enabled",
   "time_tracking.correction.employee_can_refuse",
   "security.mfa.required",
+  "security.options.invitations",
+  "security.options.custom_alerts",
+  "security.options.approval_flows",
+  "security.options.advanced_time_rules",
+  "security.options.legal_limits",
+  "security.options.privacy",
+  "security.options.exceptions",
+  "security.options.audit",
 ] as const;

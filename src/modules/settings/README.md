@@ -87,6 +87,7 @@ regras de cada módulo noutro sítio: os módulos do Novo RH leem daqui
 - **Desempenho** (2026-10-20): a fotografia de perfis/alvos/valores fica 60 s em memória por organização e qualquer escrita deste módulo a limpa (só ele escreve nestas tabelas); `today` também. `everTrue(org, key)` diz se algum perfil alguma vez ligou um parâmetro — para saltar trabalho que nunca se aplica (ex.: validação de excedente nos Pedidos).
 
 - **Funcionalidades opcionais** (2026-10-20): `FEATURE_KEYS` (catálogo) lista os interruptores da empresa — banco de horas e quiosque (novos, ligados por omissão para nada mudar nas empresas existentes), cobertura, Portal no Novo RH, geolocalização, saída automática, correções pelo colaborador, MFA. `GET /api/me/features` devolve só ligado/desligado (valor da empresa) para o frontend esconder menus e definições do que está desligado.
+- **Opções avançadas das Configurações** (2026-11-03, pedido do utilizador: para restauração há opções a mais): 8 interruptores `security.options.*` (convites, alertas personalizados, aprovações em vários níveis, regras avançadas de ponto, limites legais, segurança e privacidade, exceções por centro/pessoa, auditoria), desligados por omissão e em `FEATURE_KEYS` (o de «várias entidades» saiu antes de publicar: o separador Entidades já não existe no RH). Só mudam o que o ecrã mostra — nunca o valor das regras (ex.: limites legais escondidos continuam a gerar avisos).
 
 ## How to test
 
