@@ -1,10 +1,10 @@
 # Matriz de autorização (perfil × endpoint)
 
-> Gerado por `npm run authz:matrix` em 2026-12-05. Não editar à mão.
+> Gerado por `npm run authz:matrix` em 2026-12-08. Não editar à mão.
 > Perfis de sistema com as permissões por defeito; exceções individuais não entram.
 > ✔ permitido · ✖ negado (403) · — montada antes da autenticação (quiosque, dispositivos, públicas, cron), fora do guarda.
 
-Endpoints: 787 · pré-autenticação: 20 · não classificados: 0
+Endpoints: 795 · pré-autenticação: 20 · não classificados: 0
 
 | Método | Endpoint | Regra | admin | manager | rh | financeiro | colaborador |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -200,6 +200,7 @@ Endpoints: 787 · pré-autenticação: 20 · não classificados: 0
 | PATCH | `/api/invoices/:id/paid` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | POST | `/api/invoices/:id/read-lines` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | PATCH | `/api/invoices/:id/status` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
+| POST | `/api/invoices/:id/suggest-categories` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | POST | `/api/invoices/:invoiceId/lines` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | DELETE | `/api/invoices/:invoiceId/lines/:lineId` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | PATCH | `/api/invoices/:invoiceId/lines/:lineId` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
@@ -246,6 +247,11 @@ Endpoints: 787 · pré-autenticação: 20 · não classificados: 0
 | GET | `/api/kds/deliveries` | pré-auth | — | — | — | — | — |
 | PATCH | `/api/kds/deliveries/:id/status` | pré-auth | — | — | — | — | — |
 | GET | `/api/kds/stream` | pré-auth | — | — | — | — | — |
+| GET | `/api/loans` | permission:finance.banking:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
+| POST | `/api/loans` | permission:finance.banking:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
+| GET | `/api/loans/:id` | permission:finance.banking:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
+| PATCH | `/api/loans/:id` | permission:finance.banking:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
+| POST | `/api/loans/preview` | permission:finance.banking:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/location-credentials/locations/:locationId/tokens` | permission:company.devices:READ | ✔ | ✔ | ✔ | ✔ | ✖ |
 | POST | `/api/location-credentials/pairing-codes` | permission:company.devices:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
 | POST | `/api/location-credentials/redeem` | pré-auth | — | — | — | — | — |
@@ -692,6 +698,8 @@ Endpoints: 787 · pré-autenticação: 20 · não classificados: 0
 | PUT | `/api/reports/dre/custos-variaveis/:id` | permission:dre.variable_costs:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/reports/dre/fluxo-caixa` | permission:dre.statement:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/reports/dre/fluxo-caixa/para-tratar` | permission:finance.payables:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
+| POST | `/api/reports/dre/fluxo-caixa/passagens` | permission:finance.banking:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
+| GET | `/api/reports/dre/fluxo-caixa/por-classificar` | permission:finance.banking:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/reports/dre/kpis` | permission:dre.statement:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/reports/dre/pagamentos` | permission:finance.banking:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/reports/dre/parametros` | permission:dre.statement:READ | ✔ | ✖ | ✖ | ✔ | ✖ |

@@ -1,7 +1,7 @@
 # Módulo: cash-flow
 
 > Status: active
-> Última atualização: 2026-12-07 (aviso de mês incompleto, fase 2: `coverage` no Fluxo de caixa e na DRE — cobertura dos extratos por conta, pelo `bank-statements`; spec `.scratch/aviso-mes-incompleto/spec.md`). Antes: 2026-12-02 (DRE: vendas do delivery pela Análise de Vendas — só o já guardado; ads e mercadoria oferecida lançados à mão no fim do mês, ADR-0048). Antes: 2026-10-28 (DRE: plataformas pelos extratos importados quando os há no mês — `delivery-platforms`, F3b; faturas do mês por pagar nos gastos; faturas do mês por pagar nos gastos; gastos pelo mês da fatura; bloco «Fora da operação»; pagamentos por rubrica em `GET /reports/dre/pagamentos`; comissão do TPA; juros dos empréstimos). Antes: 2026-10-27 (DRE: delivery em bruto sem AirMenu, parâmetros mensais, IVA estimado dos gastos; conferência de vendas Vendus × banco). Antes: 2026-10-26 (fluxo de caixa só a partir do banco; «Para tratar»; DRE F1 pela conciliação bancária)
+> Última atualização: 2026-12-08 (Fluxo de caixa V2: atividades — operacional | real —, saldos das contas, por classificar e passagens; spec `.scratch/fluxo-caixa-v2/spec.md`). Antes: 2026-12-07 (aviso de mês incompleto, fase 2: `coverage` no Fluxo de caixa e na DRE — cobertura dos extratos por conta, pelo `bank-statements`; spec `.scratch/aviso-mes-incompleto/spec.md`). Antes: 2026-12-02 (DRE: vendas do delivery pela Análise de Vendas — só o já guardado; ads e mercadoria oferecida lançados à mão no fim do mês, ADR-0048). Antes: 2026-10-28 (DRE: plataformas pelos extratos importados quando os há no mês — `delivery-platforms`, F3b; faturas do mês por pagar nos gastos; faturas do mês por pagar nos gastos; gastos pelo mês da fatura; bloco «Fora da operação»; pagamentos por rubrica em `GET /reports/dre/pagamentos`; comissão do TPA; juros dos empréstimos). Antes: 2026-10-27 (DRE: delivery em bruto sem AirMenu, parâmetros mensais, IVA estimado dos gastos; conferência de vendas Vendus × banco). Antes: 2026-10-26 (fluxo de caixa só a partir do banco; «Para tratar»; DRE F1 pela conciliação bancária)
 
 ---
 
@@ -117,6 +117,8 @@ restaurante tem competência no Vendus; o banco serve para conferir, e um dia de
 
 - `GetCashFlowPort` — relatório do mês (`{ organizationId, year, month }`).
 - `GetCashFlowToHandlePort` — painel «Para tratar» (`{ organizationId }`).
+- `GetCashFlowToClassifyPort` — maiores movimentos por classificar do mês e passagens prováveis, com descritivos (`{ organizationId, year, month }`).
+- `ConfirmPassThroughPort` — confirma uma passagem (`{ organizationId, year, month, creditId, debitId }`); recusa pares que não são candidatos (`InvalidPassThroughError`).
 
 ### Saída (dependências do domínio)
 
@@ -134,12 +136,15 @@ restaurante tem competência no Vendus; o banco serve para conferir, e um dia de
 - `CategoryVatRatioReadPort` — rácio sem IVA das últimas faturas de cada categoria.
 - `RestaurantDailyPaymentsReadPort` — vendas do restaurante por dia em cartão e numerário (Vendus).
 - `UnpaidInvoicesReadPort` — faturas por pagar sem pagamento conciliado, com competência num intervalo.
+- `BankBalanceReadPort` — saldo de cada conta à ordem no início e no fim de um período (pelo `balance_after` do extrato).
+- `PassThroughCategoryPort` — garante a categoria «Passagens (entra e sai)» (grupo «Fora da DRE», tipo `transitory`).
+- `MovementJustifyPort` — justifica um movimento com grupo/categoria e nota.
 
 ## Adapters
 
 ### Entrada
 
-- `CashFlowController` → `GET /reports/dre/fluxo-caixa`, `GET /reports/dre/resultado`, `GET /reports/dre/conferencia-vendas`, `GET /reports/dre/vendas-restaurante` e `GET /reports/dre/parametros` (permissão `dre.statement`, READ), `PUT /reports/dre/parametros` e `PUT /reports/dre/plataformas-extras` (`dre.statement`, MANAGE) `GET /reports/dre/fluxo-caixa/para-tratar` (permissão `finance.payables`, READ) e `GET /reports/dre/pagamentos` (permissão `finance.banking`, READ).
+- `CashFlowController` → `GET /reports/dre/fluxo-caixa`, `GET /reports/dre/resultado`, `GET /reports/dre/conferencia-vendas`, `GET /reports/dre/vendas-restaurante` e `GET /reports/dre/parametros` (permissão `dre.statement`, READ), `PUT /reports/dre/parametros` e `PUT /reports/dre/plataformas-extras` (`dre.statement`, MANAGE) `GET /reports/dre/fluxo-caixa/para-tratar` (permissão `finance.payables`, READ) e `GET /reports/dre/pagamentos` (permissão `finance.banking`, READ); `GET /reports/dre/fluxo-caixa/por-classificar` e `POST /reports/dre/fluxo-caixa/passagens` (permissão `finance.banking`; o POST devolve 400 se o par não for uma passagem provável, 501 sem as dependências).
 
 ### Saída
 
@@ -155,6 +160,8 @@ restaurante tem competência no Vendus; o banco serve para conferir, e um dia de
 - `VendusRestaurantSalesAdapter` → `GetSummaryPort` do módulo `vendus` (euros → cêntimos; sem o canal «apps»; bruto por classe de `byPaymentMethod`).
 - `SupabaseDreParametersRepository` → `dre_monthly_parameters` (a única tabela que este módulo escreve).
 - `SupabaseCategoryVatRatioReadAdapter` → `invoices` (cabeçalho, só leitura; até 2000 mais recentes).
+- `SupabaseBankBalanceReadAdapter` → `bank_accounts` (sem cartões de crédito), `banks`, `bank_movements` (só leitura).
+- `FinancialBasePassThroughCategoryAdapter` → `listCostCenterCategories` / `createCostCenterCategory` do `financial-base`; `BankStatementsMovementJustifyAdapter` → `classifyMovement` do `bank-statements` (ligados em `server.ts` por `deps.passThrough`).
 - `VendusDailyPaymentsAdapter` → `GetSummaryPort` do módulo `vendus` (`analytics.dailyPayments`, euros → cêntimos; Eatz, Apps e outros métodos ficam de fora).
 
 ## Decisões de design
@@ -198,3 +205,14 @@ restaurante tem competência no Vendus; o banco serve para conferir, e um dia de
 - **Fontes:** `LoanAwareExpenseSourceRead` decora as fontes. Cada débito ligado a uma ocorrência (`ExpenseReferences.occurrenceDebits`, recolhido mesmo com categoria própria) cuja recorrência é de um empréstimo recebe `ExpenseSources.loanSplits`: capital (Fora da DRE › Empréstimos) e encargos («Juros e encargos de financiamento»), em cêntimos, calculados sobre o débito real.
 - **`categorizeDebit`:** usa essa repartição antes da categoria do movimento, sem IVA (`netRatio` 1). O capital, sendo do grupo FDR, sai das despesas do fluxo de caixa e da operação na DRE.
 - **Encargos da contratação** (só DRE): `LoanChargesBankMovementRead` decora a leitura de movimentos dos casos de uso da DRE e acrescenta uma saída virtual na data da contratação, com a categoria dos encargos. O fluxo de caixa não a vê: esse dinheiro foi descontado no crédito do desembolso.
+
+## Fluxo de caixa V2 — operacional e real (2026-12-08)
+
+Spec: `.scratch/fluxo-caixa-v2/spec.md`. Tudo aditivo: o ecrã anterior continua a funcionar.
+
+- **Atividades** (`domain/services/cash-flow-activities.service.ts`): cada movimento (ou cada parte da prestação de um empréstimo) cai numa só — `operating`, `investing` (grupo CAP / `capex`, e `transitory` em Fora da DRE), `financing` (`emprestimo_financiamento`, `financial` / `off_dre` em Fora da DRE, capital do empréstimo), `unclassified` (transferência sem categoria nem conciliação), `pass_through` (categoria «Passagens») ou `internal` (entre contas próprias). Juros e encargos (ADM.07) ficam na operação.
+- **Modos:** Operacional = só `operating`; Real = `operating` + `investing` + `financing` + `unclassified`. Passagens e entre contas próprias nunca contam. O modo é escolha do ecrã — o servidor devolve tudo em `flows`.
+- **`flows`** no `GET /reports/dre/fluxo-caixa`: `lines` (por atividade e direção; a operação agrupa por grupo de centro de custo, o resto por categoria), `days` (por dia e atividade), `passThrough` (`candidateCount`, `confirmedCents`) e `balances` (saldo por conta à ordem).
+- **Privacidade:** o relatório geral (`dre.statement`) não traz descritivos dos movimentos. Os descritivos (lista «por classificar» e passagens prováveis) vêm só por `GET …/fluxo-caixa/por-classificar`, com a permissão de classificar movimentos (`finance.banking`).
+- **Passagem provável:** entrada e saída por classificar com o mesmo valor até 7 dias de distância; cada movimento entra num só par (o mais próximo). Confirmar justifica os dois com a categoria «Passagens (entra e sai)» (criada se faltar) e uma nota com o outro lado.
+- **Lacunas:** passagens que atravessam o fim do mês não são sugeridas; contas sem saldo no extrato (importações XLSX sem saldo) aparecem sem saldo.

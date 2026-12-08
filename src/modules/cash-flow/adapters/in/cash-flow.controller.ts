@@ -7,7 +7,8 @@ import type { GetDreParametersPort, SaveDreDeliveryExtrasPort, SaveDreParameters
 import type { GetDreRestaurantSalesPort } from "../../domain/ports/in/get-dre-restaurant-sales.port.js";
 import type { GetDreEntriesPort } from "../../domain/ports/in/get-dre-entries.port.js";
 import type { DreParameters } from "../../domain/entities/dre-parameters.js";
-import { InvalidCashFlowPeriodError, InvalidDreParametersError } from "../../domain/errors.js";
+import { InvalidCashFlowPeriodError, InvalidDreParametersError, InvalidPassThroughError } from "../../domain/errors.js";
+import type { ConfirmPassThroughPort, GetCashFlowToClassifyPort } from "../../domain/ports/in/cash-flow-to-classify.port.js";
 
 export class CashFlowController {
   readonly router: Router;
@@ -22,6 +23,9 @@ export class CashFlowController {
     private readonly getDreRestaurantSales: GetDreRestaurantSalesPort,
     private readonly getDreEntries: GetDreEntriesPort,
     private readonly saveDeliveryExtras: SaveDreDeliveryExtrasPort,
+    private readonly toClassify: GetCashFlowToClassifyPort,
+    /** null quando o módulo é montado sem as portas das passagens. */
+    private readonly confirmPassThrough: ConfirmPassThroughPort | null,
   ) {
     this.router = Router();
     this.registerRoutes();
@@ -186,6 +190,55 @@ export class CashFlowController {
         }
         const msg = e instanceof Error ? e.message : "Internal error";
         res.status(500).json({ error: msg });
+      }
+    });
+
+    /**
+     * GET /reports/dre/fluxo-caixa/por-classificar?year=&month=
+     * Fluxo V2: os maiores movimentos por classificar e as passagens prováveis, com o descritivo do extrato.
+     * Permissão de Bancos (`finance.banking`), como os pagamentos da DRE.
+     */
+    this.router.get("/reports/dre/fluxo-caixa/por-classificar", async (req, res) => {
+      try {
+        res.json(await this.toClassify.toClassify({ organizationId: req.auth!.orgId, year: Number(req.query["year"]), month: Number(req.query["month"]) }));
+      } catch (e: unknown) {
+        if (e instanceof InvalidCashFlowPeriodError) {
+          res.status(400).json({ error: e.message });
+          return;
+        }
+        res.status(500).json({ error: e instanceof Error ? e.message : "Internal error" });
+      }
+    });
+
+    /**
+     * POST /reports/dre/fluxo-caixa/passagens?year=&month=  Body: { creditId, debitId }
+     * Confirma uma passagem sugerida: os dois movimentos ficam na categoria «Passagens» e deixam de contar.
+     */
+    this.router.post("/reports/dre/fluxo-caixa/passagens", async (req, res) => {
+      if (!this.confirmPassThrough) {
+        res.status(501).json({ error: "Passagens indisponíveis." });
+        return;
+      }
+      const body = (req.body ?? {}) as { creditId?: unknown; debitId?: unknown };
+      if (typeof body.creditId !== "string" || typeof body.debitId !== "string") {
+        res.status(400).json({ error: "Indique a entrada e a saída da passagem." });
+        return;
+      }
+      try {
+        await this.confirmPassThrough.execute({
+          organizationId: req.auth!.orgId,
+          year: Number(req.query["year"]),
+          month: Number(req.query["month"]),
+          creditId: body.creditId,
+          debitId: body.debitId,
+        });
+        res.status(204).end();
+      } catch (e: unknown) {
+        if (e instanceof InvalidCashFlowPeriodError || e instanceof InvalidPassThroughError) {
+          res.status(400).json({ error: e.message });
+          return;
+        }
+        res.status(500).json({ error: e instanceof Error ? e.message : "Internal error" });
       }
     });
 

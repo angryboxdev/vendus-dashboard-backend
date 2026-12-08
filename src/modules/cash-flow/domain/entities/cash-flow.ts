@@ -25,6 +25,10 @@ export interface BankCredit {
   categoryId?: string | null;
   vatRate?: number | null;
   vatIncluded?: boolean | null;
+  /** Descrição legível (do tipo do banco). */
+  label?: string;
+  /** Descritivo tal como vem no extrato (listas de por classificar e passagens). */
+  text?: string;
 }
 
 /** Saída do banco (débito) já com o tipo genérico calculado a partir do descritivo. */
@@ -51,6 +55,8 @@ export interface BankDebit {
   links: BankDebitLink[];
   /** Descrição legível do extrato (só para listar os pagamentos da DRE). */
   label?: string;
+  /** Descritivo tal como vem no extrato (listas de por classificar e passagens). */
+  text?: string;
 }
 
 export interface BankDebitLink {
@@ -215,6 +221,87 @@ export interface CashFlowPeriod {
   previous: { from: string; to: string };
 }
 
+// ─── Fluxo por atividade (V2, 2026-12-08: «Operacional | Real») ───────────────
+
+/**
+ * A que atividade pertence o dinheiro: operação (o restaurante), investimento (CAPEX, cauções),
+ * financiamento (empréstimos, sócios), por classificar (transferências sem categoria), passagem (entra e
+ * sai, confirmada pelo utilizador) ou entre contas próprias. Operacional = só operação; real = operação +
+ * investimento + financiamento + por classificar. Passagens e contas próprias nunca contam.
+ */
+export type CashActivity = "operating" | "investing" | "financing" | "unclassified" | "pass_through" | "internal";
+/** As atividades que aparecem no relatório (passagens e contas próprias ficam de fora). */
+export type CountedActivity = "operating" | "investing" | "financing" | "unclassified";
+
+export interface CashFlowLine {
+  key: string;
+  direction: "in" | "out";
+  activity: CountedActivity;
+  /** Nome a mostrar quando há categoria ou plataforma; senão null e o ecrã usa o `kind`. */
+  label: string | null;
+  /** Tipo genérico do banco (para o nome quando não há categoria). */
+  kind: string | null;
+  groupId: string | null;
+  code: string | null;
+  amountCents: number;
+  previousAmountCents: number;
+  count: number;
+}
+
+export type ActivityAmounts = Record<CountedActivity, number>;
+
+export interface CashFlowActivityDay {
+  date: string;
+  inflow: ActivityAmounts;
+  outflow: ActivityAmounts;
+}
+
+export interface PassThroughCandidate {
+  creditId: string;
+  debitId: string;
+  amountCents: number;
+  creditDate: string;
+  debitDate: string;
+  creditLabel: string;
+  debitLabel: string;
+}
+
+export interface UnclassifiedMovement {
+  id: string;
+  direction: "in" | "out";
+  date: string;
+  amountCents: number;
+  label: string;
+}
+
+export interface AccountBalance {
+  accountId: string;
+  bankName: string | null;
+  accountName: string | null;
+  /** Saldo no fim do dia anterior ao período (último `balance_after` antes); null sem movimentos antes. */
+  openingCents: number | null;
+  /** Saldo no último movimento até ao fim do período. */
+  closingCents: number | null;
+}
+
+export interface CashFlowFlows {
+  lines: CashFlowLine[];
+  days: CashFlowActivityDay[];
+  /** Passagens prováveis (quantas) e confirmadas (valor). O detalhe, com descritivos, vem de `CashFlowToClassify`. */
+  passThrough: { candidateCount: number; confirmedCents: number };
+  /** Contas à ordem (cartões de crédito fora); vazio sem a porta dos saldos. */
+  balances: AccountBalance[];
+}
+
+/**
+ * O que está por classificar no mês, com o descritivo do extrato — pedido à parte, com a permissão de
+ * Bancos (os descritivos trazem nomes de pessoas e empresas).
+ */
+export interface CashFlowToClassify {
+  unclassified: UnclassifiedMovement[];
+  passThroughCandidates: PassThroughCandidate[];
+}
+
 export interface CashFlowReport {
   period: CashFlowPeriod;
   days: CashFlowDay[];
@@ -229,6 +316,8 @@ export interface CashFlowReport {
    * módulo foi montado sem a porta de cobertura (testes antigos).
    */
   coverage: { current: CoverageSummary; previous: CoverageSummary } | null;
+  /** Fluxo por atividade (V2): operacional e real. A página anterior não o usa. */
+  flows?: CashFlowFlows;
 }
 
 // ─── Para tratar (estado atual, não depende do mês) ───────────────────────────

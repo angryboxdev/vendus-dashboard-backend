@@ -1892,6 +1892,11 @@ const cashFlowModule = createCashFlowModule({
   deliveryMarginReport: deliveryPlatformsModule.getMarginReport,
   salesAnalysisTotals: salesAnalysisModule.getStoredMonthTotals,
   loanSplits: loansModule.loanSplits,
+  passThrough: {
+    classifyMovement: bankStatementsModule.classifyMovement,
+    listCostCenterCategories: financialBaseModule.listCostCenterCategories,
+    createCostCenterCategory: financialBaseModule.createCostCenterCategory,
+  },
 });
 app.use("/api", cashFlowModule.router);
 app.use("/api", deliveryPlatformsModule.router);
