@@ -42,7 +42,6 @@ export const ACCESS_CATALOG: CatalogModule[] = [
       { key: "sales.analysis", label: "Análise de vendas", description: "Vendas por dia, hora e canal, mapa de calor e previsão do mês (só Admin e Gerência por omissão)." },
       { key: "sales.cash_closings", label: "Fechos de caixa", description: "Consultar e corrigir fechos de caixa." },
       { key: "sales.air_menu", label: "Air Menu", description: "Encomendas e integração Air Menu." },
-      { key: "sales.invoicing", label: "Faturação certificada (testes)", description: "Emitir e consultar documentos fiscais do Mezza (só formação até haver certificado da AT)." },
     ],
     specials: [],
   },
@@ -178,10 +177,9 @@ export type SystemProfileKey = "admin" | "manager" | "rh" | "financeiro" | "cola
 
 /**
  * Funcionalidades que nenhum perfil recebe por «módulo inteiro» — só o Admin
- * (que tem tudo) ou quem as conceder à mão. Faturação certificada: em testes,
- * isolada dos outros canais até haver certificado da AT.
+ * (que tem tudo) ou quem as conceder à mão.
  */
-const NOT_IN_MODULE_DEFAULTS = new Set(["sales.invoicing", "sales.analysis"]);
+const NOT_IN_MODULE_DEFAULTS = new Set(["sales.analysis"]);
 
 function moduleAll(moduleKey: string, level: AccessLevel): PermissionMap {
   const mod = ACCESS_CATALOG.find((m) => m.key === moduleKey)!;
