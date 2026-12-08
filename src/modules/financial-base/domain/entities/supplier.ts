@@ -1,4 +1,5 @@
 import { InvalidDefaultStockPolicyError, InvalidFinancialModeError, InvalidMinOrderValueError } from "../errors.js";
+import { normalizeSupplierNif } from "./supplier-nif.js";
 
 export type SupplierStatus = "active" | "inactive";
 
@@ -142,7 +143,7 @@ export class Supplier {
     return new Supplier({
       id: crypto.randomUUID(),
       name: props.name.trim(),
-      nif: props.nif ?? null,
+      nif: normalizeSupplierNif(props.nif),
       email: props.email ?? null,
       phone: props.phone ?? null,
       address: props.address ?? null,
@@ -175,7 +176,7 @@ export class Supplier {
     return new Supplier({
       id: this.id,
       name: data.name !== undefined ? data.name.trim() : this.name,
-      nif: data.nif !== undefined ? data.nif : this.nif,
+      nif: data.nif !== undefined ? normalizeSupplierNif(data.nif) : this.nif,
       email: data.email !== undefined ? data.email : this.email,
       phone: data.phone !== undefined ? data.phone : this.phone,
       address: data.address !== undefined ? data.address : this.address,

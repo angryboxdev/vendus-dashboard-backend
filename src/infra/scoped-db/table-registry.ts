@@ -169,6 +169,15 @@ export const TABLE_REGISTRY = {
   // (idempotência antes de se saber a empresa) e só se lê/escreve em inbound-email-store.ts.
   invoice_inbound_addresses: { organizationColumn: "org_id", locationBearing: false },
   invoice_email_intake_settings: { organizationColumn: "org_id", locationBearing: false },
+  // Fase 2 do novo Financeiro (migração 20261228100000): definições de faturas por empresa.
+  invoice_settings: { organizationColumn: "org_id", locationBearing: false },
+  // Fase 3 (migração 20261229100000): fila de documentos carregados.
+  invoice_received_documents: { organizationColumn: "org_id", locationBearing: false },
+  // Registo dos tempos de leitura da fila (migração 20261231110000).
+  invoice_read_attempts: { organizationColumn: "org_id", locationBearing: false },
+  // Empréstimos: condições do contrato e mudanças da TAN (migração 20261231160000).
+  loans: { organizationColumn: "org_id", locationBearing: false },
+  loan_rate_changes: { organizationColumn: "org_id", locationBearing: false },
   invoice_inbound_attachments: { organizationColumn: "org_id", locationBearing: false },
   // spec E ticket 01: pairing codes and location tokens, both keyed by
   // (org_id, location_id) — see supabase/migrations/20260903072439_create_location_credentials_tables.sql.
@@ -198,6 +207,9 @@ export const TABLE_REGISTRY = {
   // spec C ticket 03: keyed by (org_id, location_id), like location_tokens/pairing_codes.
   vendus_location_config: { organizationColumn: "org_id", locationBearing: true },
   sales_summary_cache: { organizationColumn: "org_id", locationBearing: false },
+  // Análise de Vendas: blocos dia×hora×canal e dias já guardados (cache de dias fechados).
+  sales_analysis_buckets: { organizationColumn: "org_id", locationBearing: false },
+  sales_analysis_days: { organizationColumn: "org_id", locationBearing: false },
   // Novo RH Fase 1 (ticket 02): motor de configurações (C11) e Idempotency-Key persistente (ADR-0022).
   setting_profiles: { organizationColumn: "org_id", locationBearing: false },
   setting_profile_targets: { organizationColumn: "org_id", locationBearing: false },
@@ -294,6 +306,21 @@ export const TABLE_REGISTRY = {
   custom_request_forms: { organizationColumn: "org_id", locationBearing: false },
   custom_requests: { organizationColumn: "org_id", locationBearing: false },
   ops_tasks: { organizationColumn: "org_id", locationBearing: false },
+  // Faturação certificada AT (módulo invoicing): escrita só pelas RPC.
+  invoicing_series: { organizationColumn: "org_id", locationBearing: true },
+  invoicing_documents: { organizationColumn: "org_id", locationBearing: true },
+  invoicing_document_lines: { organizationColumn: "org_id", locationBearing: false },
+  invoicing_document_taxes: { organizationColumn: "org_id", locationBearing: false },
+  invoicing_events: { organizationColumn: "org_id", locationBearing: false },
+  // F6: registo das comunicações à AT (append-only) e credenciais WFA cifradas (só o backend lê).
+  invoicing_at_communications: { organizationColumn: "org_id", locationBearing: false },
+  invoicing_at_credentials: { organizationColumn: "org_id", locationBearing: false },
+  // POS do Mezza (fase 1): produtos da caixa, configuração e registo das vendas (append-only).
+  pos_products: { organizationColumn: "org_id", locationBearing: false },
+  pos_settings: { organizationColumn: "org_id", locationBearing: false },
+  pos_sales: { organizationColumn: "org_id", locationBearing: false },
+  pos_stock_moves: { organizationColumn: "org_id", locationBearing: false },
+  pos_employee_prefs: { organizationColumn: "org_id", locationBearing: false },
 } as const satisfies Record<string, TableRegistryEntry>;
 
 export type TableName = keyof typeof TABLE_REGISTRY;

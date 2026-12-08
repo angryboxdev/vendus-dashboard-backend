@@ -22,6 +22,10 @@ export class FakeSupplierRepository implements SupplierRepositoryPort {
     return this.store.get(id) ?? null;
   }
 
+  async findByNif(_organizationId: OrganizationId, nif: string): Promise<Supplier | null> {
+    return Array.from(this.store.values()).find((s) => s.nif === nif) ?? null;
+  }
+
   async findAll(_organizationId: OrganizationId, filter?: SupplierFilter): Promise<Supplier[]> {
     let results = Array.from(this.store.values());
     if (filter?.status) results = results.filter((s) => s.status === filter.status);

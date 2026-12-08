@@ -1,3 +1,4 @@
+import { originChannel, readingView } from "../../domain/services/invoice-origin.service.js";
 import type { InvoiceAllocation } from "../../domain/entities/invoice-allocation.js";
 import { toFinancialMode } from "./shared-financial-mode.js";
 import type { Invoice } from "../../domain/entities/invoice.js";
@@ -130,6 +131,7 @@ export function toInvoiceDTO(
     aiConfidence: invoice.aiConfidence,
     requiresReview: invoice.requiresReview,
     isDuplicate,
+    isPossibleDuplicate: false,
     costCenterGroupId: invoice.costCenterGroupId,
     costCenterCategoryId: invoice.costCenterCategoryId,
     financialType: invoice.financialType,
@@ -143,6 +145,11 @@ export function toInvoiceDTO(
     importOrigin: invoice.importOrigin,
     intakeSource: invoice.intakeSource,
     paymentGroupId: invoice.paymentGroupId,
+    entryNumber: invoice.entryNumber,
+    reading: readingView(invoice),
+    origin: { channel: originChannel(invoice), at: invoice.createdAt.toISOString() },
+    manualPaidCents: invoice.manualPaidCents,
+    paymentChannel: invoice.paymentChannel,
     createdAt: invoice.createdAt.toISOString(),
     updatedAt: invoice.updatedAt.toISOString(),
     version: invoice.version,

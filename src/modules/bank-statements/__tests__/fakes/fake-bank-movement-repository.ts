@@ -40,6 +40,14 @@ export class FakeBankMovementRepository implements BankMovementRepositoryPort {
     return results;
   }
 
+  async findDebitsWithoutDocument(organizationId: OrganizationId, from: Date, to: Date): Promise<BankMovement[]> {
+    const prefix = `${organizationId}:`;
+    const ymd = (d: Date) => d.toISOString().slice(0, 10);
+    return [...this.store.entries()]
+      .filter(([k, m]) => k.startsWith(prefix) && m.movementType === "debit" && m.matchedEntityType === null && ymd(m.bookingDate) >= ymd(from) && ymd(m.bookingDate) <= ymd(to))
+      .map(([, m]) => m);
+  }
+
   async findById(organizationId: OrganizationId, id: string): Promise<BankMovement | null> {
     return this.store.get(key(organizationId, id)) ?? null;
   }
@@ -80,6 +88,12 @@ export class FakeBankMovementRepository implements BankMovementRepositoryPort {
   async detachRule(organizationId: OrganizationId, ruleId: string): Promise<void> {
     for (const [k, m] of this.store) {
       if (k.startsWith(`${organizationId}:`) && m.classifiedByRuleId === ruleId) this.store.set(k, m.detachRule());
+    }
+  }
+
+  async assignAccountByStatement(organizationId: OrganizationId, statementImportId: string, bankAccountId: string): Promise<void> {
+    for (const [k, m] of this.store) {
+      if (k.startsWith(`${organizationId}:`) && m.statementImportId === statementImportId) this.store.set(k, m.assignAccount(bankAccountId));
     }
   }
 

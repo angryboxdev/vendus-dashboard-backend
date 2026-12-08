@@ -24,7 +24,7 @@ import type {
   SetInvoiceLineDeductibilityOverridePort,
 } from "../../domain/ports/in/invoice.ports.js";
 import type { InvoiceStatus, InvoiceLineType, LineDetailMode } from "../../domain/entities/invoice.js";
-import {
+import { CannotReadLinesError, ReceivedDocumentNotRetryableError, InvalidInvoiceSettingsError, InvalidManualPaymentError,
   InvoiceNotFoundError,
   InvoiceLineNotFoundError,
   InvoiceAlreadyCancelledError,
@@ -94,9 +94,42 @@ interface InvoicePorts {
   confirmImportedInvoice: ConfirmImportedInvoicePort;
   getInvoiceAlerts: GetInvoiceAlertsPort;
   processDirectDebits: ProcessDirectDebitsPort;
+  /** Fase 3 (B1): fila de documentos recebidos. */
+  receivedDocuments?: {
+    submit: import("../../application/use-cases/received-documents.use-cases.js").SubmitReceivedDocumentsUseCase;
+    list: import("../../application/use-cases/received-documents.use-cases.js").ListReceivedDocumentsUseCase;
+    retry: import("../../application/use-cases/received-documents.use-cases.js").RetryReceivedDocumentUseCase;
+    readWithAi: import("../../application/use-cases/received-documents.use-cases.js").ReadReceivedDocumentWithAiUseCase;
+    /** Lê a fila desta organização em segundo plano (depois de responder). */
+    processLater: (org: import("../../../../kernel/organization-id.js").OrganizationId) => void;
+  };
+  /** «Ler linhas» (decisão A, 2026-12-05). */
+  readInvoiceLines?: import("../../application/use-cases/read-invoice-lines.use-case.js").ReadInvoiceLinesUseCase;
+  suggestDraftCategories?: Pick<import("../../application/use-cases/suggest-draft-categories.use-case.js").SuggestDraftCategoriesUseCase, "execute">;
+  /** Fase 2 (B5): histórico da fatura. */
+  getInvoiceHistory?: import("../../domain/ports/in/invoice.ports.js").GetInvoiceHistoryPort;
+  /** Fase 2 (B6): Configurações › Faturas. */
+  getInvoiceSettings?: import("../../domain/ports/in/invoice.ports.js").GetInvoiceSettingsPort;
+  updateInvoiceSettings?: import("../../domain/ports/in/invoice.ports.js").UpdateInvoiceSettingsPort;
 }
 
 function handleError(res: import("express").Response, err: unknown): void {
+  if (err instanceof CannotReadLinesError) {
+    res.status(409).json({ error: err.message, code: "cannot_read_lines" });
+    return;
+  }
+  if (err instanceof ReceivedDocumentNotRetryableError) {
+    res.status(409).json({ error: err.message, code: "not_retryable" });
+    return;
+  }
+  if (err instanceof InvalidInvoiceSettingsError) {
+    res.status(400).json({ error: err.message, code: "invalid_invoice_settings" });
+    return;
+  }
+  if (err instanceof InvalidManualPaymentError) {
+    res.status(400).json({ error: err.message, code: "invalid_manual_payment" });
+    return;
+  }
   if (err instanceof InvoiceNotFoundError || err instanceof InvoiceLineNotFoundError) {
     res.status(404).json({ error: (err as Error).message });
     return;
@@ -200,6 +233,9 @@ const upload = multer({
     }
   },
 });
+
+/** Fila de documentos (fase 3): vários ficheiros; o tipo e o tamanho são verificados por ficheiro no domínio. */
+const inboxUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 20 } });
 
 export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: IdempotencyStore): Router {
   const router = Router();
@@ -321,6 +357,122 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
     }
   });
 
+  // ── Fila de documentos recebidos (fase 3) — antes de /invoices/:id ──
+  // POST /invoices/inbox — multipart `files` (até 20; PDF, JPG ou PNG até 20 MB) e `channel` (upload | photo).
+  router.post("/invoices/inbox", (req, res, next) => {
+    inboxUpload.array("files", 20)(req, res, (err: unknown) => {
+      if (!err) return next();
+      const code = (err as { code?: string }).code;
+      const message = code === "LIMIT_FILE_SIZE" ? "Um dos ficheiros tem mais de 20 MB." : code === "LIMIT_FILE_COUNT" ? "No máximo 20 ficheiros de cada vez." : "Não foi possível receber os ficheiros.";
+      res.status(code === "LIMIT_FILE_SIZE" ? 413 : 400).json({ error: message, code: code ?? "upload_failed" });
+    });
+  }, async (req, res) => {
+    try {
+      const rd = ports.receivedDocuments;
+      if (!rd) return void res.status(404).json({ error: "Não disponível" });
+      const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+      if (files.length === 0) return void res.status(400).json({ error: "Nenhum ficheiro enviado.", code: "no_files" });
+      const channel = (req.body as { channel?: string }).channel === "photo" ? "photo" : "upload";
+      // O multer lê o nome do ficheiro como latin1: «Desinfestação» chegava «DesinfestaÃ§Ã£o».
+      const utf8Name = (name: string) => {
+        const decoded = Buffer.from(name, "latin1").toString("utf8");
+        return decoded.includes("\uFFFD") ? name : decoded;
+      };
+      const result = await rd.submit.execute(req.auth!.orgId, files.map((f) => ({ buffer: f.buffer, filename: utf8Name(f.originalname), contentType: f.mimetype })), channel, req.auth!.email || req.auth!.sub);
+      res.status(202).json(result);
+      if (result.accepted.length) rd.processLater(req.auth!.orgId);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // GET /invoices/inbox — os 50 mais recentes e contagens.
+  router.get("/invoices/inbox", async (req, res) => {
+    try {
+      if (!ports.receivedDocuments) return void res.status(404).json({ error: "Não disponível" });
+      res.json(await ports.receivedDocuments.list.execute(req.auth!.orgId));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // POST /invoices/inbox/:id/retry — «Tentar de novo» (só erro final com o ficheiro guardado).
+  router.post("/invoices/inbox/:id/retry", async (req, res) => {
+    try {
+      const rd = ports.receivedDocuments;
+      if (!rd) return void res.status(404).json({ error: "Não disponível" });
+      await rd.retry.execute(req.auth!.orgId, req.params.id);
+      res.status(202).json({ ok: true });
+      rd.processLater(req.auth!.orgId);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // POST /invoices/inbox/:id/read-with-ai — «É fatura — ler com IA» (documento recusado por não ter QR).
+  router.post("/invoices/inbox/:id/read-with-ai", async (req, res) => {
+    try {
+      const rd = ports.receivedDocuments;
+      if (!rd) return void res.status(404).json({ error: "Não disponível" });
+      await rd.readWithAi.execute(req.auth!.orgId, req.params.id);
+      res.status(202).json({ ok: true });
+      rd.processLater(req.auth!.orgId);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // POST /invoices/:id/read-lines — a IA lê as linhas de uma fatura lida só pelo QR (rascunho).
+  router.post("/invoices/:id/read-lines", async (req, res) => {
+    try {
+      if (!ports.readInvoiceLines) return void res.status(404).json({ error: "Não disponível" });
+      res.json(await ports.readInvoiceLines.execute(req.auth!.orgId, req.params.id, req.auth!.email || req.auth!.sub));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // POST /invoices/:id/suggest-categories — sugere a categoria das linhas sem categoria de um rascunho (nunca muda as escolhidas).
+  router.post("/invoices/:id/suggest-categories", async (req, res) => {
+    try {
+      if (!ports.suggestDraftCategories) return void res.status(404).json({ error: "Não disponível" });
+      res.json(await ports.suggestDraftCategories.execute(req.auth!.orgId, req.params.id));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // GET /invoices/settings — antes de /invoices/:id (senão «settings» seria um id).
+  router.get("/invoices/settings", async (req, res) => {
+    try {
+      if (!ports.getInvoiceSettings) return void res.status(404).json({ error: "Não disponível" });
+      res.json(await ports.getInvoiceSettings.execute(req.auth!.orgId));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // PUT /invoices/settings — body: { autoConfirmWithQr?: boolean, newScreenEnabled?: boolean } (só os indicados mudam)
+  router.put("/invoices/settings", async (req, res) => {
+    try {
+      if (!ports.updateInvoiceSettings) return void res.status(404).json({ error: "Não disponível" });
+      const body = (req.body ?? {}) as { autoConfirmWithQr?: unknown; newScreenEnabled?: unknown };
+      res.json(await ports.updateInvoiceSettings.execute(req.auth!.orgId, { autoConfirmWithQr: body.autoConfirmWithQr, newScreenEnabled: body.newScreenEnabled }, req.auth!.email));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // GET /invoices/:id/history — o que aconteceu à fatura (fase 2, B5).
+  router.get("/invoices/:id/history", async (req, res) => {
+    try {
+      if (!ports.getInvoiceHistory) return void res.status(404).json({ error: "Não disponível" });
+      res.json(await ports.getInvoiceHistory.execute(req.auth!.orgId, req.params.id));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
   // GET /invoices/:id
   router.get("/invoices/:id", async (req, res) => {
     try {
@@ -363,7 +515,7 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
   // PATCH /invoices/:id/paid
   router.patch("/invoices/:id/paid", async (req, res) => {
     try {
-      const { paidAt, bankAccountId, paymentMethod, paymentNotes } = req.body as { paidAt?: string; bankAccountId?: string | null; paymentMethod?: string | null; paymentNotes?: string | null };
+      const { paidAt, bankAccountId, paymentMethod, paymentNotes, amountCents, channel } = req.body as { paidAt?: string; bankAccountId?: string | null; paymentMethod?: string | null; paymentNotes?: string | null; amountCents?: number; channel?: "company_account" | "off_bank" };
       const paidCmd: Parameters<typeof ports.markInvoicePaid.execute>[0] = {
         organizationId: req.auth!.orgId,
         id: req.params.id,
@@ -372,6 +524,9 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
       if (bankAccountId !== undefined) paidCmd.bankAccountId = bankAccountId;
       if (paymentMethod !== undefined) paidCmd.paymentMethod = paymentMethod;
       if (paymentNotes !== undefined) paidCmd.paymentNotes = paymentNotes;
+      if (amountCents !== undefined) paidCmd.amountCents = amountCents;
+      if (channel !== undefined) paidCmd.channel = channel;
+      paidCmd.actor = req.auth!.email;
       const invoice = await ports.markInvoicePaid.execute(paidCmd);
       res.json(invoice);
     } catch (err) {

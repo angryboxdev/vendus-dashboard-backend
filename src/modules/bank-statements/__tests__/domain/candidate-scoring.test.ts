@@ -1,5 +1,6 @@
 import { describe, it, expect } from "@jest/globals";
-import { isStrongSuggestion, scoreCandidate, supplierNameInDescription } from "../../domain/services/candidate-scoring.service.js";
+import { compareCandidates, isStrongSuggestion, rankCandidates, scoreCandidate, supplierNameInDescription } from "../../domain/services/candidate-scoring.service.js";
+import { isGenericDescriptionKey } from "../../domain/utils/bank-description.js";
 
 // Dados fictícios.
 const base = {
@@ -29,7 +30,7 @@ describe("supplierNameInDescription", () => {
 describe("scoreCandidate / isStrongSuggestion", () => {
   it("name + exact amount + close date → strong (≥ 90%)", () => {
     const s = scoreCandidate(base);
-    expect(s).toEqual({ confidence: 0.95, nameMatched: true, amountMatched: true });
+    expect(s).toMatchObject({ confidence: 0.95, nameMatched: true, amountMatched: true, rankScore: 0.95, issuedLate: false });
     expect(isStrongSuggestion(s)).toBe(true);
   });
 
@@ -70,5 +71,58 @@ describe("scoreCandidate / isStrongSuggestion", () => {
   it("open balance within 1 € also counts as the amount (invoice partly paid)", () => {
     const s = scoreCandidate({ ...base, candidateAmount: 20_000, candidateOpenBalance: 12_300 });
     expect(s.amountMatched).toBe(true);
+  });
+});
+
+describe("precisão (2026-12-06)", () => {
+  it("sector words and towns never identify a supplier", () => {
+    expect(supplierNameInDescription("Águas e Energia do Porto", "COMPRA MAKRO GAIA PORTO PRT")).toBe(false);
+    expect(supplierNameInDescription("Goldenergy Energia", "DD ALFA ENERGIA PT86114298")).toBe(false);
+    expect(supplierNameInDescription("Alfa Energia, Lda", "DD ALFA ENERGIA PT86114298")).toBe(true);
+  });
+
+  it("rank score is not capped: a learned supplier beats a name-only match at 100%", () => {
+    const hinted = scoreCandidate({ ...base, hintSupplierId: "sup-1" });
+    const named = scoreCandidate(base);
+    expect(hinted.confidence).toBe(1);
+    expect(hinted.rankScore).toBeGreaterThan(named.rankScore);
+  });
+
+  it("issued more than 1 day after the movement → late, capped below 90%", () => {
+    const s = scoreCandidate({ ...base, candidateDates: ["2026-09-20"], issueDate: "2026-09-20" });
+    expect(s.issuedLate).toBe(true);
+    expect(s.confidence).toBeLessThan(0.9);
+    expect(isStrongSuggestion(s)).toBe(true); // continua sugerida — só não é de 1 clique
+  });
+
+  it("tie-break: due on the day, then nearest date", () => {
+    const onDay = scoreCandidate({ ...base, candidateDates: ["2026-09-12"], dueDate: "2026-09-12" });
+    const near = scoreCandidate({ ...base, candidateDates: ["2026-09-10"], dueDate: "2026-09-10" });
+    const far = scoreCandidate({ ...base, candidateDates: ["2026-09-07"], dueDate: "2026-09-07" });
+    expect([far, near, onDay].sort(compareCandidates)).toEqual([onDay, near, far]);
+  });
+
+  it("two strong candidates nothing separates → neither stays ≥ 90%", () => {
+    const a = { id: "a", ...scoreCandidate({ ...base, candidateDates: ["2026-09-10"] }) };
+    const b = { id: "b", ...scoreCandidate({ ...base, candidateDates: ["2026-09-08"] }) };
+    const ranked = rankCandidates([b, a]);
+    expect(ranked.map((c) => c.id)).toEqual(["a", "b"]);
+    expect(ranked.every((c) => c.confidence < 0.9)).toBe(true);
+  });
+
+  it("a candidate due on the movement's day is not ambiguous with another → stays safe", () => {
+    const a = { id: "a", ...scoreCandidate({ ...base, candidateDates: ["2026-09-12"], dueDate: "2026-09-12" }) };
+    const b = { id: "b", ...scoreCandidate({ ...base, candidateDates: ["2026-09-08"], dueDate: "2026-09-08" }) };
+    const [first] = rankCandidates([b, a]);
+    expect(first!.id).toBe("a");
+    expect(first!.confidence).toBeGreaterThanOrEqual(0.9);
+  });
+
+  it("generic bank descriptions don't teach a supplier", () => {
+    expect(isGenericDescriptionKey("duc")).toBe(true);
+    expect(isGenericDescriptionKey("pagserv instituto nacional")).toBe(true);
+    expect(isGenericDescriptionKey("mdb9880 uber eats 83eur")).toBe(false);
+    expect(isGenericDescriptionKey("trf dream plus")).toBe(false);
+    expect(isGenericDescriptionKey("nos comunicaco pt20100839")).toBe(false);
   });
 });

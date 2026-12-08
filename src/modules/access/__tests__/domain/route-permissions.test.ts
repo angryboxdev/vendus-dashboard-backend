@@ -22,6 +22,7 @@ describe("Tabela rota → permissão", () => {
     ["PATCH", "/api/cash-closings/abc", "sales.cash_closings:MANAGE"],
     ["POST", "/api/air-menu/webhook/register", "sales.air_menu:MANAGE"],
     ["GET", "/api/reports/dre/kpis", "dre.statement:READ"],
+    ["PUT", "/api/reports/dre/plataformas-extras", "dre.statement:MANAGE"],
     ["DELETE", "/api/reports/dre/custos-fixos/1", "dre.fixed_costs:MANAGE"],
     // Financeiro
     ["GET", "/api/financial-base/suppliers/1/statement-pdf", "finance.suppliers:READ"],
@@ -31,6 +32,9 @@ describe("Tabela rota → permissão", () => {
     ["POST", "/api/payable-recurrences/batch/generate", "finance.recurrences:MANAGE"],
     ["PATCH", "/api/bank-statements/movements/9/reconcile", "finance.banking:MANAGE"],
     ["GET", "/api/bank-accounts/banks", "finance.banking:READ"],
+    ["GET", "/api/loans", "finance.banking:READ"],
+    ["POST", "/api/loans/preview", "finance.banking:MANAGE"],
+    ["PATCH", "/api/loans/abc", "finance.banking:MANAGE"],
     ["PATCH", "/api/accounting/settings", "finance.accounting:MANAGE"],
     // Stock
     ["GET", "/api/stock/items/5/movements", "stock.movements:READ"],

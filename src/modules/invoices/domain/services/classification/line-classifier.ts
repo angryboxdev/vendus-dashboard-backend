@@ -22,6 +22,12 @@ export interface ConfirmedLine {
   supplierCode: string | null;
   description: string;
   categoryId: string;
+  /**
+   * Chave ordenável de quando a classificação vale (o adapter dá a data do documento + entrada). Num
+   * histórico em conflito prevalece a mais recente (2026-12-06: corrigir uma vez ensina). Sem ela, o
+   * conflito fica por decidir.
+   */
+  decidedAt?: string | null;
 }
 
 export interface LineToClassify {
@@ -54,20 +60,31 @@ export interface LineClassification {
 
 const DEPOSIT_CODE = "FDR.05";
 
-/** Mapa chave → subcategoria, só quando o histórico é unânime (conflito = sem decisão). */
-function unanimous(entries: [string, string][]): { decided: Map<string, string>; conflicts: Set<string> } {
-  const seen = new Map<string, Set<string>>();
-  for (const [k, cat] of entries) {
-    if (!seen.has(k)) seen.set(k, new Set());
-    seen.get(k)!.add(cat);
+/**
+ * Mapa chave → subcategoria. Unânime → decidida. Em conflito, a decisão mais recente prevalece
+ * (`latest`) — o utilizador corrigiu e o sistema aprende; só sem datas (ou empate de datas com
+ * categorias diferentes) fica sem decisão.
+ */
+function decide(entries: [string, string, string | null][]): { decided: Map<string, string>; latest: Set<string>; conflicts: Set<string> } {
+  const seen = new Map<string, { cats: Set<string>; at: string | null; cat: string | null; tie: boolean }>();
+  for (const [k, cat, at] of entries) {
+    const e = seen.get(k) ?? { cats: new Set<string>(), at: null, cat: null, tie: false };
+    e.cats.add(cat);
+    if (at && (!e.at || at > e.at)) Object.assign(e, { at, cat, tie: false });
+    else if (at && at === e.at && cat !== e.cat) e.tie = true;
+    seen.set(k, e);
   }
   const decided = new Map<string, string>();
+  const latest = new Set<string>();
   const conflicts = new Set<string>();
-  for (const [k, cats] of seen) {
-    if (cats.size === 1) decided.set(k, [...cats][0]!);
-    else conflicts.add(k);
+  for (const [k, e] of seen) {
+    if (e.cats.size === 1) decided.set(k, [...e.cats][0]!);
+    else if (e.cat && !e.tie) {
+      decided.set(k, e.cat);
+      latest.add(k);
+    } else conflicts.add(k);
   }
-  return { decided, conflicts };
+  return { decided, latest, conflicts };
 }
 
 export function classifyLinesDeterministic(input: {
@@ -80,8 +97,8 @@ export function classifyLinesDeterministic(input: {
   const byCode = new Map(active.map((c) => [c.code, c]));
   const activeIds = new Set(active.map((c) => c.id));
   const history = input.history.filter((h) => activeIds.has(h.categoryId));
-  const byItem = unanimous(history.filter((h) => h.supplierCode).map((h) => [h.supplierCode!, h.categoryId]));
-  const byDesc = unanimous(history.map((h) => [normalizeDescription(h.description), h.categoryId]));
+  const byItem = decide(history.filter((h) => h.supplierCode).map((h) => [h.supplierCode!, h.categoryId, h.decidedAt ?? null]));
+  const byDesc = decide(history.map((h) => [normalizeDescription(h.description), h.categoryId, h.decidedAt ?? null]));
   const rules = input.rules ?? KEYWORD_RULES;
   const label = (id: string) => {
     const c = active.find((x) => x.id === id)!;
@@ -95,12 +112,12 @@ export function classifyLinesDeterministic(input: {
     const notes: string[] = [];
     if (l.supplierCode) {
       const id = byItem.decided.get(l.supplierCode);
-      if (id) return { index: l.index, categoryId: id, source: "history_code", evidence: `Referência ${l.supplierCode} já classificada como ${label(id)} em faturas confirmadas.` };
+      if (id) return { index: l.index, categoryId: id, source: "history_code", evidence: byItem.latest.has(l.supplierCode) ? `Referência ${l.supplierCode}: a classificação mais recente é ${label(id)} (o histórico tem outras).` : `Referência ${l.supplierCode} já classificada como ${label(id)} em faturas confirmadas.` };
       if (byItem.conflicts.has(l.supplierCode)) notes.push(`referência ${l.supplierCode} com classificações diferentes no histórico`);
     }
     const desc = normalizeDescription(l.description);
     const id = byDesc.decided.get(desc);
-    if (id) return { index: l.index, categoryId: id, source: "history_description", evidence: `Mesma descrição já classificada como ${label(id)} em faturas confirmadas.` };
+    if (id) return { index: l.index, categoryId: id, source: "history_description", evidence: byDesc.latest.has(desc) ? `Mesma descrição: a classificação mais recente é ${label(id)} (o histórico tem outras).` : `Mesma descrição já classificada como ${label(id)} em faturas confirmadas.` };
     if (byDesc.conflicts.has(desc)) notes.push("descrição com classificações diferentes no histórico");
     if (!notes.length) {
       for (const r of rules) {

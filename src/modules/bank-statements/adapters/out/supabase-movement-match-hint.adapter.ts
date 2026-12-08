@@ -11,16 +11,19 @@ export class SupabaseMovementMatchHintAdapter implements MovementMatchHintPort {
   ): Promise<string | null> {
     const { data, error } = await this.scopedQuery(organizationId)
       .table("bank_movement_match_hints")
-      .select("supplier_id")
+      .select("supplier_id, use_count")
       .eq("normalized_description", normalizedDesc)
       .order("use_count", { ascending: false })
-      .limit(1)
-      .maybeSingle();
+      .limit(2);
 
     if (error) throw new Error(error.message);
-    if (!data) return null;
-
-    return (data as unknown as Record<string, unknown>).supplier_id as string;
+    const rows = (data ?? []) as unknown as { supplier_id: string; use_count: number }[];
+    const [top, second] = rows;
+    if (!top) return null;
+    // Só um fornecedor claramente dominante (mais do dobro das vezes do segundo) — senão a descrição
+    // não decide (ex.: «duc» Goldenergy ×2 vs Tesouro ×1).
+    if (second && top.use_count <= 2 * second.use_count) return null;
+    return top.supplier_id;
   }
 
   async save(organizationId: OrganizationId, normalizedDesc: string, supplierId: string): Promise<void> {

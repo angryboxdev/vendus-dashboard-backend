@@ -14,4 +14,12 @@ export class FakeDocumentStoragePort implements DocumentStoragePort {
   async delete(url: string): Promise<void> {
     this.deletedUrls.push(url);
   }
+
+  /** Conteúdo devolvido por `read` (por URL). */
+  readonly contents = new Map<string, Buffer>();
+  async read(url: string): Promise<Buffer> {
+    const b = this.contents.get(url);
+    if (!b) throw new Error(`ficheiro não encontrado: ${url}`);
+    return b;
+  }
 }

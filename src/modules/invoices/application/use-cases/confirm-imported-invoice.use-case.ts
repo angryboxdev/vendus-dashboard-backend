@@ -2,6 +2,7 @@ import { InvoiceLine } from "../../domain/entities/invoice-line.js";
 import type {
   ConfirmImportedInvoicePort,
   ConfirmImportedInvoiceCommand,
+  NewSupplierCommand,
   InvoiceDTO,
 } from "../../domain/ports/in/invoice.ports.js";
 import type { InvoiceRepositoryPort } from "../../domain/ports/out/invoice-repository.port.js";
@@ -11,6 +12,7 @@ import type { SupplierCreatePort } from "../../domain/ports/out/supplier-create.
 import type { SupplierHintPort } from "../../domain/ports/out/supplier-hint.port.js";
 import type { StockDecisionNotifyPort } from "../../domain/ports/out/stock-decision-notify.port.js";
 import { normalizeSupplierName } from "../../domain/utils/supplier-name.js";
+import { normalizeNif } from "../../domain/utils/nif.js";
 import { InvoiceNotFoundError, DuplicateInvoiceError, InvoiceVersionConflictError } from "../../domain/errors.js";
 import type { InvoiceAuditPort } from "../../domain/ports/out/invoice-audit.port.js";
 import { auditSnapshot } from "./shared-audit.js";
@@ -63,20 +65,33 @@ export class ConfirmImportedInvoiceUseCase implements ConfirmImportedInvoicePort
       );
     }
 
-    // Criar fornecedor novo se solicitado (tem precedência sobre supplierId)
+    // Fornecedor novo (tem precedência sobre supplierId). Um NIF = um fornecedor: se já existe um com o
+    // mesmo NIF, usa-se esse. Senão, só é criado depois de todas as verificações (duplicado, identidade
+    // fiscal, valores) — uma confirmação recusada nunca deixa um fornecedor órfão.
     let resolvedSupplierId = command.supplierId;
     let resolvedSupplierName = command.supplierName;
+    let pendingNewSupplier: NewSupplierCommand | null = null;
     if (command.newSupplier) {
-      const created = await this.supplierCreate.create(command.organizationId, command.newSupplier);
-      resolvedSupplierId = created.id;
-      resolvedSupplierName = resolvedSupplierName ?? created.name;
+      const nif = command.newSupplier.nif ? normalizeNif(command.newSupplier.nif) : "";
+      const sameNif = nif ? await this.supplierLookup.findByNif(command.organizationId, nif.toUpperCase()) : null;
+      if (sameNif) {
+        resolvedSupplierId = sameNif.id;
+        resolvedSupplierName = resolvedSupplierName ?? sameNif.name;
+      } else {
+        pendingNewSupplier = command.newSupplier;
+        resolvedSupplierId = undefined;
+        resolvedSupplierName = resolvedSupplierName ?? command.newSupplier.name;
+      }
     }
 
     // Apply user corrections and transition to pending
     const confirmData: Parameters<typeof existing.confirmImport>[0] = {};
     if (resolvedSupplierId !== undefined) confirmData.supplierId = resolvedSupplierId;
+    if (pendingNewSupplier) confirmData.supplierId = null; // o fornecedor sugerido pela leitura deixa de valer
     if (resolvedSupplierName !== undefined) confirmData.supplierName = resolvedSupplierName;
     if (command.supplierNifSnapshot !== undefined) confirmData.supplierNifSnapshot = command.supplierNifSnapshot;
+    // Fornecedor ainda por criar: o NIF dele é o do documento (verificações de duplicado e identidade fiscal).
+    if (pendingNewSupplier?.nif && !confirmData.supplierNifSnapshot && !existing.supplierNifSnapshot) confirmData.supplierNifSnapshot = pendingNewSupplier.nif;
     if (command.invoiceNumber !== undefined) confirmData.invoiceNumber = command.invoiceNumber;
     if (command.invoiceDate !== undefined) confirmData.invoiceDate = new Date(command.invoiceDate);
     if (command.dueDate !== undefined) confirmData.dueDate = command.dueDate ? new Date(command.dueDate) : null;
@@ -191,6 +206,13 @@ export class ConfirmImportedInvoiceUseCase implements ConfirmImportedInvoicePort
 
     // «Enviar para Stock» (F2 §2.1): decisão explícita ou predefinição aplicada; «Decidir» sem escolha → recusa.
     if (!confirmed.obligation) confirmed = (await resolveStockRouting(this.stockRouting, this.supplierLookup, command.organizationId, confirmed, [...reconciledStored, ...lines])).invoice;
+
+    // Todas as verificações passaram: agora sim, cria o fornecedor novo e liga-o à fatura.
+    if (pendingNewSupplier) {
+      const created = await this.supplierCreate.create(command.organizationId, pendingNewSupplier);
+      resolvedSupplierId = created.id;
+      confirmed = confirmed.update({ supplierId: created.id, supplierName: command.supplierName ?? created.name });
+    }
 
     // Bloqueio otimista atómico: dois cliques/sessões a confirmar o mesmo rascunho → só um passa.
     const version = await this.invoiceRepo.claimVersion(command.organizationId, existing.id, command.expectedVersion ?? existing.version);

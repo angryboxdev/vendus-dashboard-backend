@@ -22,6 +22,7 @@ interface OccurrenceRow {
     cost_center_category_id: string | null;
     vat_rate: number | null;
     vat_included: boolean | null;
+    payment_period_offset?: number | null;
   } | null;
 }
 
@@ -45,6 +46,7 @@ function toCandidate(row: OccurrenceRow): OccurrenceMatchCandidate {
     costCenterCategoryId: rec?.cost_center_category_id ?? null,
     vatRate: rec?.vat_rate ?? null,
     vatIncluded: rec?.vat_included ?? null,
+    paymentPeriodOffset: rec?.payment_period_offset === -1 ? -1 : 0,
   };
 }
 
@@ -84,7 +86,7 @@ export class SupabaseOccurrenceMatchReadAdapter implements OccurrenceMatchReadPo
 
     let query = this.scopedQuery(organizationId)
       .table("recurring_occurrences")
-      .select("id, recurrence_id, period, estimated_amount_cents, real_amount_cents, due_date, status, invoice_id, recurring_contracts!recurring_occurrences_recurrence_id_fkey(name, supplier_name, supplier_id, cost_center_id, cost_center_category_id, vat_rate, vat_included)")
+      .select("id, recurrence_id, period, estimated_amount_cents, real_amount_cents, due_date, status, invoice_id, recurring_contracts!recurring_occurrences_recurrence_id_fkey(name, supplier_name, supplier_id, cost_center_id, cost_center_category_id, vat_rate, vat_included, payment_period_offset)")
       .not("status", "eq", "cancelled")
       .is("invoice_id", null)
       .order("due_date", { ascending: false })
@@ -124,7 +126,7 @@ export class SupabaseOccurrenceMatchReadAdapter implements OccurrenceMatchReadPo
     if (ids.length === 0) return [];
     const { data, error } = await this.scopedQuery(organizationId)
       .table("recurring_occurrences")
-      .select("id, recurrence_id, period, estimated_amount_cents, real_amount_cents, due_date, status, invoice_id, recurring_contracts!recurring_occurrences_recurrence_id_fkey(name, supplier_name, supplier_id, cost_center_id, cost_center_category_id, vat_rate, vat_included)")
+      .select("id, recurrence_id, period, estimated_amount_cents, real_amount_cents, due_date, status, invoice_id, recurring_contracts!recurring_occurrences_recurrence_id_fkey(name, supplier_name, supplier_id, cost_center_id, cost_center_category_id, vat_rate, vat_included, payment_period_offset)")
       .in("id", ids);
     if (error) throw new Error(error.message);
     return ((data ?? []) as unknown as OccurrenceRow[]).map(toCandidate);

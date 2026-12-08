@@ -1,8 +1,8 @@
 import type { ParsedMovement } from "../../ports/in/bank-statement.ports.js";
 
-import type { StatementTemplateId } from "./statement-template.js";
+import type { StatementCreditCard, StatementTemplateId } from "./statement-template.js";
 
-export type { StatementTemplateId };
+export type { StatementCreditCard, StatementTemplateId };
 
 /** Problema de leitura: `blocking` impede a importação (o extrato não fecha, falta o saldo…). */
 export interface StatementReadIssue {
@@ -32,4 +32,9 @@ export interface ParsedBankStatement {
   closingBalance: number | null;
   movements: ParsedMovement[];
   issues: StatementReadIssue[];
+  /**
+   * Extrato de cartão de crédito: os movimentos já vêm no sentido da conta (compra = saída, saldo =
+   * −dívida) e estes dados servem para encontrar ou criar a conta-cartão.
+   */
+  creditCard?: StatementCreditCard;
 }

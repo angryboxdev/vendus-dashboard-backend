@@ -24,6 +24,7 @@ import {
   StaleDocumentBalanceError,
   OccurrenceRequiresInvoiceError,
   StatementPdfNotRecognizedError,
+  StatementAccountTypeMismatchError,
   InvalidClassificationError,
 } from "../../domain/errors.js";
 import type { ImportBankStatementPort } from "../../domain/ports/in/bank-statement.ports.js";
@@ -96,7 +97,7 @@ import type { LinkStatementToAccountPort } from "../../domain/ports/in/bank-stat
 import type { GetAccountCalendarPort } from "../../domain/ports/in/bank-statement.ports.js";
 import type { GetAccountMonthDetailPort } from "../../domain/ports/in/bank-statement.ports.js";
 import type { GetMovementsLinkedToInvoicePort } from "../../domain/ports/in/bank-statement.ports.js";
-import type { GetInvoiceOpenBalancesPort } from "../../domain/ports/in/bank-statement.ports.js";
+import type { GetInvoiceOpenBalancesPort, SuggestInvoicePaymentsPort } from "../../domain/ports/in/bank-statement.ports.js";
 import type { UnreconcileMovementPort } from "../../domain/ports/in/bank-statement.ports.js";
 import type { SearchOccurrenceCandidatesPort } from "../../domain/ports/in/bank-statement.ports.js";
 import type { GetMonthlySuggestionsPort } from "../../domain/ports/in/bank-statement.ports.js";
@@ -143,6 +144,8 @@ export class BankStatementController {
     private readonly previewStatementAccount?: PreviewStatementAccountPort,
     /** «Movimentos recorrentes»: alterar, pausar ou reativar uma regra. */
     private readonly updateRule?: UpdateReconciliationRulePort,
+    /** «Possíveis pagamentos no banco» das faturas com mais de 30 dias de atraso. */
+    private readonly suggestInvoicePayments?: SuggestInvoicePaymentsPort,
   ) {
     this.router = Router();
     this.registerRoutes();
@@ -302,12 +305,15 @@ export class BankStatementController {
             closingBalance,
             movements: parsed.movements,
             // PDF reconhecido sem conta escolhida: banco e conta encontrados ou criados pelo próprio extrato.
-            ...(pdfStatement && !bankAccountId && { autoAccount: statementAccountHints(pdfStatement) }),
+            // PDF do cartão com conta escolhida: as pistas servem para recusar uma conta à ordem.
+            ...(pdfStatement && (!bankAccountId || pdfStatement.creditCard) && { autoAccount: statementAccountHints(pdfStatement) }),
+            // PDF do cartão: compras já como saídas e saldo = −dívida (não se volta a inverter).
+            ...(pdfStatement?.creditCard && { movementsInAccountSense: true }),
           });
 
           res.status(201).json(result);
         } catch (e) {
-          if (e instanceof ParseError || e instanceof StatementPdfNotRecognizedError) {
+          if (e instanceof ParseError || e instanceof StatementPdfNotRecognizedError || e instanceof StatementAccountTypeMismatchError) {
             res.status(422).json({ error: e.message });
             return;
           }
@@ -992,6 +998,24 @@ export class BankStatementController {
           invoiceIds: ids,
         });
         res.json(result);
+      } catch (e) {
+        res.status(500).json({ error: e instanceof Error ? e.message : "Internal error" });
+      }
+    });
+
+    /**
+     * GET /bank-statements/invoices/payment-suggestions?ids=id1,id2,...[&today=YYYY-MM-DD]
+     * Movimentos do banco que podem ser o pagamento de cada fatura (só as com mais de 30 dias de atraso).
+     * Só leitura; confirmar = conciliar pelo caminho normal.
+     */
+    this.router.get("/bank-statements/invoices/payment-suggestions", async (req, res) => {
+      try {
+        if (!this.suggestInvoicePayments) return void res.json({});
+        const raw = req.query["ids"];
+        const ids = typeof raw === "string" && raw.length > 0 ? raw.split(",").filter(Boolean) : [];
+        const t = req.query["today"];
+        const today = typeof t === "string" && /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Lisbon" }).format(new Date());
+        res.json(await this.suggestInvoicePayments.execute({ organizationId: req.auth!.orgId, invoiceIds: ids, today }));
       } catch (e) {
         res.status(500).json({ error: e instanceof Error ? e.message : "Internal error" });
       }

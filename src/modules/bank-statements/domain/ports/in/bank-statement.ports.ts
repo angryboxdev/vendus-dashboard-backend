@@ -1,3 +1,4 @@
+import type { InvoicePaymentSuggestion } from "../../services/invoice-payment-suggestions.service.js";
 import type { OrganizationId } from "../../../../../kernel/organization-id.js";
 import type {
   JustificationType,
@@ -41,6 +42,12 @@ export interface ImportBankStatementCommand {
    * ou criados automaticamente a partir destes dados.
    */
   autoAccount?: StatementAccountHints;
+  /**
+   * Os movimentos já vêm no sentido da conta (ex.: PDF do extrato do cartão: compra = saída, saldo =
+   * −dívida). Sem isto, um ficheiro importado para um cartão de crédito é lido como «extrato da dívida»
+   * (compra positiva) e invertido.
+   */
+  movementsInAccountSense?: boolean;
 }
 
 export interface ImportBankStatementResult {
@@ -302,6 +309,11 @@ export interface RepeatJustificationSuggestion {
   riskLevel: RiskLevel;
   vatRate: number | null;
   vatIncluded: boolean | null;
+  /**
+   * «refund»: a entrada parece devolver este gasto (`sourceMovementId` é a saída original) — sugere
+   * «Devolução / estorno» com a categoria dela (pode vir sem categoria: o utilizador escolhe).
+   */
+  kind?: "repeat" | "refund";
 }
 
 /** Ocorrência de recorrência sem fatura (salário, renda, seguro…) que bate com o movimento (nome e valor). */
@@ -582,6 +594,11 @@ export interface MovementCandidate {
   nameMatched: boolean;
   /** Total ou saldo em aberto a ≤ 1 € do movimento. */
   amountMatched: boolean;
+  /** Pontuação sem teto e sinais de data para ordenar e desempatar (ver `compareCandidates`). */
+  rankScore: number;
+  issuedLate: boolean;
+  dueOnDay: boolean;
+  nearestDays: number;
 }
 
 export interface FindMovementCandidatesQuery {
@@ -659,6 +676,21 @@ export interface GetInvoiceOpenBalancesQuery {
  */
 export interface GetInvoiceOpenBalancesPort {
   execute(query: GetInvoiceOpenBalancesQuery): Promise<Record<string, number>>;
+}
+
+export interface SuggestInvoicePaymentsQuery {
+  organizationId: OrganizationId;
+  invoiceIds: string[];
+  /** YYYY-MM-DD (data civil da organização). */
+  today: string;
+}
+
+/**
+ * «Possíveis pagamentos no banco» das faturas com mais de 30 dias de atraso (as outras são ignoradas).
+ * Só leitura; resultado por id de fatura. Ver `invoice-payment-suggestions.service.ts`.
+ */
+export interface SuggestInvoicePaymentsPort {
+  execute(query: SuggestInvoicePaymentsQuery): Promise<Record<string, InvoicePaymentSuggestion[]>>;
 }
 
 // ─── Grouped settlement ("Liquidação agrupada") ───────────────────────────────

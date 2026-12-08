@@ -1,10 +1,10 @@
 # Matriz de autorização (perfil × endpoint)
 
-> Gerado por `npm run authz:matrix` em 2026-11-20. Não editar à mão.
+> Gerado por `npm run authz:matrix` em 2026-12-08. Não editar à mão.
 > Perfis de sistema com as permissões por defeito; exceções individuais não entram.
 > ✔ permitido · ✖ negado (403) · — montada antes da autenticação (quiosque, dispositivos, públicas, cron), fora do guarda.
 
-Endpoints: 740 · pré-autenticação: 20 · não classificados: 0
+Endpoints: 795 · pré-autenticação: 20 · não classificados: 0
 
 | Método | Endpoint | Regra | admin | manager | rh | financeiro | colaborador |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -67,6 +67,7 @@ Endpoints: 740 · pré-autenticação: 20 · não classificados: 0
 | GET | `/api/bank-statements/accounts/:accountId/calendar/:year/:month/suggestions` | permission:finance.banking:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/bank-statements/invoices/:invoiceId/movements` | permission:finance.banking:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/bank-statements/invoices/open-balances` | permission:finance.banking:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
+| GET | `/api/bank-statements/invoices/payment-suggestions` | permission:finance.banking:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/bank-statements/movements/:movId/candidates` | permission:finance.banking:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | PATCH | `/api/bank-statements/movements/:movId/classify` | permission:finance.banking:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | POST | `/api/bank-statements/movements/:movId/document` | permission:finance.banking:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
@@ -193,10 +194,13 @@ Endpoints: 740 · pré-autenticação: 20 · não classificados: 0
 | PUT | `/api/invoices/:id/allocations` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | POST | `/api/invoices/:id/confirm` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | POST | `/api/invoices/:id/draft` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
+| GET | `/api/invoices/:id/history` | permission:finance.invoices:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | PATCH | `/api/invoices/:id/line-detail-mode` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | POST | `/api/invoices/:id/link-obligation` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | PATCH | `/api/invoices/:id/paid` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
+| POST | `/api/invoices/:id/read-lines` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | PATCH | `/api/invoices/:id/status` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
+| POST | `/api/invoices/:id/suggest-categories` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | POST | `/api/invoices/:invoiceId/lines` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | DELETE | `/api/invoices/:invoiceId/lines/:lineId` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | PATCH | `/api/invoices/:invoiceId/lines/:lineId` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
@@ -208,18 +212,46 @@ Endpoints: 740 · pré-autenticação: 20 · não classificados: 0
 | PATCH | `/api/invoices/email-intake/settings` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | POST | `/api/invoices/import` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | POST | `/api/invoices/import-for-stock` | permission:stock.purchase_reviews:MANAGE | ✔ | ✔ | ✖ | ✖ | ✖ |
+| GET | `/api/invoices/inbox` | permission:finance.invoices:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
+| POST | `/api/invoices/inbox` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
+| POST | `/api/invoices/inbox/:id/read-with-ai` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
+| POST | `/api/invoices/inbox/:id/retry` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/invoices/integrity/payable-duplicates` | permission:finance.invoices:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/invoices/lines` | permission:finance.invoices:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | POST | `/api/invoices/obligations` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/invoices/payables-summary` | permission:finance.invoices:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | POST | `/api/invoices/process-direct-debits` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
+| GET | `/api/invoices/settings` | permission:finance.invoices:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
+| PUT | `/api/invoices/settings` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | POST | `/api/invoices/stock-routing-suggestion` | permission:finance.invoices:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/invoices/suggest-classification/:supplierId` | permission:finance.invoices:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | POST | `/api/invoices/supplier-logos/fill` | permission:finance.suppliers:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
+| GET | `/api/invoicing/at` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
+| POST | `/api/invoicing/at/communicate` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| DELETE | `/api/invoicing/at/credentials/:id` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| PUT | `/api/invoicing/at/credentials/:id` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| GET | `/api/invoicing/at/documents/:id` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
+| POST | `/api/invoicing/at/series/:id/cancel` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| POST | `/api/invoicing/at/series/:id/finalize` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| POST | `/api/invoicing/at/series/:id/register` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| GET | `/api/invoicing/documents` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
+| POST | `/api/invoicing/documents` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| GET | `/api/invoicing/documents/:id` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
+| POST | `/api/invoicing/documents/:id/cancel` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| GET | `/api/invoicing/meta` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
+| GET | `/api/invoicing/saft` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| GET | `/api/invoicing/series` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
+| POST | `/api/invoicing/series` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| PUT | `/api/invoicing/series/:id/validation-code` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
 | PATCH | `/api/kds/air-menu-deliveries/:id/status` | pré-auth | — | — | — | — | — |
 | GET | `/api/kds/deliveries` | pré-auth | — | — | — | — | — |
 | PATCH | `/api/kds/deliveries/:id/status` | pré-auth | — | — | — | — | — |
 | GET | `/api/kds/stream` | pré-auth | — | — | — | — | — |
+| GET | `/api/loans` | permission:finance.banking:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
+| POST | `/api/loans` | permission:finance.banking:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
+| GET | `/api/loans/:id` | permission:finance.banking:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
+| PATCH | `/api/loans/:id` | permission:finance.banking:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
+| POST | `/api/loans/preview` | permission:finance.banking:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/location-credentials/locations/:locationId/tokens` | permission:company.devices:READ | ✔ | ✔ | ✔ | ✔ | ✖ |
 | POST | `/api/location-credentials/pairing-codes` | permission:company.devices:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
 | POST | `/api/location-credentials/redeem` | pré-auth | — | — | — | — | — |
@@ -387,6 +419,7 @@ Endpoints: 740 · pré-autenticação: 20 · não classificados: 0
 | PUT | `/api/novo-rh/google-reviews/locations/:id` | permission:company.locations:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
 | GET | `/api/novo-rh/google-reviews/locations/:id/reviews` | permission:hr.overview:READ | ✔ | ✔ | ✔ | ✖ | ✖ |
 | GET | `/api/novo-rh/google-reviews/search` | permission:company.locations:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| POST | `/api/novo-rh/identity-documents/read` | permission:hr.employees:MANAGE | ✔ | ✖ | ✔ | ✖ | ✖ |
 | GET | `/api/novo-rh/inbox` | base | ✔ | ✔ | ✔ | ✔ | ✖ |
 | POST | `/api/novo-rh/inbox/decide` | base | ✔ | ✔ | ✔ | ✔ | ✖ |
 | GET | `/api/novo-rh/invitations` | permission:hr.employees:READ | ✔ | ✔ | ✔ | ✖ | ✖ |
@@ -563,6 +596,7 @@ Endpoints: 740 · pré-autenticação: 20 · não classificados: 0
 | GET | `/api/organization` | base | ✔ | ✔ | ✔ | ✔ | ✖ |
 | PATCH | `/api/organization` | permission:company.organization:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
 | GET | `/api/organization/history` | permission:company.organization:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| POST | `/api/organization/issuer-sync` | permission:company.organization:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
 | POST | `/api/organization/logo` | permission:company.organization:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
 | GET | `/api/payable-entries` | permission:finance.payables:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | POST | `/api/payable-entries` | permission:finance.payables:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
@@ -619,6 +653,21 @@ Endpoints: 740 · pré-autenticação: 20 · não classificados: 0
 | POST | `/api/pizzas/:pizzaId/recipes/:recipeId/items` | permission:stock.recipes:MANAGE | ✔ | ✔ | ✖ | ✖ | ✖ |
 | DELETE | `/api/pizzas/:pizzaId/recipes/:recipeId/items/:itemId` | permission:stock.recipes:MANAGE | ✔ | ✔ | ✖ | ✖ | ✖ |
 | PUT | `/api/pizzas/:pizzaId/recipes/:recipeId/items/:itemId` | permission:stock.recipes:MANAGE | ✔ | ✔ | ✖ | ✖ | ✖ |
+| GET | `/api/pos/documents` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
+| GET | `/api/pos/employees` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
+| POST | `/api/pos/pin` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| GET | `/api/pos/products` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
+| PUT | `/api/pos/products/:id` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| POST | `/api/pos/products/:id/stock` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| POST | `/api/pos/products/import` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| POST | `/api/pos/products/import/preview` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| POST | `/api/pos/sales` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| POST | `/api/pos/sales/:id/refund` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| GET | `/api/pos/settings` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
+| PUT | `/api/pos/settings` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
+| GET | `/api/pos/stock` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
+| GET | `/api/pos/summary` | permission:sales.invoicing:READ | ✔ | ✖ | ✖ | ✖ | ✖ |
+| PUT | `/api/pos/view` | permission:sales.invoicing:MANAGE | ✔ | ✖ | ✖ | ✖ | ✖ |
 | GET | `/api/preparations` | permission:stock.recipes:READ | ✔ | ✔ | ✖ | ✖ | ✖ |
 | POST | `/api/preparations` | permission:stock.recipes:MANAGE | ✔ | ✔ | ✖ | ✖ | ✖ |
 | DELETE | `/api/preparations/:id` | permission:stock.recipes:MANAGE | ✔ | ✔ | ✖ | ✖ | ✖ |
@@ -649,15 +698,21 @@ Endpoints: 740 · pré-autenticação: 20 · não classificados: 0
 | PUT | `/api/reports/dre/custos-variaveis/:id` | permission:dre.variable_costs:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/reports/dre/fluxo-caixa` | permission:dre.statement:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/reports/dre/fluxo-caixa/para-tratar` | permission:finance.payables:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
+| POST | `/api/reports/dre/fluxo-caixa/passagens` | permission:finance.banking:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
+| GET | `/api/reports/dre/fluxo-caixa/por-classificar` | permission:finance.banking:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/reports/dre/kpis` | permission:dre.statement:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/reports/dre/pagamentos` | permission:finance.banking:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/reports/dre/parametros` | permission:dre.statement:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | PUT | `/api/reports/dre/parametros` | permission:dre.statement:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
+| PUT | `/api/reports/dre/plataformas-extras` | permission:dre.statement:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/reports/dre/receita-bruta` | permission:dre.statement:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/reports/dre/resultado` | permission:dre.statement:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/reports/dre/vendas-restaurante` | permission:dre.statement:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/reports/ingredient-consumption` | permission:stock.movements:READ | ✔ | ✔ | ✖ | ✖ | ✖ |
 | GET | `/api/reports/monthly-summary` | permission:sales.dashboard:READ | ✔ | ✔ | ✖ | ✔ | ✖ |
+| GET | `/api/sales-analysis` | permission:sales.analysis:READ | ✔ | ✔ | ✖ | ✖ | ✖ |
+| POST | `/api/sales-analysis/air-menu/fetch` | permission:sales.analysis:READ | ✔ | ✔ | ✖ | ✖ | ✖ |
+| GET | `/api/sales-analysis/forecast` | permission:sales.analysis:READ | ✔ | ✔ | ✖ | ✖ | ✖ |
 | POST | `/api/sales-declaration/export` | permission:sales.dashboard:READ | ✔ | ✔ | ✖ | ✔ | ✖ |
 | GET | `/api/sales-summary` | permission:sales.results:READ | ✔ | ✔ | ✖ | ✔ | ✖ |
 | GET | `/api/sales-summary/growth` | permission:sales.results:READ | ✔ | ✔ | ✖ | ✔ | ✖ |

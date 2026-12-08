@@ -29,6 +29,11 @@ export interface BankMovementRepositoryPort {
     from: Date,
     to: Date
   ): Promise<BankMovement[]>;
+  /**
+   * Saídas de todas as contas, entre duas datas (inclusive), ainda sem documento ligado
+   * (`matched_entity_type` vazio): candidatas a pagamento de uma fatura em atraso.
+   */
+  findDebitsWithoutDocument(organizationId: OrganizationId, from: Date, to: Date): Promise<BankMovement[]>;
   findById(organizationId: OrganizationId, id: string): Promise<BankMovement | null>;
   findByIds(organizationId: OrganizationId, ids: string[]): Promise<BankMovement[]>;
   update(organizationId: OrganizationId, movement: BankMovement): Promise<void>;
@@ -36,4 +41,6 @@ export interface BankMovementRepositoryPort {
   /** Tira a ligação à regra dos movimentos que ela conciliou (a classificação mantém-se). */
   detachRule(organizationId: OrganizationId, ruleId: string): Promise<void>;
   ruleUsage(organizationId: OrganizationId): Promise<RuleUsage[]>;
+  /** Todos os movimentos de um extrato passam para a conta (associar o extrato a uma conta). */
+  assignAccountByStatement(organizationId: OrganizationId, statementImportId: string, bankAccountId: string): Promise<void>;
 }

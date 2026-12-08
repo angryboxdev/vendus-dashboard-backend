@@ -27,7 +27,8 @@ export class InvoicePaymentCascadeWrite implements InvoiceReconciliationWritePor
   async markReconciled(organizationId: OrganizationId, invoiceId: string, movementDate: Date, bankAccountId?: string | null): Promise<void> {
     const [before] = await this.invoiceRead.findByIds(organizationId, [invoiceId]);
     await this.base.markReconciled(organizationId, invoiceId, movementDate, bankAccountId);
-    if (before && before.documentType !== "invoice") return;
+    if (!before) return;
+    // Faturas e notas de crédito: o pagamento é sempre feito pelo módulo invoices (ADR-0047).
     await this.payment.settle(organizationId, {
       invoiceId,
       paidAt: ymd(movementDate),

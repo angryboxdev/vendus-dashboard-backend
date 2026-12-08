@@ -6,7 +6,9 @@ import type {
 import type { OrganizationAuditLogPort } from "../../domain/ports/out/organization-audit-log.port.js";
 import type { OrganizationFileStoragePort } from "../../domain/ports/out/organization-file-storage.port.js";
 import type { OrganizationProfileRepositoryPort } from "../../domain/ports/out/organization-profile-repository.port.js";
+import type { CompanyIssuerSyncPort, IssuerSyncResult } from "../../domain/ports/out/company-issuer-sync.port.js";
 import { loadProfileOrThrow, toOrganizationProfileDto } from "./shared.js";
+import { runIssuerSync } from "./sync-company-issuer.use-case.js";
 
 export class UpdateOrganizationProfileUseCase implements UpdateOrganizationProfilePort {
   constructor(
@@ -14,9 +16,10 @@ export class UpdateOrganizationProfileUseCase implements UpdateOrganizationProfi
     private readonly storage: OrganizationFileStoragePort,
     private readonly auditLog: OrganizationAuditLogPort,
     private readonly now: () => Date = () => new Date(),
+    private readonly issuerSync: CompanyIssuerSyncPort | null = null,
   ) {}
 
-  async execute(command: UpdateOrganizationProfileCommand): Promise<OrganizationProfileDTO> {
+  async execute(command: UpdateOrganizationProfileCommand): Promise<OrganizationProfileDTO & { issuerSync?: IssuerSyncResult }> {
     const current = await loadProfileOrThrow(this.repository, command.organizationId);
     const updated = current.update(command.changes, this.now());
 
@@ -31,6 +34,8 @@ export class UpdateOrganizationProfileUseCase implements UpdateOrganizationProfi
       after: updated.toProps(),
     });
 
-    return toOrganizationProfileDto(updated, this.storage, command.organizationId);
+    const dto = await toOrganizationProfileDto(updated, this.storage, command.organizationId);
+    return this.issuerSync ? { ...dto, issuerSync: await runIssuerSync(this.issuerSync, command.organizationId, command.actor, updated.toProps()) } : dto;
   }
+
 }

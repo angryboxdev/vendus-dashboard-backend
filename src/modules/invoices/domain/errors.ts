@@ -274,3 +274,47 @@ export class ObligationLinkMismatchError extends Error {
     this.name = "ObligationLinkMismatchError";
   }
 }
+
+/** Pagamento à mão com valor ou meio inválidos (fase 1, ADR-0047). */
+export class InvalidManualPaymentError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidManualPaymentError";
+  }
+}
+
+/** Definições de faturas inválidas (fase 2, B6). */
+export class InvalidInvoiceSettingsError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidInvoiceSettingsError";
+  }
+}
+
+/** «Tentar de novo» só num documento da fila com erro final e com o ficheiro ainda guardado (fase 3). */
+export class ReceivedDocumentNotRetryableError extends Error {
+  constructor() {
+    super("Este documento não pode ser lido de novo (já foi tratado, ainda vai tentar sozinho, ou o ficheiro já não existe).");
+    this.name = "ReceivedDocumentNotRetryableError";
+  }
+}
+
+/**
+ * PDF sem QR fiscal da AT (decisão do utilizador, 2026-12-05): as faturas de empresas nacionais têm-no
+ * obrigatoriamente — sem ele, o documento é recusado sem chamar a IA (circulares, orçamentos, avisos).
+ * «É fatura — ler com IA» passa por cima (fornecedor estrangeiro, QR ilegível).
+ */
+export class MissingFiscalQrError extends Error {
+  constructor() {
+    super("Sem QR da AT: não parece uma fatura de um fornecedor nacional. Se for fatura, escolha «É fatura — ler com IA».");
+    this.name = "MissingFiscalQrError";
+  }
+}
+
+/** «Ler linhas» só num rascunho com o ficheiro guardado (fase QR, 2026-12-05). */
+export class CannotReadLinesError extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = "CannotReadLinesError";
+  }
+}

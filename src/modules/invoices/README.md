@@ -1,7 +1,7 @@
 # Módulo: invoices
 
 > Status: ativo
-> Última atualização: 2026-10-26 (QR em vetor noutras páginas e vários por página; linhas da IA conferidas com o QR; fornecedor por dica/nome com NIF ≠ QR recusado; documento de pagamento → uma fatura por QR com `payment_group_id`; associação automática à recorrência ao lançar — ADR-0041)
+> Última atualização: 2026-12-04 (estado de pagamento derivado — ADR-0047 — e conferência «página atual × novo Financeiro», fase 0 do novo ecrã de Faturas)
 
 ---
 
@@ -250,7 +250,8 @@ módulo não importa `@supabase/supabase-js` em lado nenhum — só o folder
 - **`SupabaseCategoryCatalogAdapter` / `SupabaseConfirmedLineHistoryAdapter`** → catálogo `cost_center_groups`/`cost_center_categories` e linhas de faturas confirmadas do fornecedor (`invoice_lines.supplier_item_code`, descrição, subcategoria). Só leitura.
 - **`OpenAiLineCategoryAdapter`** → `OPENAI_MODEL_TEXT` (por omissão `gpt-4o-mini`), resposta com esquema JSON estrito cujo enum são os ids do catálogo; só descrições das linhas por resolver.
 - **`SupabaseObligationCandidatesAdapter`** → lê `invoices` e `payable_entries` (mesmo valor ou número com o mesmo prefixo) para a procura de obrigações já registadas. Só leitura.
-- **`PdfjsContentReaderAdapter`** → `pdfjs-dist` (vem com o `pdf-parse`; versão fixada em `overrides`) para o texto com posições e `jsqr` para os QR: primeiro nas imagens incorporadas, só sem QR fiscal assim rasteriza a 1.ª página (`pdf-to-img`). Nada sai do servidor. Sem QR fiscal nas imagens, rasteriza até 4 páginas e procura por janelas sobrepostas (½ × ⅓ da página) a 2× e depois 4× — QR em vetor, noutra página que não a 1.ª, ou vários na mesma página (documentos de pagamento das águas). Imagens partilhadas entre páginas («g_…») são lidas de `commonObjs` e cada imagem só uma vez — procurá-las em `objs` esperava 1,5 s por cada (documento das águas: 22 s → 2,4 s). A leitura local tem 20 s (`LOCAL_READ_TIMEOUT_MS`; o Render starter é lento); excedida, segue pela IA com o aviso `local_read_timeout` na revisão e um `console.warn` no log; falhas da rasterização também vão para o log. Máx. 30 páginas; espera por cada imagem limitada a 1,5 s (havia PDFs em que o pdfjs nunca a devolvia e a leitura ficava pendurada). `readBarcode` rasteriza só quando pedido (2×, 3×; 4× se ilegível).
+- **`IsolatedPdfContentReaderAdapter`** → corre o `PdfjsContentReaderAdapter` num **processo filho por operação** (`pdf-reader.worker.js`, lançado com `fork`; heap limitado a 384 MB, SIGKILL ao fim de 25 s). Um `Promise.race` não interrompe trabalho que prende o processador nem um esgotamento de memória: um PDF assim derrubava o servidor inteiro (e o estado em memória do KDS) — num incidente de out/2026 um anexo reiniciou o servidor de 20 em 20 min durante dias. Agora só morre o filho: `read` rejeita (a leitura local segue pela IA), `readBarcode` devolve `absent` e `extractLogo` `null`.
+- **`PdfjsContentReaderAdapter`** (corre dentro do worker) → `pdfjs-dist` (vem com o `pdf-parse`; versão fixada em `overrides`) para o texto com posições e `jsqr` para os QR: primeiro nas imagens incorporadas, só sem QR fiscal assim rasteriza a 1.ª página (`pdf-to-img`). Nada sai do servidor. Sem QR fiscal nas imagens, rasteriza até 4 páginas e procura por janelas sobrepostas (½ × ⅓ da página) a 2× e depois 4× — QR em vetor, noutra página que não a 1.ª, ou vários na mesma página (documentos de pagamento das águas). Imagens partilhadas entre páginas («g_…») são lidas de `commonObjs` e cada imagem só uma vez — procurá-las em `objs` esperava 1,5 s por cada (documento das águas: 22 s → 2,4 s). A leitura local tem 20 s (`LOCAL_READ_TIMEOUT_MS`; o Render starter é lento); excedida, segue pela IA com o aviso `local_read_timeout` na revisão e um `console.warn` no log; falhas da rasterização também vão para o log. Máx. 30 páginas; espera por cada imagem limitada a 1,5 s (havia PDFs em que o pdfjs nunca a devolvia e a leitura ficava pendurada). `readBarcode` rasteriza só quando pedido (2×, 3×; 4× se ilegível).
 - **`FiscalDocumentsIdentityAdapter`** → delega no input port do módulo `fiscal-documents`.
 - **`SupabaseInvoiceAuditAdapter`** → tabela `invoice_audit_logs` (migração `20261030160000_invoice_version_audit`; RLS só select/insert).
 - **`SupabaseIdempotencyStore`** (infra partilhada, ADR-0022) → `Idempotency-Key` opcional em `POST /invoices`, `POST /invoices/import` e `POST /invoices/:id/confirm`.
@@ -261,7 +262,7 @@ módulo não importa `@supabase/supabase-js` em lado nenhum — só o folder
 | Método | Rota | Descrição |
 |--------|------|-----------|
 | GET | `/api/invoices/lines` | Todas as linhas (para analytics por CC) |
-| GET | `/api/invoices` | Lista faturas (query: `supplierId`, `costCenterId`, `status`, `from`, `to`, `isDirectDebit`) |
+| GET | `/api/invoices` | Lista faturas (query: `supplierId`, `costCenterId`, `status`, `from`, `to`, `isDirectDebit`); cada fatura traz `paymentState` (ADR-0047) |
 | GET | `/api/invoices/alerts` | **Novo** — KPIs de alertas operacionais |
 | GET | `/api/invoices/suggest-classification/:supplierId?description=...` | Sugestão de classificação (com match por descrição) |
 | GET | `/api/invoices/:id` | Detalhe com linhas |
@@ -269,7 +270,13 @@ módulo não importa `@supabase/supabase-js` em lado nenhum — só o folder
 | POST | `/api/invoices/import` | **Novo** — importar PDF/imagem via IA (multipart `file`) |
 | POST | `/api/invoices/:id/confirm` | **Novo** — confirmar fatura importada |
 | PATCH | `/api/invoices/:id` | Actualizar cabeçalho — body aceita `confirmRemoveStockReview?: boolean` (ver "Decisões de design") |
-| PATCH | `/api/invoices/:id/paid` | Marcar como paga — body: `{ paidAt?, bankAccountId?, paymentMethod?, paymentNotes? }` |
+| POST | `/api/invoices/inbox` | Fila (fase 3): carregar até 20 ficheiros (`files`, `channel`); 202 `{ accepted, rejected, truncated }`; 413 se um ficheiro passar 20 MB |
+| GET | `/api/invoices/inbox` | Fila: 50 mais recentes + contagens (`pending`, `ready`, `needsAttention`) |
+| POST | `/api/invoices/inbox/:id/retry` | «Tentar de novo» (só erro final com o ficheiro guardado); 409 `not_retryable` |
+| GET | `/api/invoices/:id/history` | Histórico da fatura (auditoria + banco + reconstruído); fase 2 |
+| GET | `/api/invoices/settings` | Configurações › Faturas (`{ autoConfirmWithQr, updatedAt, updatedBy }`) |
+| PUT | `/api/invoices/settings` | Gravar — body `{ autoConfirmWithQr?, newScreenEnabled? }` (só os indicados mudam); 400 `invalid_invoice_settings` |
+| PATCH | `/api/invoices/:id/paid` | Registar pagamento à mão — body: `{ paidAt?, bankAccountId?, paymentMethod?, paymentNotes?, amountCents?, channel? }`; valor menor do que falta = parcial (fase 1, ADR-0047); 400 `invalid_manual_payment` |
 | PATCH | `/api/invoices/:id/reconcile` | **Novo** — marcar como conciliada (requer `status=paid`) |
 | PATCH | `/api/invoices/:id/line-detail-mode` | **Novo** — alternar modo de linhas — body: `{ mode: "simple"\|"detailed", confirmRemoveStockReview?: boolean }` |
 | PATCH | `/api/invoices/:id/status` | Forçar estado |
@@ -303,7 +310,7 @@ módulo não importa `@supabase/supabase-js` em lado nenhum — só o folder
 - **Rascunho de obrigação AT/SS (E3b-2)** — `POST /invoices/obligations` (multipart `file`, `force`) → `CreateObligationDraftUseCase`: o servidor **volta a ler o ficheiro** (nunca confia em valores do ecrã) e cria um rascunho na tabela `invoices` com `document_kind` = `tax_obligation` (Finanças) ou `contribution_obligation` (SS), `payment_reference`, `mb_entity` e `obligation_period` (migração `20261109100000`; faturas existentes = `purchase`). Sem IVA (total = base), sem linhas, `stockReviewOverride = force_skip`; prazo do documento; fornecedor/Categoria do fornecedor habitual do organismo; número = nº do documento AT ou «SS AAAA-MM referência». Recusa: não é documento de cobrança ou tem problema bloqueante → 422 `not_payment_document`; obrigação claramente já registada (correspondência forte) → 409 `obligation_exists { existing }` sem guardar ficheiro, salvo `force=true`. A conta a pagar só nasce ao confirmar o rascunho; confirmar/editar uma obrigação **não reclama identidade fiscal** de faturas (não é documento ATCUD) nem decide Stock. `InvoiceDTO.obligation` (ausente/null = fatura de compra).
 - **Documentos de cobrança AT/SS (task V4 do leitor)** — `POST /invoices/import` chama primeiro `ReadPaymentDocumentUseCase` (porta `ReadPaymentDocumentPort`, opcional no controller): lê o PDF localmente, deteta «Declaração de retenções na fonte» (AT) ou «Referência para pagamento» da Segurança Social pelos marcadores do texto (`payment-documents.ts`) e, nesse caso, responde **200** `{ kind: "payment_document", payment, matches, supplierSuggestion, metrics }` **sem gravar nada** (sem fatura, conta a pagar, ficheiro, IVA nem Stock; 0 chamadas à IA). Qualquer outro documento — ou falha/demora > 8 s da leitura local — segue o `ImportInvoiceUseCase` **sem alterações**; `treatAsInvoice=true` continua a forçar o fluxo de faturas (já não usado pelo frontend). Campos vêm dos rótulos do texto, nunca de posições do código de barras; CODE128 lido localmente (`adapters/out/barcode/code128.ts`, sem dependências: zona branca, controlo e ≥ 2 linhas iguais; «visível mas ilegível» só com o mesmo padrão em ≥ 10 linhas) e conferido com o valor impresso. A SS não é rasterizada (não tem código); NISS e código de acesso nunca são lidos. Duplicados: `matchObligations` cruza faturas e contas a pagar da mesma organização por referência, nº do documento, número parecido (dígitos trocados — caso real: a IA antiga gravou 80692339323 em vez de 80692393323) e valor + prazo/período; só sugere.
 
-- **Classificação por linha (E2 do leitor inteligente)** — `domain/services/classification/`: cada linha real recebe uma subcategoria do catálogo **da organização**, nunca só o habitual do fornecedor. Ordem: depósito pelo tipo da linha → histórico confirmado do mesmo fornecedor (referência do artigo, depois descrição normalizada; só se unânime) → palavras-chave conservadoras (`keyword-rules.ts`, códigos do catálogo predefinido; a primeira regra ganha, específicas primeiro) → IA só no que sobra (`ClassifyInvoiceLinesUseCase`, uma chamada por fatura, máx. 120 linhas, ids validados contra o catálogo ativo) → por resolver. Histórico em conflito **suspende** tudo (nem palavras-chave nem IA). Cada sugestão traz `source` e `evidence`; sem percentagens de confiança. É sempre sugestão — confirmar continua humano. Medição offline (sem histórico, sem IA) em 41 faturas Makro: 601/661 linhas com sugestão; as regras foram afinadas com estas faturas, por isso o número é otimista.
+- **Classificação por linha (E2 do leitor inteligente)** — `domain/services/classification/`: cada linha real recebe uma subcategoria do catálogo **da organização**, nunca só o habitual do fornecedor. Ordem: depósito pelo tipo da linha → histórico confirmado do mesmo fornecedor (referência do artigo, depois descrição normalizada; unânime, ou em conflito a mais recente — ver abaixo) → palavras-chave conservadoras (`keyword-rules.ts`, códigos do catálogo predefinido; a primeira regra ganha, específicas primeiro) → IA só no que sobra (`ClassifyInvoiceLinesUseCase`, uma chamada por fatura, máx. 120 linhas, ids validados contra o catálogo ativo) → por resolver. Histórico em conflito: **prevalece a classificação mais recente** (data do documento, desempate pela entrada; 2026-12-06, pedido do utilizador: corrigir uma vez tem de ensinar — antes o conflito suspendia tudo e a correção de uma fatura nova deixava as seguintes «por decidir»). Não se usa `updated_at`: muda com pagamentos e conciliações. Só sem datas ou com empate de datas e categorias diferentes fica por decidir (nem palavras-chave nem IA); a `evidence` diz «a classificação mais recente é … (o histórico tem outras)». Cada sugestão traz `source` e `evidence`; sem percentagens de confiança. É sempre sugestão — confirmar continua humano. Medição offline (sem histórico, sem IA) em 41 faturas Makro: 601/661 linhas com sugestão; as regras foram afinadas com estas faturas, por isso o número é otimista.
 
 - **Leitor determinístico de faturas (E1 do leitor inteligente, `.scratch/leitor-faturas/spec.md`)** — `domain/services/reading/`: o **QR fiscal AT** dá identidade e totais (`fiscal-qr.ts`, pares divididos pelo primeiro `:`, coerência N/O verificada); um **layout por fornecedor** lê as linhas reais do texto nativo (`makro-layout.ts`: colunas da esquerda e IVA pela posição do cabeçalho, colunas finais pelo significado porque o MOT nem sempre fica alinhado; páginas de continuação sem cabeçalho; depósitos «0 D» ligados ao artigo anterior; IEC como anotação nunca somada; «Leve Mais Pague Menos» aplicado uma vez à linha com o mesmo MOT, «Desconto Total» só resumo); `invoice-reader.service.ts` reconcilia com o **motor único** (`src/kernel/money`, IVA calculado **por taxa**, por isso 4,14 € ≠ 4,16 € linha a linha é aceite) e cruza nº de artigos, depósitos, total s/ IVA, valores transportados e QR × cabeçalho × quadro de IVA. A taxa de cada linha vem do **quadro de IVA do próprio documento** (código → taxa), nunca da categoria. Nada é corrigido: o que não fecha é um `ReadingIssue` bloqueante (`needs_attention`); sem layout → `unsupported` (o chamador usa a IA). Prova: 3 faturas Makro de referência 100% iguais ao fixture (59 linhas, 142 un., 1.087,37 €) e 41 faturas Makro reais prontas ao cêntimo — fixtures reais ficam **fora do repositório**; os testes do repositório usam uma fatura sintética (`__tests__/domain/reading/synthetic-makro.ts`).
 
@@ -392,6 +399,120 @@ achado pela dica ou pela semelhança do nome com outro NIF é recusado (fica «f
 encontrado»); se essa ficha tiver o NIF da própria empresa (o cliente da fatura), aviso
 `supplier_record_has_own_nif`.
 
+### Fornecedor novo na confirmação só é criado depois das verificações (2026-12-01)
+
+`ConfirmImportedInvoice` com `newSupplier`: se já existe um fornecedor com o mesmo NIF, usa-se esse
+(um NIF = um fornecedor). Senão, o fornecedor só é criado depois do duplicado, da identidade fiscal,
+dos valores e do encaminhamento para Stock — imediatamente antes de gravar. Antes era criado à cabeça e
+uma confirmação recusada (409/422) deixava um fornecedor órfão a cada tentativa. Durante as
+verificações, o NIF do documento é o do fornecedor por criar.
+
+### Um só caminho muda o estado de pagamento (ADR-0047, 2026-12-01)
+
+O módulo exporta `markInvoicePaid` (a mesma instância do router) para o `payable-entries` e
+`settleInvoiceFromBank`/`reopenInvoiceFromBank` para o `bank-statements`; nenhum outro módulo escreve
+`invoices.status`/`paid_at`. Exceção que fica: a função SQL atómica da liquidação agrupada
+(`bank_statements_grouped_settlement_rpc`). Notas de crédito conciliadas ficam pagas pelo banco
+(`settleInvoiceFromBank`), mas não pagam contas a pagar nem ocorrências.
+
+### Estado de pagamento derivado e conferência do novo Financeiro (2026-12-04)
+
+`domain/services/payment-state.service.ts` — `derivePaymentState`: o estado único do ADR-0047 (Por
+pagar / Em atraso / Paga parcialmente / Paga · a confirmar no banco / Paga / Paga fora do banco / Paga
+por compensação), a mesma regra do protótipo `finance-v2` do frontend. Dados antigos: uma fatura
+`paid` é um pagamento registado à mão (`legacyManualPayment`; numerário = fora do banco, o resto =
+conta da empresa, a confirmar pelo extrato).
+
+**Fase 1 (exposto pela API).**
+- `GET /api/invoices` traz `paymentState` (`kind` + `label` + `remainingCents`/`paidOn`) em cada fatura (não nas notas de crédito). Calcula-se com `invoicePaymentState`, sobre o mesmo razão do «Total a pagar» (`buildLedgerDocuments`: alocações do banco da fatura e das contas a pagar ligadas).
+- `PATCH /:id/paid` aceita `amountCents` e `channel` (`company_account` | `off_bank`):
+  - valor **menor** do que falta (total − banco − parciais anteriores) → pagamento **parcial**: `invoices.manual_paid_cents` soma-se e a fatura continua por pagar;
+  - sem valor, ou valor que fecha o resto → paga, como sempre, com o meio em `invoices.payment_channel`.
+- Sem `channel`, os dados antigos inferem o meio do texto livre (`manualPaymentOf`).
+- A página atual não conhece os parciais: continua a mostrar em dívida o total menos o banco. A diferença aparece na conferência como esperada.
+
+**Fase 2 (B4 + B5 + B6, só API).**
+- **Como entrou e como foi lida** (`invoice-origin.service.ts`): cada fatura do `GET` traz `origin` e `reading`.
+  - `origin` = `{ channel: email | photo | upload | manual, at }`.
+  - `reading` = `{ source: qr_at | layout | ai | unknown, qrVat }`. Lê `reading_source`/`fiscal_qr` já gravados. O IVA por taxa sai do QR guardado (`qrVatRows`).
+  - Nada é inventado: sem registo, `unknown`.
+- **Histórico** (`invoice-history.service.ts`, `GET /api/invoices/:id/history`) junta três fontes:
+  - a auditoria (`invoice_audit_logs`: criada, confirmada, alterada e agora também os pagamentos à mão, ação `payment`, com quem registou);
+  - os movimentos do banco associados (`InvoiceBankLinksReadPort`, leitura direta das tabelas do banco, padrão D10);
+  - nas faturas antigas, o que se sabe pela própria fatura (entrada e «Marcada como paga»), marcado `reconstructed` e sem autor.
+- **Configurações › Faturas** (`GET`/`PUT /api/invoices/settings`, tabela `invoice_settings`): «confirmar automaticamente as faturas lidas pelo QR da AT», desligado por defeito. Na fase 4 juntou-se `newScreenEnabled`, o interruptor do piloto do novo ecrã.
+  - Por agora só se guarda; quem a aplica é a fila de leitura (fase 3).
+  - O envio ao Stock e o email de entrada já têm sítio próprio (categorias / `invoice-email-intake`).
+
+**Fase 3 (B1) — fila de documentos recebidos** (`received-document.ts`, `received-documents.use-cases.ts`). É o mesmo padrão da fila do email (`invoice-email-intake`).
+- **Carregar:** `POST /api/invoices/inbox` (multipart `files`, até 20 por pedido; `channel` = `upload` | `photo`).
+  - Guarda cada ficheiro em `invoice-documents/<org>/inbox/<id>` e cria uma linha em `invoice_received_documents`.
+  - Responde 202 sem ler nada.
+- **Ler:** a leitura corre em segundo plano logo a seguir, e o cron (`5-59/10 * * * *`) apanha o que ficou por ler.
+  - Usa o **mesmo import do email** (`ImportInvoiceFromEmailUseCase`, agora com `mimeType`, `actor` e `markEmailIntake: false`).
+  - O documento de cobrança passa a `not_invoice`. Os duplicados são os do pipeline.
+- **Estados:**
+  - `received` → `reading` → `ready` / `duplicate` / `not_invoice` / `read_error`;
+  - até 4 tentativas, com espera de 5, 30 e 120 min;
+  - a reserva é condicional ao estado e ao n.º de tentativas;
+  - uma leitura parada há mais de 15 min é retomada.
+  - Cada leitura tem um limite de 60 segundos (`READ_TIMEOUT_MS`; o normal é uns segundos pelo QR ou modelo e 10 a 40 s pela IA): se passar, fica «erro, vai tentar de novo» e a fila segue. Leem-se até 3 documentos ao mesmo tempo (`READ_CONCURRENCY`). No piloto, uma circular que não era fatura ficou pendurada e prendia as faturas seguintes (2026-12-05).
+  - **Memória do servidor (Render «starter», 512 MB para tudo):** queda em produção a 2026-12-05.
+    - Lê-se **um documento de cada vez** (`READ_CONCURRENCY = 1`).
+    - Há **um só processo de leitura de PDF de cada vez** em todo o servidor (fila em `IsolatedPdfContentReaderAdapter`), com um limite de 192 MB.
+    - Cada fatura com QR é **lida uma só vez**: a verificação de documento de cobrança só corre quando não há QR.
+    - No «QR manda», falhar a ler o PDF não conta como «sem QR»: falha e tenta mais tarde, sem IA.
+  - **Tempo de leitura** (medido a 2026-12-05 com PDFs reais, no portátil): passou de 2,4 s para 0,5 s por fatura.
+    - O processo de leitura de PDF fica **«quente»** e é reutilizado. Fecha ao fim de 60 s parado ou de 25 leituras, e tenta uma vez com um processo novo se o reutilizado tiver morrido. Arrancar um processo Node + pdfjs era o passo mais caro.
+    - No caminho «o QR da AT manda», não se tira o logótipo (era mais um processo por fatura).
+    - As linhas lidas só pelo QR não vão à IA para classificar (fica a categoria habitual do fornecedor).
+    - O fornecedor é procurado uma só vez.
+  - **Nada fica preso sem limite** (piloto, 2026-12-05): descarregar o ficheiro (20 s), ler (60 s) e confirmar sozinha (30 s) têm todos limite. O «cadeado» da fila por empresa vale no máximo 5 min.
+  - **Conversão das páginas para a IA:** passa a fazer-se no processo filho (`pdf-reader.worker`, operação `renderPages`, até 6 páginas e 40 s), tal como a leitura do PDF, porque dentro do servidor podia esgotar-lhe a memória. A chamada à IA tem limite de 45 s e uma nova tentativa.
+  - **Registo dos tempos:** cada tentativa fica em `invoice_read_attempts` (`ReadAttemptLogPort`), mesmo as que penduram ou falham. Guarda a duração, como foi lida (QR/modelo ou IA, e as chamadas à IA), o tipo e o tamanho do ficheiro e o resultado.
+    - Relatório: `npm run invoices:read-timings:dev` (`ORG_ID` e `DAYS` opcionais) mostra a mediana, os 90 % e o máximo por forma de leitura, e as mais lentas.
+    - Próximo passo, depois de haver dados: «rápidas primeiro» (leitura local de todos; a IA numa segunda volta).
+  - Num estado final, o ficheiro da fila é apagado (a fatura tem a sua cópia). No erro final fica guardado, para «Tentar de novo» (`POST /api/invoices/inbox/:id/retry`).
+- **Ver:** `GET /api/invoices/inbox` devolve os 50 mais recentes e as contagens.
+- **Confirmação automática** (Configurações › Faturas, fase 2): só quando a leitura foi pelo QR da AT, o fornecedor existe, há categoria (cabeçalho ou todas as linhas) e não há aviso de possível duplicado (`canAutoConfirm`).
+  - Usa a confirmação normal, com o ator «sistema (confirmação automática)».
+  - Se a confirmação recusar, a fatura fica «pronta a rever» com o motivo.
+
+**«O QR da AT manda»** (decisão do utilizador, 2026-12-05; `qrFirst` na fila e no email, a importação manual não muda).
+- **Porquê:** os dados mostraram que as importações «lidas pela IA» tinham todas QR legível. A IA era chamada só para as linhas, quando o modelo do fornecedor não era conhecido: 10 a 40 s, custo e o risco de pendurar.
+- **Com QR válido de um fornecedor conhecido** (pelo NIF): a fatura lê-se **só pelo QR** (`qr-only.ts`), sem IA.
+  - Ficam emitente, número, data, tipo, bases, IVA por taxa e total; do texto do PDF, só o vencimento impresso.
+  - As linhas são as bases por taxa.
+  - O registo fica «deterministic» e sem chamadas à IA.
+- **Quando as linhas fazem falta** (`linesNeeded`, revisto a 2026-12-06): fornecedores que vão ao Stock (`StockRoutingPort.suggest`) **ou** que o histórico do fornecedor nesta empresa pede (`supplierNeedsLines` em `domain/services/reading/supplier-lines-policy.ts`).
+  - O histórico pede linhas a fornecedores com menos de 3 faturas confirmadas e aos que têm mais de uma categoria (faturas mistas, ou categoria que muda de fatura para fatura).
+  - Sempre a mesma categoria → não pede; fica a categoria aprendida, sem IA.
+  - Porquê: nos dados da Angry Box, 31 de 42 fornecedores tiveram sempre a mesma categoria; as faturas mistas (10%) concentram-se em grossistas. Nada de listas fixas: serve qualquer fornecedor de qualquer cliente.
+- **«Linhas por ler» em segundo plano** (2026-12-06, coluna `invoices.lines_pending`, porta `InvoiceLinesPendingPort`):
+  - Fornecedor conhecido cujas linhas fazem falta: entra **já pelo QR** (logo em «Por rever», sem IA) e fica marcado.
+  - No fim de cada ronda da fila (e no cron, que apanha também as faturas por email), `ReadPendingLinesUseCase` lê as linhas com o «Ler linhas», uma de cada vez e com limite de tempo.
+  - Só substitui linhas que ainda são as do QR; o que o utilizador já mexeu fica. Uma tentativa por fatura, exceto com o orçamento da IA esgotado (fica para depois).
+  - A confirmação automática dessas faturas só se tenta depois das linhas.
+  - `GET /api/invoices/inbox` marca `linesPending` nos documentos cujas linhas ainda se estão a ler: o ecrã continua a acompanhar e recarrega quando chegam.
+- **Fornecedor novo** (é preciso o nome e aprender): a IA lê na hora, como antes.
+- **Sugerir categorias num rascunho** (2026-12-06): `POST /api/invoices/:id/suggest-categories` (`SuggestDraftCategoriesUseCase`).
+  - Preenche **só as linhas sem categoria**, com a mesma `LineCategorySuggester`. Nunca muda uma categoria escolhida; linhas em conflito sem decisão mais recente e linhas sem descrição ficam por decidir.
+  - Depósitos, cauções e vasilhame reconhecem-se pela descrição (as linhas antigas não guardam o tipo lido do documento) e vão para a categoria de depósitos.
+  - Só em rascunhos. O ecrã novo chama-o ao abrir a revisão, uma vez por fatura; serve sobretudo os rascunhos antigos. Na Nº 158 (Makro, 32 linhas) a simulação sem IA sugeriu as 32.
+- **«Ler linhas»:** `POST /api/invoices/:id/read-lines` (`ReadInvoiceLinesUseCase`) relê as linhas de um rascunho. Tenta **primeiro o modelo do fornecedor** (Makro e outros: sem IA, conferido ao cêntimo) e só sem modelo a IA. As linhas são conferidas com o QR guardado. Também corrige rascunhos antigos cuja leitura falhou (ex.: Nº 158, de outubro). As linhas lidas chegam **já com a categoria sugerida**, pela mesma peça da importação (`LineCategorySuggester` em `shared-line-categories.ts`: regras, histórico, IA, e depois a categoria do fornecedor ou da recorrência), e guardam os dados de leitura (`reading_meta`) e os valores do documento.
+- **PDF sem QR → `MissingFiscalQrError`** (código `no_qr`), sem IA: circulares, avisos, orçamentos.
+  - Na fila fica «não é fatura», com o ficheiro guardado.
+  - **«É fatura — ler com IA»:** `POST /api/invoices/inbox/:id/read-with-ai`, coluna `force_ai`. Serve para o fornecedor estrangeiro ou o QR ilegível.
+  - As fotografias não são recusadas (o QR não se lê de imagens) e seguem pela IA.
+
+`buildLedgerDocuments` (em `payables-summary.service.ts`) é a construção do razão do «Total a pagar»,
+extraída do `GetPayablesSummaryUseCase` sem mudar o comportamento, para a conferência usar a mesma conta.
+
+`GetInvoiceConferenceUseCase` + `invoice-conference.service.ts` + job `npm run invoices:conference:dev`
+(`ORG_ID` opcional, `OUT_DIR` para gravar): **só leitura**, compara mês a mês o valor em dívida da
+página atual com a regra nova e mostra como as faturas se vão ver (estados, pagas sem prova do banco,
+totais por categoria). Relatório só com valores agregados (sem fornecedores nem pessoas).
+
 ## SQL — alterações às tabelas
 
 ```sql
@@ -458,10 +579,56 @@ apenas faz o código passar a escrever/ler através do `ScopedQuery` e a aceitar
 ### `20261130110000_invoice_payment_group`
 `invoices.payment_group_id uuid` + índice `(org_id, payment_group_id)` parcial. Rollback em `docs/migrations/rollback/`.
 
+### `20261227100000_invoices_manual_payment`
+`invoices.manual_paid_cents bigint` (> 0) e `invoices.payment_channel text` (`company_account` | `off_bank`), ambas opcionais. Só aditiva: as faturas antigas ficam com NULL. O repositório só as escreve quando estão definidas. Rollback em `docs/migrations/rollback/20261227100000_invoices_manual_payment.sql`.
+
+### `20261228100000_invoices_history_settings`
+- `invoice_audit_logs.action` passa a aceitar `payment`. A restrição só fica mais larga; os valores antigos continuam válidos.
+- Tabela `invoice_settings`: uma linha por empresa, com RLS por organização (registada em `table-registry.ts`).
+- Só aditiva. Rollback em `docs/migrations/rollback/20261228100000_invoices_history_settings.sql`.
+
+### `20261231140000_invoices_lines_pending`
+`invoices.lines_pending boolean default false` («linhas por ler» em segundo plano), com índice parcial `(org_id, created_at) where lines_pending`. Só aditiva. Rollback em `docs/migrations/rollback/`.
+
+### `20261231130000_invoice_lines_position`
+`invoice_lines.position`: a ordem da linha na fatura, a do documento.
+- Porquê: as linhas de uma fatura são gravadas todas de uma vez, no mesmo milissegundo, por isso ordenar por `created_at` (com desempate pelo `id` aleatório) baralhava-as.
+- `saveAll` numera pela ordem do array (0, 1, 2…). Uma linha acrescentada a uma fatura que já tem linhas recebe `max + 1`. Se as linhas existentes não têm posição (faturas antigas), a nova também fica sem posição e o `created_at` põe-na no fim.
+- A leitura (`findByInvoiceId`, `findByInvoiceIds` e `findAll`, que alimenta `GET /api/invoices/lines`) ordena por `position` (nulos no fim), depois `created_at`, depois `id`. O `findAll` lê por páginas, para não ser cortado no limite do PostgREST.
+- Linhas antigas: as lidas pelo leitor determinístico (ex.: Makro) recuperam a posição de `reading_meta.order` na migração. As outras (lidas pela IA ou à mão) ficam a null, porque a ordem original não é recuperável.
+- Só aditiva. Rollback em `docs/migrations/rollback/`.
+
+### `20261231120000_invoice_received_documents_force_ai`
+`invoice_received_documents.force_ai`: ler pela IA mesmo sem QR («É fatura — ler com IA»). Só aditiva. Rollback em `docs/migrations/rollback/`.
+
+### `20261231110000_invoice_read_attempts`
+Tabela `invoice_read_attempts`: uma linha por leitura da fila. Só se acrescenta e não guarda o conteúdo do documento. Tem RLS por organização. Rollback em `docs/migrations/rollback/`.
+
+### `20261231100000_invoices_entry_number`
+`invoices.entry_number` é o **número de lançamento**: sequencial por empresa, pela ordem de entrada na app.
+- As faturas que já existiam foram numeradas por `created_at`.
+- As novas recebem o seguinte num trigger `BEFORE INSERT`, a partir de `invoice_entry_counters`, um contador por empresa que só sobe e bloqueia lançamentos simultâneos. Há um índice único `(org_id, entry_number)`.
+- É estável: uma fatura apagada deixa o número por usar.
+- O repositório só o lê (`entryNumber` no DTO).
+- Rollback em `docs/migrations/rollback/`.
+
+### `20261230100000_invoice_settings_new_screen`
+`invoice_settings.new_screen_enabled boolean default false` — o interruptor por empresa da fase 4. Liga-se por script, `ORG_ID=<uuid> ENABLE=true npm run invoices:new-screen:dev`, porque o piloto é decidido por empresa e não no ecrã:
+- ligado → `/financial/invoices` abre o novo ecrã;
+- a página atual fica sempre em `/financial/invoices/anterior`;
+- voltar atrás = desligar, sem deploy.
+
+Só aditiva. Rollback em `docs/migrations/rollback/`.
+
+### `20261229100000_invoice_received_documents`
+- Tabela `invoice_received_documents` (fila da fase 3), com RLS por organização e registada em `table-registry.ts`.
+- Só aditiva. Rollback em `docs/migrations/rollback/20261229100000_invoice_received_documents.sql`.
+
 ## Como testar
 
 - Domínio/use cases: `npx jest --testPathPattern="src/modules/invoices" --no-coverage`
 - Leitor determinístico: `npx jest --testPathPattern="src/modules/invoices/__tests__/domain/reading"`; prova com faturas reais (fora do repo, só local): `npx tsx "C:/Users/Bruno Fontes/faturas-teste-privado/verify-reader.mts"` (`--all <pasta>` para lotes).
+- Conferência (só leitura, dados reais da `.env`): `OUT_DIR=.scratch/faturas-v2-principal/conferencia npm run invoices:conference:dev`.
 - Adapters: integração com Supabase (requer env vars `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `OPENAI_API_KEY`).
 
 ## Alertas operacionais (GetInvoiceAlertsUseCase)

@@ -1,3 +1,4 @@
+import { createLoansModule } from "./modules/loans/loans.module.js";
 import { hashPin } from "./utils/kiosk.js";
 import compression from "compression";
 import { ENV } from "./config/env.js";
@@ -5,6 +6,7 @@ import cors from "cors";
 import { documentsRoutes } from "./routes/documentsRoutes.js";
 import { dreRoutes } from "./routes/dreRoutes.js";
 import express from "express";
+import path from "node:path";
 import { createInternalCronRouter } from "./routes/internalCronRoutes.js";
 import { pizzaRoutes } from "./routes/pizzaRoutes.js";
 import { preparationRoutes } from "./routes/preparationRoutes.js";
@@ -45,6 +47,7 @@ import { createDocumentsModule } from "./modules/documents/documents.module.js";
 import { createCalendarModule } from "./modules/calendar/calendar.module.js";
 import { createLocationCredentialsModule } from "./modules/location-credentials/location-credentials.module.js";
 import { createSalesSummaryModule } from "./modules/sales-summary/sales-summary.module.js";
+import { createSalesAnalysisModule } from "./modules/sales-analysis/sales-analysis.module.js";
 import { createCashFlowModule } from "./modules/cash-flow/cash-flow.module.js";
 import { createDeliveryPlatformsModule } from "./modules/delivery-platforms/delivery-platforms.module.js";
 import { createPositionsModule } from "./modules/positions/positions.module.js";
@@ -68,6 +71,7 @@ import { createAuditModule } from "./modules/audit/audit.module.js";
 import { createOrgStructureModule } from "./modules/org-structure/org-structure.module.js";
 import { createNotificationsModule } from "./modules/notifications/notifications.module.js";
 import { createPeopleModule } from "./modules/people/people.module.js";
+import { createIdentityDocumentsModule } from "./modules/identity-documents/identity-documents.module.js";
 import { createTimeBaseModule } from "./modules/time-base/time-base.module.js";
 import { createAttendanceModule } from "./modules/attendance/attendance.module.js";
 import { createAbsencesModule } from "./modules/absences/absences.module.js";
@@ -95,6 +99,9 @@ import { createWorkspaceModule } from "./modules/workspace/workspace.module.js";
 import { createReportsModule } from "./modules/reports/reports.module.js";
 import { createDocumentDistributionsModule } from "./modules/document-distributions/document-distributions.module.js";
 import { createLegalEntitiesModule } from "./modules/legal-entities/legal-entities.module.js";
+import { createInvoicingModule, readInvoicingConfig, safeInvoicingConfig } from "./modules/invoicing/invoicing.module.js";
+import { createPosModule } from "./modules/pos/pos.module.js";
+import { decToString } from "./kernel/money/decimal.js";
 import { createInvitationsModule } from "./modules/invitations/invitations.module.js";
 import type { ReportRow } from "./modules/reports/domain/entities/report.js";
 import { SupabaseAbsencesDirectory } from "./modules/absences/adapters/out/supabase-absences-directory.js";
@@ -173,6 +180,14 @@ app.use((req, res, next) => {
 // `commit` (fornecido pelo Render) confirma qual versão está no ar depois de um deploy.
 app.get("/api/health", (_req, res) => res.json({ ok: true, commit: (process.env.RENDER_GIT_COMMIT ?? "").slice(0, 7) || null }));
 
+// TEMPORÁRIO (branch margem-angrybox): relatório estático de margem da Angry Box
+// servido por link sem login. Remover assim que deixar de ser necessário.
+app.get("/relatorios/angrybox-margem", (_req, res) => {
+  res.set("X-Robots-Tag", "noindex, nofollow");
+  res.set("Cache-Control", "no-store");
+  res.sendFile(path.resolve(process.cwd(), "public/relatorios/angrybox-out-nov-2026.html"));
+});
+
 // populateAuth runs for ALL routes (populates req.auth from Bearer token if present)
 app.use(populateAuth);
 
@@ -241,7 +256,10 @@ app.use("/api", cashClosingsModule.publicRouter);
 
 // KDS — public (kitchen screen, no login needed)
 // Recebe o eventBus do air-menu para emitir pedidos AirMenu via SSE em tempo real
-const kdsModule = createKdsModule({ eventBus: airMenuModule.eventBus });
+const kdsModule = createKdsModule({
+  eventBus: airMenuModule.eventBus,
+  rehydrate: { getOrders: airMenuModule.getOrders, enterpriseId: airMenuClosingEnterpriseId ?? ENV.AIRMENU_ENTERPRISE_ID },
+});
 app.use("/api", kdsModule.router);
 
 // Location credentials module (hexagonal) — deviceRouter has no user auth:
@@ -671,7 +689,27 @@ app.use("/api", locationsModule.router);
 
 // Organization module (hexagonal, Base Organizacional — Empresa): GET qualquer
 // role autenticado; PATCH/logo/histórico com requireMinRole("admin") inline.
-const organizationModule = createOrganizationModule();
+// A Empresa é o emitente das faturas: gravar cria/atualiza a entidade legal com o mesmo NIF
+// (legalEntitiesModule é criado mais abaixo; só é usado quando alguém grava a Empresa).
+const organizationModule = createOrganizationModule({
+  issuerSync: {
+    sync: async (org, actor, d) => {
+      await legalEntitiesModule.legalEntities.upsertFromCompany(org, { email: actor }, {
+        name: d.legalName,
+        country: d.country,
+        taxIdType: "nif",
+        taxId: d.nif,
+        socialSecurityId: d.niss,
+        billingEmail: d.email,
+        street: d.street,
+        postalCode: d.postalCode,
+        city: d.city,
+        region: d.region,
+        phone: d.phone,
+      });
+    },
+  },
+});
 app.use("/api", organizationModule.router);
 
 // Documents module (hexagonal, Base Organizacional — motor único de documentos):
@@ -734,6 +772,14 @@ const peopleModule = createPeopleModule({
   },
 });
 app.use("/api", peopleModule.router);
+// Novo colaborador → «Importar documento»: lê CC/TR/Passaporte (OCR local da MRZ) e pré-preenche a ficha.
+const identityDocumentsModule = createIdentityDocumentsModule({
+  // OCR local primeiro (sem IA); Gemini só como segunda tentativa se GEMINI_API_KEY existir. A OpenAI fica só para o chat.
+  gemini: { apiKey: process.env.GEMINI_API_KEY ?? "", model: process.env.GEMINI_MODEL || "gemini-2.5-flash" },
+  clock: new OrganizationTimezoneClock(createScopedQuery),
+  audit: auditModule.recorder,
+});
+app.use("/api", identityDocumentsModule.router);
 const settingsModule = createSettingsModule({
   canRetroactive: (req) => !!req.access && can(req.access, "governance.settings_retroactive", "MANAGE"),
   audit: auditModule.recorder,
@@ -1135,6 +1181,48 @@ const legalEntitiesModule = createLegalEntitiesModule({
 });
 app.use("/api", legalEntitiesModule.router);
 app.use("/api", invitationsModule.router);
+
+// Faturação certificada AT (testes; só formação até haver certificado). Isolada dos canais
+// existentes; o emitente vem das entidades legais. Ver src/modules/invoicing/README.md.
+const invoicingModule = createInvoicingModule({
+  config: safeInvoicingConfig(() =>
+    readInvoicingConfig({
+      privateKeyPem: ENV.INVOICING_SIGNING_PRIVATE_KEY,
+      keyVersion: ENV.INVOICING_SIGNING_KEY_VERSION,
+      certificateNumber: ENV.INVOICING_CERTIFICATE_NUMBER,
+      producerTaxId: ENV.INVOICING_PRODUCER_TAX_ID,
+      producerName: ENV.INVOICING_PRODUCER_NAME,
+      productVersion: ENV.INVOICING_PRODUCT_VERSION,
+      productName: ENV.INVOICING_PRODUCT_NAME,
+      atEnvironment: ENV.INVOICING_AT_ENVIRONMENT,
+      atTlsPfxBase64: ENV.INVOICING_AT_TLS_PFX,
+      atTlsPassphrase: ENV.INVOICING_AT_TLS_PASSPHRASE,
+      atAuthPublicKeyPem: ENV.INVOICING_AT_AUTH_PUBLIC_KEY,
+    }),
+  ),
+  issuers: {
+    getIssuer: async (org, legalEntityId, opts) => {
+      // Só entidades ativas emitem; o SAF-T de períodos passados vale também para as arquivadas.
+      const e = (await legalEntitiesModule.legalEntities.list(org, { status: opts?.includeArchived ? "all" : "active" })).find((x) => x.id === legalEntityId);
+      return e ? { taxId: e.taxId, name: e.name, address: { street: e.street, postalCode: e.postalCode, city: e.city, country: e.country } } : null;
+    },
+  },
+});
+app.use("/api", invoicingModule.router);
+
+// POS do Mezza (fase 1): vende com o PIN do quiosque e fatura pelo módulo invoicing (formação).
+// Isolado do Vendus, AirMenu, DRE e Gestão de Stock. Ver src/modules/pos/README.md.
+const posModule = createPosModule({
+  hashPin: (pin) => hashPin(ENV.HR_KIOSK_HMAC_SECRET, pin),
+  invoicing: {
+    issue: (org, req) => invoicingModule.issue.execute(org, { ...req, confirmWarnings: false }),
+    document: async (org, id) => {
+      const d = await invoicingModule.useCases.getDocument(org, id);
+      return { grossTotal: decToString(d.grossTotal), customer: { taxId: d.customer.taxId, name: d.customer.name } };
+    },
+  },
+});
+app.use("/api", posModule.router);
 
 const workspaceModule = createWorkspaceModule({
   context: {
@@ -1757,7 +1845,7 @@ app.use("/api", recipeCostingModule.router);
 app.use("/api", stockPlanningModule.router);
 
 // Payable entries module (hexagonal)
-const payableEntriesModule = createPayableEntriesModule();
+const payableEntriesModule = createPayableEntriesModule(invoicesModule.markInvoicePaid);
 app.use("/api", payableEntriesModule.router);
 
 // Payable recurrences module (hexagonal) — criado acima, antes das faturas
@@ -1776,8 +1864,19 @@ const bankStatementsModule = createBankStatementsModule(bankAccountsModule.accou
 }, {
   settle: invoicesModule.settleInvoiceFromBank,
   reopen: invoicesModule.reopenInvoiceFromBank,
-});
+}, bankAccountsModule.listBanks);
 app.use("/api", bankStatementsModule.router);
+
+// Loans module (hexagonal) — empréstimos: plano, prestações repartidas e recorrência «Prestação».
+const loansModule = createLoansModule({
+  listAccountMovements: bankStatementsModule.listAccountMovements,
+  createReconciliationRule: bankStatementsModule.createReconciliationRule,
+  createRecurrence: payableRecurrencesModule.createRecurrence,
+  setOccurrenceForecasts: payableRecurrencesModule.setOccurrenceForecasts,
+  listCostCenterCategories: financialBaseModule.listCostCenterCategories,
+  createCostCenterCategory: financialBaseModule.createCostCenterCategory,
+});
+app.use("/api", loansModule.router);
 
 // Cash flow module (hexagonal) — «Fluxo de caixa» do Mapa de rentabilidade: entradas vs saídas do
 // banco, e DRE pela conciliação bancária. Recebe portas de bank-statements, payable-entries,
@@ -1790,12 +1889,34 @@ const deliveryPlatformsModule = createDeliveryPlatformsModule({
   getRecipeCosting: recipeCostingModule.getRecipeCosting,
   getStockItemCosts: recipeCostingModule.getStockItemCosts,
 });
+// Análise de Vendas (hexagonal) — vendas por dia/hora/canal com cache de dias fechados. Antes do cash-flow:
+// o Mapa lê daí as vendas da AirMenu (só o que já está guardado).
+// AirMenu só a pedido (um mês de cada vez). Previsão do mês com o fornecedor de IA do Assistente.
+const salesAnalysisModule = createSalesAnalysisModule(vendusModule.getSummary, airMenuModule.getSummary, {
+  airMenuEnterpriseId: ENV.AIRMENU_SALES_SUMMARY_ENTERPRISE_ID,
+  forecast: {
+    provider: process.env.ASSISTANT_PROVIDER,
+    gemini: { apiKey: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || "gemini-2.5-flash" },
+    openai: { apiKey: ENV.OPENAI_API_KEY, model: process.env.ASSISTANT_MODEL || ENV.OPENAI_MODEL_TEXT },
+  },
+  // Busca diária do dia anterior da AirMenu (loja principal). SALES_ANALYSIS_AIRMENU_DAILY=false desliga.
+  dailyAirMenuSyncOrganizationId: process.env.SALES_ANALYSIS_AIRMENU_DAILY === "false" ? null : UNATTENDED_SCOPE.organizationId,
+});
+
 const cashFlowModule = createCashFlowModule({
   describeMovement: bankStatementsModule.describeMovement,
+  getStatementCoverage: bankStatementsModule.getStatementCoverage,
   getPayableSummary: payableEntriesModule.getPayableSummary,
   getInvoiceAlerts: invoicesModule.getInvoiceAlerts,
   vendusGetSummary: vendusModule.getSummary,
   deliveryMarginReport: deliveryPlatformsModule.getMarginReport,
+  salesAnalysisTotals: salesAnalysisModule.getStoredMonthTotals,
+  loanSplits: loansModule.loanSplits,
+  passThrough: {
+    classifyMovement: bankStatementsModule.classifyMovement,
+    listCostCenterCategories: financialBaseModule.listCostCenterCategories,
+    createCostCenterCategory: financialBaseModule.createCostCenterCategory,
+  },
 });
 app.use("/api", cashFlowModule.router);
 app.use("/api", deliveryPlatformsModule.router);
@@ -1816,6 +1937,9 @@ const salesSummaryModule = createSalesSummaryModule(
 );
 app.use("/api", salesSummaryModule.router);
 
+// Análise de Vendas: módulo instanciado antes do cash-flow (o Mapa lê daí as vendas da AirMenu).
+app.use("/api", salesAnalysisModule.router);
+
 // Sales Declaration (hexagonal) — Excel para o Mercado Bom Sucesso a partir dos SAF-T enviados
 const salesDeclarationModule = createSalesDeclarationModule();
 app.use("/api", salesDeclarationModule.router);
@@ -1830,6 +1954,14 @@ app.listen(ENV.PORT, () => {
   console.log(`Backend running on http://localhost:${ENV.PORT}`);
 });
 
+// Faturação certificada: comunica à AT (e-Fatura) o que falta, a cada 10 min — só com o certificado configurado.
+if (invoicingModule.atConfigured) {
+  void import("node-cron").then(({ default: cron }) => {
+    cron.schedule("*/10 * * * *", () => void invoicingModule.communicateAllPending(), { timezone: "Europe/Lisbon" });
+    console.log("[cron] faturação: comunicação à AT a cada 10 min");
+  });
+}
+
 // Faturas por email: novas tentativas dos anexos com falha passageira (e dos que ficaram a meio) a cada 10 min.
 if (invoiceEmailIntakeModule.configured) {
   void import("node-cron").then(({ default: cron }) => {
@@ -1837,6 +1969,13 @@ if (invoiceEmailIntakeModule.configured) {
     console.log("[cron] faturas-email: novas tentativas a cada 10 min");
   });
 }
+
+// Faturas carregadas (fila de documentos, fase 3): o que ficou por ler (falhas passageiras, leituras
+// interrompidas por um reinício) a cada 10 min, desfasado 5 min do email.
+void import("node-cron").then(({ default: cron }) => {
+  cron.schedule("5-59/10 * * * *", () => void invoicesModule.retryReceivedDocuments(), { timezone: "Europe/Lisbon" });
+  console.log("[cron] faturas-fila: novas tentativas a cada 10 min");
+});
 
 if (ENV.ENABLE_DAILY_CONSUMPTION_CRON) {
   void import("node-cron").then(({ default: cron }) => {

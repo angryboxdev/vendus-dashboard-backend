@@ -14,6 +14,13 @@ export class SupabaseDocumentStorageAdapter implements DocumentStoragePort {
     return objectStorage.getPublicUrl(BUCKET, actualPath, organizationId);
   }
 
+  async read(url: string, organizationId: OrganizationId): Promise<Buffer> {
+    const marker = `/object/public/${BUCKET}/`;
+    const idx = url.indexOf(marker);
+    if (idx === -1) throw new Error("O ficheiro da fatura não está no armazenamento das faturas.");
+    return objectStorage.download(BUCKET, decodeURIComponent(url.slice(idx + marker.length)), organizationId);
+  }
+
   async delete(url: string): Promise<void> {
     const marker = `/object/public/${BUCKET}/`;
     const idx = url.indexOf(marker);

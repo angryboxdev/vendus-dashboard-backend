@@ -60,4 +60,12 @@ describe("platformGross", () => {
     const back = g.grossCents - g.commissionNetCents - g.commissionVatCents - 8_000 - g.marketingVatCents;
     expect(Math.abs(back - 50_000)).toBeLessThanOrEqual(2);
   });
+
+  it("mercadoria oferecida e «já lançado» são do mês: não se herdam; meses antigos sem eles valem 0 / por lançar", () => {
+    const previous = { ...DEFAULT_DRE_PARAMETERS, offeredNetCents: { uber_eats: 9_000, glovo: 0, bolt_food: 0 }, deliveryExtrasConfirmed: true };
+    expect(resolveDreParameters(null, previous)).toMatchObject({ source: "inherited", offeredNetCents: { uber_eats: 0 }, deliveryExtrasConfirmed: false });
+    const { offeredNetCents: _o, deliveryExtrasConfirmed: _d, ...old } = DEFAULT_DRE_PARAMETERS;
+    expect(resolveDreParameters(old as typeof DEFAULT_DRE_PARAMETERS, null)).toMatchObject({ offeredNetCents: { uber_eats: 0, glovo: 0, bolt_food: 0 }, deliveryExtrasConfirmed: false });
+    expect(() => validateDreParameters({ ...DEFAULT_DRE_PARAMETERS, offeredNetCents: { uber_eats: -1, glovo: 0, bolt_food: 0 } })).toThrow("offeredNetCents.uber_eats");
+  });
 });

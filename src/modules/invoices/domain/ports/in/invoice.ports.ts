@@ -1,3 +1,8 @@
+import type { InvoiceReadingView, OriginChannel } from "../../services/invoice-origin.service.js";
+import type { HistoryEvent } from "../../services/invoice-history.service.js";
+import type { InvoiceSettings } from "../out/invoice-settings.port.js";
+import type { PaymentChannel } from "../../entities/invoice.js";
+import type { PaymentState } from "../../services/payment-state.service.js";
 import type { OrganizationId } from "../../../../../kernel/organization-id.js";
 import type { LineReadingMeta } from "../../entities/ai-extraction-result.js";
 import type {
@@ -46,6 +51,9 @@ export interface InvoiceLineDTO {
   deductibilityOverrideReason: string | null;
 }
 
+/** Estado de pagamento derivado (ADR-0047) com o rótulo a mostrar. */
+export type PaymentStateDTO = PaymentState & { label: string };
+
 export interface InvoiceDTO {
   id: string;
   supplierId: string | null;
@@ -82,6 +90,8 @@ export interface InvoiceDTO {
   requiresReview: boolean;
   /** true quando outra fatura activa (não cancelada) do mesmo fornecedor tem o mesmo número. Calculado em cada listagem — ver findDuplicateInvoiceIds. */
   isDuplicate: boolean;
+  /** true quando outra fatura activa do mesmo fornecedor tem a mesma data, total e tipo, mas outro número (ex.: número mal lido). Calculado em cada listagem — ver findPossibleDuplicateInvoiceIds. */
+  isPossibleDuplicate: boolean;
   costCenterGroupId: string | null;
   costCenterCategoryId: string | null;
   financialType: string | null;
@@ -100,6 +110,18 @@ export interface InvoiceDTO {
   intakeSource: "email" | null;
   /** Documento de pagamento com várias faturas fiscais (ex.: águas + resíduos) — as do mesmo documento partilham o id. */
   paymentGroupId: string | null;
+  /** Fase 1 (ADR-0047): soma dos pagamentos parciais registados à mão (cêntimos). */
+  manualPaidCents: number | null;
+  /** Fase 1 (ADR-0047): meio do pagamento à mão (null = inferido, dados antigos). */
+  paymentChannel: PaymentChannel | null;
+  /** Número de lançamento (sequencial por empresa, pela ordem de entrada na app). */
+  entryNumber: number | null;
+  /** Fase 2 (B4): como foi lida (QR da AT / modelo / IA / sem registo) e o IVA por taxa do QR. */
+  reading: InvoiceReadingView;
+  /** Fase 2 (B4): como entrou (email / fotografia / carregada / à mão) e quando. Quem: no histórico. */
+  origin: { channel: OriginChannel; at: string };
+  /** Estado de pagamento derivado (ADR-0047). Só na listagem, quando o razão está ligado. */
+  paymentState?: PaymentStateDTO;
   createdAt: string;
   updatedAt: string;
   /** Versão atual — enviar como `expectedVersion` ao editar/confirmar (409 `version_conflict` se mudou). */
@@ -182,6 +204,8 @@ export interface ImportReadingDTO {
 
 export interface InvoiceImportResultDTO {
   invoice: InvoiceDTO;
+  /** Entrou só pelo QR; as linhas leem-se depois, em segundo plano («linhas por ler», 2026-12-06). */
+  linesPending?: boolean;
   aiConfidence: number;
   validationIssues: string[];
   supplierMatch: SupplierMatchDTO | null;
@@ -370,6 +394,12 @@ export interface MarkInvoicePaidCommand {
   bankAccountId?: string | null;
   paymentMethod?: string | null;
   paymentNotes?: string | null;
+  /** Fase 1: valor pago agora (cêntimos). Ausente ou ≥ ao que falta = paga tudo (comportamento antigo). */
+  amountCents?: number;
+  /** Fase 1: meio — conta da empresa (espera pelo extrato) ou fora do banco. */
+  channel?: PaymentChannel;
+  /** Fase 2: quem registou (auditoria). */
+  actor?: string;
 }
 
 export interface SetLineDetailModeCommand {
@@ -429,6 +459,14 @@ export interface ImportInvoiceCommand {
   mimeType: string;
   /** Escolha explícita do utilizador antes do upload — tem prioridade sobre a deteção automática da IA. */
   documentType?: InvoiceDocumentType;
+  /**
+   * «O QR da AT manda» (fila e email, decisão de 2026-12-05): com QR válido de um fornecedor conhecido
+   * lê-se só pelo QR, sem IA (salvo se as linhas fizerem falta — fornecedor do Stock); um PDF sem QR é
+   * recusado (`MissingFiscalQrError`). Sem esta opção, o comportamento é o de sempre (import manual).
+   */
+  qrFirst?: boolean;
+  /** «É fatura — ler com IA»: passa por cima da recusa por falta de QR. */
+  allowAiWithoutQr?: boolean;
 }
 
 export interface NewSupplierCommand {
@@ -657,4 +695,19 @@ export interface ImportInvoiceForStockResultDTO {
 
 export interface ImportInvoiceForStockPort {
   execute(command: ImportInvoiceForStockCommand): Promise<ImportInvoiceForStockResultDTO>;
+}
+
+/** Fase 2 (B5): histórico da fatura. */
+export interface GetInvoiceHistoryPort {
+  execute(organizationId: OrganizationId, invoiceId: string): Promise<HistoryEvent[]>;
+}
+
+/** Fase 2 (B6): Configurações › Faturas. */
+export interface GetInvoiceSettingsPort {
+  execute(organizationId: OrganizationId): Promise<InvoiceSettings>;
+}
+
+export interface UpdateInvoiceSettingsPort {
+  /** Recusa (InvalidInvoiceSettingsError) valores que não sejam booleanos. */
+  execute(organizationId: OrganizationId, patch: { autoConfirmWithQr?: unknown; newScreenEnabled?: unknown }, actor: string): Promise<InvoiceSettings>;
 }

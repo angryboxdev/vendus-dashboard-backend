@@ -84,4 +84,40 @@ describe("ResolveStatementAccountUseCase (banco/conta nascem do primeiro extrato
     await accounts.save(organizationId, BankAccount.create({ bankId: bank.id, type: "credit_card", lastFourDigits: "8901", cardName: "Cartão" }));
     expect(await useCase.execute(command())).toMatchObject({ status: "created" });
   });
+
+  describe("extrato de cartão de crédito", () => {
+    const card = { lastFourDigits: "4321", holderName: "TITULAR FICTICIO", creditLimitCents: 150_000, billingCycleDay: 20 };
+    const cardCommand = (over: Partial<ResolveStatementAccountCommand> = {}) =>
+      command({ iban: null, bic: null, accountNumber: "1111111-222220-00-0", accountLabel: "CARTÃO SILVER EMPRESAS", creditCard: card, ...over });
+
+    it("cartão registado à mão (sem nº, só com os 4 últimos dígitos) → reconhecido", async () => {
+      const bank = Bank.create({ name: "Millennium", logoKey: "millennium_bcp", color: "#C5004F", country: "PT", statementFormat: "millennium_bcp_csv" });
+      await banks.save(organizationId, bank);
+      const c = BankAccount.create({ bankId: bank.id, type: "credit_card", nickname: "Cartão empresa", lastFourDigits: "4321" });
+      await accounts.save(organizationId, c);
+      expect(await useCase.execute(cardCommand())).toMatchObject({ status: "existing", accountId: c.id, accountName: "Cartão empresa" });
+    });
+
+    it("nunca vai parar a uma conta à ordem (nem com o mesmo nº), nem a outro cartão", async () => {
+      const bank = Bank.create({ name: "Millennium", logoKey: "millennium_bcp", color: "#C5004F", country: "PT", statementFormat: "millennium_bcp_csv" });
+      await banks.save(organizationId, bank);
+      await accounts.save(organizationId, BankAccount.create({ bankId: bank.id, type: "account", accountNumber: "1111111222220000" }));
+      await accounts.save(organizationId, BankAccount.create({ bankId: bank.id, type: "credit_card", lastFourDigits: "9999" }));
+      // Cartão com outro nº de conta-cartão: os 4 dígitos iguais não chegam.
+      await accounts.save(organizationId, BankAccount.create({ bankId: bank.id, type: "credit_card", accountNumber: "3333333-444440-00-0", lastFourDigits: "4321" }));
+      const r = await useCase.execute(cardCommand());
+      expect(r).toMatchObject({ status: "created", bankId: bank.id, accountName: "Cartão Silver Empresas" });
+      const created = (await accounts.findByBankId(organizationId, bank.id)).find((a) => a.id === r!.accountId);
+      expect(created).toMatchObject({
+        type: "credit_card",
+        accountNumber: "1111111-222220-00-0",
+        lastFourDigits: "4321",
+        cardName: "TITULAR FICTICIO",
+        creditLimitCents: 150_000,
+        billingCycleDay: 20,
+      });
+      // O extrato seguinte já encontra a conta-cartão criada, pelo nº.
+      expect(await useCase.execute(cardCommand())).toMatchObject({ status: "existing", accountId: r!.accountId });
+    });
+  });
 });
