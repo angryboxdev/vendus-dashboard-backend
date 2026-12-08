@@ -1,6 +1,6 @@
 # Fluxo de caixa V2 — operacional e real
 
-Status: implementado (F1–F3, por publicar)
+Status: em produção (backend #229 + #230, frontend #207 — 2026-12-08)
 Data: 2026-12-08
 
 ## Decisões do utilizador (2026-12-08)
