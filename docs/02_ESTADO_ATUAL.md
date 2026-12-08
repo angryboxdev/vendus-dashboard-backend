@@ -90,7 +90,7 @@ Atualizado: 2026-12-08 (**Fluxo de caixa V2** — «Operacional | Real», saldos
    - Backend `fix/invoice-import-exclude-own-company`: 1 commit local por publicar (nunca associar a própria empresa como fornecedor).
    - Backend `assistente-guardrails`: WIP local que não compila («não publicar»).
    - Frontend `preview/dashboard-premium-v2` (1 commit + alterações por commitar) e `preview/portal`; worktree `preview-login` com alterações por commitar no login.
-   - Ramo `rh` (backend e frontend): commits de outubro–novembro que foram publicados por outros PRs; confirmar e apagar.
+   - Ramo `rh` — **tem trabalho nunca publicado** (o resto já está em `main`). Backend: «9 interruptores para as opções avançadas das Configurações» (2026-11-03) e «avisar administradores e responsáveis diretos quando o colaborador envia um documento» (2026-10-24). Frontend: «Configurações simplificadas para restauração, com opções avançadas por interruptor», «Calendários e ausências» nas Configurações e o fix do painel lateral por trás do conteúdo (sino de Pedidos). Não apagar sem decidir: publicar ou abandonar.
 3. Candidatos de melhoria levantados em 2026-12-07 (por aprovar): buckets privados com URLs assinados (`invoice-documents`, `bank-statement-documents`); edição atómica de faturas «Por valores» e `Idempotency-Key` no frontend; IVA/Centros de Custo com faturas «Única»; sugestões de conciliação numa só consulta; entradas automáticas das contas a pagar recorrentes; extratos de outros bancos; ecrã «Fornecedores por corrigir» (NIF incompleto); projeto Supabase de desenvolvimento.
 4. A F4 da task v1.2 (abaixo) pode ter sido parcialmente coberta pelo calendário de pagamentos do `financeiro-v2` — confirmar com o utilizador antes de a retomar.
 
