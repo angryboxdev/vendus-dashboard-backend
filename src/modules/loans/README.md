@@ -1,7 +1,7 @@
 # Module: loans
 
-> Status: active (F1–F3: motor, API, repartição no fluxo de caixa/DRE; F4 página e F5 leitura do contrato por fazer)
-> Last updated: 2026-12-07
+> Status: active (F1–F4 em produção: motor, API, repartição no fluxo de caixa/DRE, página dentro das Recorrências — backend #227–#228, frontend #199–#200; F5 leitura do contrato por fazer)
+> Last updated: 2026-12-08
 
 ---
 
@@ -56,8 +56,8 @@ Calcula de forma determinística o plano de um empréstimo e a repartição de c
 ### Input (use cases)
 
 - `PreviewLoanUseCase` — plano + comparação com o extrato (prestações vencidas: batem / diferença / em falta) + crédito do desembolso. Não grava nada (3.º passo da gaveta).
-- `CreateLoanUseCase` — garante as categorias, cria ou adota a recorrência «Prestação» com o previsto dos próximos 3 meses, cria ou adota o movimento recorrente na conta, liga o desembolso e grava.
-- `ListLoansUseCase` / `GetLoanUseCase` — lista (dívida em falta, próxima prestação, termo, % pago, meses em atraso ou com diferença) e detalhe (plano com estado e repartição real de cada mês, cartões).
+- `CreateLoanUseCase` — garante as categorias, cria ou adota a recorrência «Prestação» (cria as ocorrências dos próximos 3 meses e atualiza o previsto de todas as que estão em aberto), cria ou adota o movimento recorrente na conta, liga o desembolso e grava.
+- `ListLoansUseCase` / `GetLoanUseCase` — lista (com o `recurrenceId`, para as Recorrências abrirem o empréstimo; dívida em falta, próxima prestação, termo, % pago, meses em atraso ou com diferença) e detalhe (plano com estado e repartição real de cada mês, cartões).
 - `UpdateLoanUseCase` — corrige condições ou regista uma nova TAN; o previsto dos meses em aberto acompanha.
 - `LoanSplitsService` (`LoanSplitsPort`, para o cash-flow) — repartição de um débito de prestação (recorrência + mês) em capital e encargos, e encargos da contratação num intervalo.
 
