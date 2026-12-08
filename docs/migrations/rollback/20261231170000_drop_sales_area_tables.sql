@@ -1,0 +1,14 @@
+-- Rollback de 20261231170000_drop_sales_area_tables.sql
+--
+-- Apagar tabelas não se desfaz com SQL simples, e os dados NÃO têm cópia: o
+-- utilizador decidiu apagar sem cópia (2026-12-08), porque só havia documentos de
+-- formação e dados de teste do POS. Para repor apenas a estrutura, reaplicar por
+-- esta ordem as migrações que a criaram (todas idempotentes):
+--   20261220100000_invoicing_certified_documents.sql,
+--   20261220110000_invoicing_access.sql (volta a dar `sales.invoicing` ao Admin),
+--   20261220120000_invoicing_at_communication.sql,
+--   20261221100000_pos_phase1.sql, 20261221110000_pos_phase2.sql.
+--
+-- O código da área «Vendas» também saiu (#194/#170): repor as tabelas não volta a
+-- ligar ecrãs; o código está no histórico do git.
+select 1;

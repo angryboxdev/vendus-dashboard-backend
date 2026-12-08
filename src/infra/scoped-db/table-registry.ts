@@ -306,21 +306,6 @@ export const TABLE_REGISTRY = {
   custom_request_forms: { organizationColumn: "org_id", locationBearing: false },
   custom_requests: { organizationColumn: "org_id", locationBearing: false },
   ops_tasks: { organizationColumn: "org_id", locationBearing: false },
-  // Faturação certificada AT (módulo invoicing): escrita só pelas RPC.
-  invoicing_series: { organizationColumn: "org_id", locationBearing: true },
-  invoicing_documents: { organizationColumn: "org_id", locationBearing: true },
-  invoicing_document_lines: { organizationColumn: "org_id", locationBearing: false },
-  invoicing_document_taxes: { organizationColumn: "org_id", locationBearing: false },
-  invoicing_events: { organizationColumn: "org_id", locationBearing: false },
-  // F6: registo das comunicações à AT (append-only) e credenciais WFA cifradas (só o backend lê).
-  invoicing_at_communications: { organizationColumn: "org_id", locationBearing: false },
-  invoicing_at_credentials: { organizationColumn: "org_id", locationBearing: false },
-  // POS do Mezza (fase 1): produtos da caixa, configuração e registo das vendas (append-only).
-  pos_products: { organizationColumn: "org_id", locationBearing: false },
-  pos_settings: { organizationColumn: "org_id", locationBearing: false },
-  pos_sales: { organizationColumn: "org_id", locationBearing: false },
-  pos_stock_moves: { organizationColumn: "org_id", locationBearing: false },
-  pos_employee_prefs: { organizationColumn: "org_id", locationBearing: false },
 } as const satisfies Record<string, TableRegistryEntry>;
 
 export type TableName = keyof typeof TABLE_REGISTRY;
