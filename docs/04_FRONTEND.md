@@ -20,8 +20,13 @@ Repositório separado: `C:\Users\Bruno Fontes\vendus-dashboard-frontend` (React 
 | Importação no Stock (legado) | `src/pages/stock/invoiceImport/` |
 | Compras por rever / contagens | `src/modules/stock-purchase-review/`, `src/modules/stock-count/` |
 | Lojas | `src/components/LocationSelect.tsx`, `src/modules/locations/adapters/in/use-locations.ts` |
+| Novo desenho do Financeiro (2026-12, `financeiro-v2`) | `src/modules/finance-v2/` — Faturas (`InvoicesPage`, `InvoiceSheetPage`, `ReviewPage`), «A pagar» (`PayablesPage`), calendário (`adapters/in/calendar/`), Recorrências (`RecurrencesPage`), Configurações (`Settings*Page`); interruptor por empresa `NewScreenOr` / `*ScreenGate` |
+| Fluxo de caixa V2 (Operacional \| Real) | `src/modules/cash-flow/adapters/in/CashFlowV2View.tsx`, `cash-flow-v2-cards.tsx`, `domain/services/cash-flow-flows.ts`; página `src/pages/dre/FluxoCaixaPage.tsx` (`?anterior=1` = ecrã anterior) |
+| Empréstimos | `src/modules/loans/` (aberto a partir das Recorrências, rota `/financial/recurrences` com `LoansProvider`) |
 
-## F2 — estado exato no frontend (ramo `financeiro`)
+## F2 — estado exato no frontend (ramo `financeiro`) — histórico (2026-10-18)
+> O ramo `financeiro` já está em `main`; esta secção fica como registo. Estado atual: `docs/02_ESTADO_ATUAL.md`.
+
 **Feito (compila; testes a passar; commit `59a5213`):**
 - Tipos e clientes HTTP: `supplier.ts`, `financial-base-api.port.ts`, `http-financial-base-api.adapter.ts`, `invoice.ts`, `invoices-api.port.ts`, `http-invoices-api.adapter.ts` (`getStockRoutingSuggestion`, `saveInvoiceDraft`, `replaceInvoiceAllocations`, `listInvoiceAllocations`, `getPayablesSummary`; tipos `FinancialModeName`, `AllocationPayload`, `PayablesSummaryDTO`, `SaveDraftResultDTO`, `StockRoutingSuggestion`).
 - `SupplierDrawer.tsx`: «Enviar para Stock» (4 políticas), modo financeiro preferido, destino habitual; `SupplierLocationRulesPanel.tsx` (exceções por loja, só com >1 loja ativa).

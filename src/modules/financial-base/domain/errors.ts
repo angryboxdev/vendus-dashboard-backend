@@ -62,6 +62,18 @@ export class InvalidSupplierDefaultsError extends Error {
   }
 }
 
+/** Um NIF = um fornecedor por organização (CONTEXT.md «Fornecedor»). */
+export class SupplierNifAlreadyExistsError extends Error {
+  constructor(
+    readonly nif: string,
+    readonly existingSupplierId: string,
+    readonly existingSupplierName: string,
+  ) {
+    super(`Já existe um fornecedor com o NIF ${nif}: «${existingSupplierName}»`);
+    this.name = "SupplierNifAlreadyExistsError";
+  }
+}
+
 export class SupplierNotFoundError extends Error {
   constructor(id: string) {
     super(`Fornecedor "${id}" não encontrado`);

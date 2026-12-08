@@ -1,6 +1,6 @@
 import { MovementNotFoundError } from "../../domain/errors.js";
-import { normalizeBankDescription } from "../../domain/utils/bank-description.js";
-import { MIN_CANDIDATE_CONFIDENCE, scoreCandidate } from "../../domain/services/candidate-scoring.service.js";
+import { isGenericDescriptionKey, normalizeBankDescription } from "../../domain/utils/bank-description.js";
+import { MIN_CANDIDATE_CONFIDENCE, rankCandidates, scoreCandidate } from "../../domain/services/candidate-scoring.service.js";
 import type { BankMovementRepositoryPort } from "../../domain/ports/out/bank-movement-repository.port.js";
 import type { InvoiceMatchReadPort } from "../../domain/ports/out/invoice-match-read.port.js";
 import type { PayableEntryMatchReadPort } from "../../domain/ports/out/payable-entry-match-read.port.js";
@@ -13,6 +13,9 @@ import type {
 } from "../../domain/ports/in/bank-statement.ports.js";
 
 const TOLERANCE_PCT = 0.02;
+/** Documentos que nunca são candidatos: anulados, rascunhos por rever, contas a pagar já pagas. */
+const DEAD_INVOICE_STATUSES = new Set(["cancelled", "draft_ai"]);
+const DEAD_PAYABLE_STATUSES = new Set(["cancelled", "paid"]);
 const TOLERANCE_MIN_CENTS = 100;
 
 function offsetDays(d: Date, days: number): string {
@@ -34,6 +37,9 @@ export class FindMovementCandidatesUseCase implements FindMovementCandidatesPort
     const { organizationId, movementId } = query;
     const movement = await this.movementRepo.findById(organizationId, movementId);
     if (!movement) throw new MovementNotFoundError(movementId);
+    // Faturas e contas a pagar são de compras: uma entrada de dinheiro (reembolso, venda, TPA) nunca as
+    // paga — sugeri-las só gerava falsos positivos.
+    if (movement.movementType === "credit") return [];
 
     const tolerance = Math.max(
       TOLERANCE_MIN_CENTS,
@@ -44,7 +50,7 @@ export class FindMovementCandidatesUseCase implements FindMovementCandidatesPort
 
     // Resolve hint once — single DB lookup for this movement
     const normalizedDesc = normalizeBankDescription(movement.description);
-    const hintSupplierId = normalizedDesc.length > 0
+    const hintSupplierId = normalizedDesc.length > 0 && !isGenericDescriptionKey(normalizedDesc)
       ? await this.hint.findSupplierByDescription(organizationId, normalizedDesc)
       : null;
 
@@ -122,19 +128,23 @@ export class FindMovementCandidatesUseCase implements FindMovementCandidatesPort
       // (previously stored but unchecked — task's grouped-settlement brief,
       // test #7).
       if (inv.currency !== movement.currency) continue;
+      if (DEAD_INVOICE_STATUSES.has(inv.status) || inv.documentType !== "invoice") continue;
 
       const openBalanceCents = inv.totalWithVat - (allocByEntity.get(inv.id) ?? 0);
       if (openBalanceCents <= 0) continue; // fully paid, skip
 
       const bestDate = inv.paidAt ?? inv.dueDate ?? inv.invoiceDate;
-      // Extra invoices (matched by open balance) are scored by their open balance;
-      // main candidates (matched by totalWithVat) are scored by their full total.
+      // Uma fatura já parcialmente paga pontua pelo que falta pagar (antes as do 1.º passo pontuavam
+      // pelo total: 60 € com 30 € pagos «batia» com um movimento de 60 €).
+      const partiallyPaid = extraInvoiceIds.has(inv.id) || openBalanceCents < inv.totalWithVat;
       const score = scoreCandidate({
-        candidateAmount: extraInvoiceIds.has(inv.id) ? openBalanceCents : inv.totalWithVat,
+        candidateAmount: partiallyPaid ? openBalanceCents : inv.totalWithVat,
         candidateOpenBalance: openBalanceCents,
         candidateDates: [inv.paidAt, inv.dueDate, inv.invoiceDate],
         candidateName: inv.supplierName,
         candidateSupplierId: inv.supplierId,
+        dueDate: inv.dueDate,
+        issueDate: inv.invoiceDate,
         movementAmount: movement.amount,
         movementDate: movement.bookingDate,
         movementDesc: movement.description,
@@ -157,16 +167,18 @@ export class FindMovementCandidatesUseCase implements FindMovementCandidatesPort
     for (const pe of payableCandidates) {
       // Skip payable entries that have an associated invoice already in the candidates list
       if (pe.invoiceId && invoiceCandidateIds.has(pe.invoiceId)) continue;
+      if (DEAD_PAYABLE_STATUSES.has(pe.status)) continue;
 
       const openBalanceCents = pe.amount - (allocByEntity.get(pe.id) ?? 0);
       if (openBalanceCents <= 0) continue; // fully paid, skip
 
       const score = scoreCandidate({
-        candidateAmount: pe.amount, // score by total
+        candidateAmount: openBalanceCents < pe.amount ? openBalanceCents : pe.amount,
         candidateOpenBalance: openBalanceCents,
         candidateDates: [pe.dueDate],
         candidateName: pe.supplierName,
         candidateSupplierId: pe.supplierId,
+        dueDate: pe.dueDate,
         movementAmount: movement.amount,
         movementDate: movement.bookingDate,
         movementDesc: movement.description,
@@ -186,6 +198,8 @@ export class FindMovementCandidatesUseCase implements FindMovementCandidatesPort
       }
     }
 
-    return results.sort((a, b) => b.confidence - a.confidence);
+    // Ordem fina (pontuação sem teto, data plausível, vence no dia, data mais próxima) e, com dois
+    // fortes que nada separa, nenhum fica «seguro» (< 90%) — o «Confirmar» de 1 clique não adivinha.
+    return rankCandidates(results);
   }
 }

@@ -1,10 +1,12 @@
 import { normalizeBankDescription } from "../../domain/utils/bank-description.js";
-import { AMOUNT_MATCH_TOLERANCE_CENTS, isStrongSuggestion, scoreCandidate, type CandidateScore } from "../../domain/services/candidate-scoring.service.js";
+import { AMOUNT_MATCH_TOLERANCE_CENTS, compareCandidates, isStrongSuggestion, scoreCandidate, type CandidateScore } from "../../domain/services/candidate-scoring.service.js";
 import type { OccurrenceMatchCandidate, OccurrenceMatchReadPort } from "../../domain/ports/out/occurrence-match-read.port.js";
 import type { BankMovement } from "../../domain/entities/bank-movement.js";
+import { findRefundOrigin } from "../../domain/services/refund-origin.service.js";
 import type { BankMovementRepositoryPort } from "../../domain/ports/out/bank-movement-repository.port.js";
 import type {
   FindMovementCandidatesPort,
+  MovementCandidate,
   GetMonthlySuggestionsPort,
   GetMonthlySuggestionsQuery,
   MonthlyEntityMatchSuggestion,
@@ -45,6 +47,12 @@ function monthRange(year: number, month: number): { from: Date; to: Date } {
  * movement (`saida_nao_justificada` isn't a resolved status) — there is
  * nothing useful to repeat.
  */
+/** Chave do índice: a mesma descrição no mesmo sentido (um reembolso não repete a classificação de uma compra). */
+function repeatKey(m: BankMovement): string | null {
+  const key = normalizeBankDescription(m.description);
+  return key ? `${m.movementType}:${key}` : null;
+}
+
 function buildRecurringJustificationIndex(history: BankMovement[]): Map<string, BankMovement> {
   const latestByDescription = new Map<string, BankMovement>();
   for (const m of history) {
@@ -55,7 +63,7 @@ function buildRecurringJustificationIndex(history: BankMovement[]): Map<string, 
       m.justificationType === "sem_justificativa" ||
       m.matchedEntityType !== null
     ) continue;
-    const key = normalizeBankDescription(m.description);
+    const key = repeatKey(m);
     if (!key) continue;
     const current = latestByDescription.get(key);
     if (!current || m.bookingDate.getTime() > current.bookingDate.getTime()) {
@@ -66,6 +74,18 @@ function buildRecurringJustificationIndex(history: BankMovement[]): Map<string, 
 }
 
 const DAY_MS = 86_400_000;
+
+/**
+ * Quando se espera o pagamento de uma ocorrência: o vencimento, ou um mês depois se a recorrência
+ * se paga no mês seguinte (`paymentPeriodOffset = -1`: salário de setembro pago em outubro). Sem
+ * isto, o pagamento de outubro ia para a ocorrência de outubro (vence no dia) em vez da de setembro.
+ */
+function expectedPaymentDate(o: OccurrenceMatchCandidate): string {
+  if (o.paymentPeriodOffset !== -1) return o.dueDate;
+  const [y, m, d] = o.dueDate.split("-").map(Number) as [number, number, number];
+  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m, Math.min(d, last))).toISOString().slice(0, 10);
+}
 
 /** A melhor ocorrência para um movimento: nome (beneficiário ou nome da recorrência) e valor previsto. */
 function bestOccurrence(
@@ -80,7 +100,8 @@ function bestOccurrence(
     const base = {
       candidateAmount: o.effectiveAmountCents,
       candidateOpenBalance: o.effectiveAmountCents,
-      candidateDates: [o.dueDate],
+      candidateDates: [expectedPaymentDate(o)],
+      dueDate: expectedPaymentDate(o),
       candidateSupplierId: o.supplierId,
       movementAmount: movement.amount,
       movementDate: movement.bookingDate,
@@ -90,9 +111,30 @@ function bestOccurrence(
     const byPayee = scoreCandidate({ ...base, candidateName: o.supplierName });
     const score = byPayee.nameMatched ? byPayee : scoreCandidate({ ...base, candidateName: o.recurrenceName });
     if (!isStrongSuggestion(score)) continue;
-    if (!best || score.confidence > best.score.confidence) best = { occurrence: o, score };
+    if (!best || compareCandidates(score, best.score) < 0) best = { occurrence: o, score };
   }
   return best;
+}
+
+/**
+ * Cada fatura/conta a um só movimento, pelos MELHORES pares primeiro (não pela ordem dos dias): com
+ * duas faturas NOS iguais e dois débitos, a do vencimento 19/07 vai para o débito de 19/07 mesmo
+ * que o débito de 20/06 apareça antes na lista. Um movimento cujo melhor par já foi tomado fica
+ * com o seguinte forte que sobrar.
+ */
+function assignEntities(movements: readonly BankMovement[], candidates: readonly MovementCandidate[][]): Map<string, MovementCandidate> {
+  const pairs = movements.flatMap((m, i) =>
+    candidates[i]!.filter(isStrongSuggestion).map((c) => ({ movementId: m.id, candidate: c })),
+  );
+  pairs.sort((a, b) => compareCandidates(a.candidate, b.candidate) || b.candidate.confidence - a.candidate.confidence);
+  const out = new Map<string, MovementCandidate>();
+  const taken = new Set<string>();
+  for (const p of pairs) {
+    if (out.has(p.movementId) || taken.has(p.candidate.entityId)) continue;
+    out.set(p.movementId, p.candidate);
+    taken.add(p.candidate.entityId);
+  }
+  return out;
 }
 
 export class GetMonthlySuggestionsUseCase implements GetMonthlySuggestionsPort {
@@ -140,14 +182,13 @@ export class GetMonthlySuggestionsUseCase implements GetMonthlySuggestionsPort {
     const entityMatches: MonthlyEntityMatchSuggestion[] = [];
     const occurrenceMatches: MonthlyOccurrenceMatchSuggestion[] = [];
     const repeatJustifications: RepeatJustificationSuggestion[] = [];
-    const claimedEntityIds = new Set<string>();
     const claimedOccurrenceIds = new Set<string>();
+    const assigned = assignEntities(pending, candidatesByMovement);
 
-    pending.forEach((movement, i) => {
-      // Só sugestões fortes: nome E valor a bater e confiança ≥ 90% (decisão do utilizador).
-      const best = candidatesByMovement[i]!.find((c) => isStrongSuggestion(c) && !claimedEntityIds.has(c.entityId));
+    pending.forEach((movement) => {
+      // Só sugestões fortes: nome E valor a bater e confiança ≥ 70% (decisão do utilizador).
+      const best = assigned.get(movement.id);
       if (best) {
-        claimedEntityIds.add(best.entityId);
         entityMatches.push({
           movementId: movement.id,
           entityType: best.entityType,
@@ -183,7 +224,7 @@ export class GetMonthlySuggestionsUseCase implements GetMonthlySuggestionsPort {
         return;
       }
 
-      const key = normalizeBankDescription(movement.description);
+      const key = repeatKey(movement);
       const source = key ? recurringIndex.get(key) : undefined;
       // Repetir uma classificação: mesma descrição (nome) e mesmo valor (± 1 €). Valores que variam
       // (taxas TPA…) ficam para os «movimentos recorrentes» (regras), que aceitam qualquer valor.
@@ -201,6 +242,29 @@ export class GetMonthlySuggestionsUseCase implements GetMonthlySuggestionsPort {
           riskLevel: source.riskLevel,
           vatRate: source.vatRate,
           vatIncluded: source.vatIncluded,
+          kind: "repeat",
+        });
+        return;
+      }
+
+      // Devolução/estorno por classificar: o gasto original e a sua categoria.
+      if (movement.reconciliationStatus === "devolucao_por_classificar") {
+        const origin = findRefundOrigin(movement, [...history, ...monthMovements]);
+        if (!origin) return;
+        repeatJustifications.push({
+          movementId: movement.id,
+          sourceMovementId: origin.id,
+          sourceDescription: origin.description,
+          sourceDate: origin.bookingDate.toISOString().slice(0, 10),
+          justificationType: "devolucao",
+          costCenterGroupId: origin.costCenterGroupId,
+          costCenterCategoryId: origin.costCenterCategoryId,
+          supplierId: origin.supplierId,
+          notes: null,
+          riskLevel: "low",
+          vatRate: origin.vatRate,
+          vatIncluded: origin.vatIncluded,
+          kind: "refund",
         });
       }
     });

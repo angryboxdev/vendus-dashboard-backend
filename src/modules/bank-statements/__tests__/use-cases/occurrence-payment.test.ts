@@ -168,4 +168,26 @@ describe("Sugestões: recorrências sem fatura (salários, rendas…)", () => {
       expect(s.occurrenceMatches).toHaveLength(0);
     }
   });
+
+  it("recorrência paga no mês seguinte: o pagamento de outubro vai para a ocorrência de setembro", async () => {
+    const { movementRepo, useCase } = build([
+      occurrence({ id: "occ-set", period: "2026-09", dueDate: "2026-09-05", paymentPeriodOffset: -1 }),
+      occurrence({ id: "occ-out", period: "2026-10", dueDate: "2026-10-05", paymentPeriodOffset: -1 }),
+    ]);
+    const m = salary(135_000, "2026-10-05");
+    await movementRepo.saveBulk(organizationId, [m]);
+    const s = await useCase.execute({ organizationId, bankAccountId: ACCOUNT, year: 2026, month: 10 });
+    expect(s.occurrenceMatches[0]?.occurrenceId).toBe("occ-set");
+  });
+
+  it("sem desvio (0): o pagamento vai para a ocorrência do próprio mês", async () => {
+    const { movementRepo, useCase } = build([
+      occurrence({ id: "occ-set", period: "2026-09", dueDate: "2026-09-05" }),
+      occurrence({ id: "occ-out", period: "2026-10", dueDate: "2026-10-05" }),
+    ]);
+    const m = salary(135_000, "2026-10-05");
+    await movementRepo.saveBulk(organizationId, [m]);
+    const s = await useCase.execute({ organizationId, bankAccountId: ACCOUNT, year: 2026, month: 10 });
+    expect(s.occurrenceMatches[0]?.occurrenceId).toBe("occ-out");
+  });
 });

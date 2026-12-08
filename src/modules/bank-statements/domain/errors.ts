@@ -122,3 +122,11 @@ export class InvalidClassificationError extends Error {
     this.name = "InvalidClassificationError";
   }
 }
+
+/** Extrato de cartão de crédito a importar para uma conta que não é um cartão (ou o contrário). */
+export class StatementAccountTypeMismatchError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StatementAccountTypeMismatchError";
+  }
+}

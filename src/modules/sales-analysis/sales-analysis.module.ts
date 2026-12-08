@@ -10,8 +10,9 @@ import { createForecastModel, type ForecastProviderConfig } from "./adapters/out
 import { AirMenuFetchCoordinator, DailyAirMenuSync, VendusFillCoordinator } from "./application/background-fills.js";
 import type { OrganizationId } from "../../kernel/organization-id.js";
 import {
-  FetchAirMenuMonthUseCase, GetSalesAnalysisUseCase, GetSalesForecastUseCase, TodayVendusCache,
+  FetchAirMenuMonthUseCase, GetSalesAnalysisUseCase, GetSalesForecastUseCase, GetStoredMonthTotalsUseCase, TodayVendusCache,
 } from "./application/use-cases/sales-analysis.use-cases.js";
+import type { GetStoredMonthTotalsPort } from "./domain/ports/in/sales-analysis.ports.js";
 import { SalesAnalysisController } from "./adapters/in/sales-analysis.controller.js";
 
 export interface SalesAnalysisModuleConfig {
@@ -31,7 +32,7 @@ export function createSalesAnalysisModule(
   vendusGetSummary: VendusGetSummaryPort,
   airMenuGetSummary: AirMenuGetSummaryPort,
   config: SalesAnalysisModuleConfig,
-): { router: Router } {
+): { router: Router; getStoredMonthTotals: GetStoredMonthTotalsPort } {
   const vendus = new VendusSalesSourceAdapter(vendusGetSummary);
   const airMenu = new AirMenuSalesSourceAdapter(airMenuGetSummary, config.airMenuEnterpriseId);
   const store = new SupabaseSalesBucketStoreAdapter(createScopedQuery);
@@ -53,5 +54,6 @@ export function createSalesAnalysisModule(
     new FetchAirMenuMonthUseCase(airMenuJobs, clock),
     new GetSalesForecastUseCase(store, vendusFill, model, clock),
   );
-  return { router: controller.router };
+  // Totais guardados por mês — o Mapa de rentabilidade (`cash-flow`) lê as vendas da AirMenu daqui.
+  return { router: controller.router, getStoredMonthTotals: new GetStoredMonthTotalsUseCase(store, clock) };
 }

@@ -23,6 +23,8 @@ export class SettleInvoiceFromBankUseCase implements SettleInvoiceFromBankPort {
     if (command.paidByThisReconciliation || invoice.status !== "paid") {
       await this.invoiceRepo.update(command.organizationId, invoice.markPaidByBank(paidAt, command.bankAccountId));
     }
+    // Nota de crédito: o reembolso fica registado, mas não paga contas a pagar nem ocorrências.
+    if (invoice.documentType === "credit_note") return;
     // Conta a pagar e ocorrência ligadas acompanham, como em «marcar como paga» (idempotente).
     await this.payableWrite.markPaidByInvoiceId(command.organizationId, invoice.id, paidAt);
     await this.occurrenceSync.markPaidByInvoiceId(command.organizationId, invoice.id, paidAt);

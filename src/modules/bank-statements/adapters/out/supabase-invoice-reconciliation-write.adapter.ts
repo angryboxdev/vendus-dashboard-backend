@@ -9,16 +9,12 @@ import type { InvoiceReconciliationWritePort } from "../../domain/ports/out/invo
 export class SupabaseInvoiceReconciliationWriteAdapter implements InvoiceReconciliationWritePort {
   constructor(private readonly scopedQuery: ScopedQueryFactory) {}
 
-  async markReconciled(organizationId: OrganizationId, invoiceId: string, movementDate: Date): Promise<void> {
-    // First: mark as paid if not already paid (preserves existing paid_at)
-    const paidAt = movementDate.toISOString().slice(0, 10);
-    await this.scopedQuery(organizationId)
-      .table("invoices")
-      .update({ status: "paid", paid_at: paidAt })
-      .eq("id", invoiceId)
-      .neq("status", "paid");
-
-    // Second: always update reconciliation_status
+  /**
+   * Só o estado de conciliação. O pagamento (estado «paga», data, marca do banco) é feito pelo módulo
+   * invoices através de `InvoicePaymentCascadeWrite` → `SettleInvoiceFromBank` (ADR-0047: um só caminho
+   * muda o estado de pagamento; esta tabela nunca é escrita para isso a partir daqui).
+   */
+  async markReconciled(organizationId: OrganizationId, invoiceId: string, _movementDate: Date): Promise<void> {
     const { error } = await this.scopedQuery(organizationId)
       .table("invoices")
       .update({ reconciliation_status: "reconciled" })

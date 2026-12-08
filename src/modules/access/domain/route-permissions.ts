@@ -62,9 +62,11 @@ export const ROUTE_RULES: RouteRule[] = [
   { pattern: /^\/api\/air-menu(\/|$)/, target: p("sales.air_menu") },
 
   // ── DRE ──────────────────────────────────────────────────────────────
-  { pattern: /^\/api\/reports\/dre\/(receita-bruta|kpis|fluxo-caixa|resultado|conferencia-vendas|parametros|vendas-restaurante)$/, target: p("dre.statement") },
+  { pattern: /^\/api\/reports\/dre\/(receita-bruta|kpis|fluxo-caixa|resultado|conferencia-vendas|parametros|plataformas-extras|vendas-restaurante)$/, target: p("dre.statement") },
   // «Para tratar» do fluxo de caixa: totais das contas a pagar e faturas por rever — só quem vê Contas a pagar.
   { pattern: /^\/api\/reports\/dre\/fluxo-caixa\/para-tratar$/, target: p("finance.payables") },
+  // Fluxo de caixa V2: descritivos dos movimentos por classificar e confirmar passagens = Bancos.
+  { pattern: /^\/api\/reports\/dre\/fluxo-caixa\/(por-classificar|passagens)$/, target: p("finance.banking") },
   // Pagamentos por trás de cada rubrica da DRE: mostra o descritivo dos movimentos — só quem vê Bancos.
   { pattern: /^\/api\/reports\/dre\/pagamentos$/, target: p("finance.banking", "READ") },
   // Extratos das plataformas de delivery: importar (POST) = MANAGE, listar = READ.
@@ -85,6 +87,8 @@ export const ROUTE_RULES: RouteRule[] = [
   { pattern: /^\/api\/payable-entries(\/|$)/, target: p("finance.payables") },
   { pattern: /^\/api\/payable-recurrences(\/|$)/, target: p("finance.recurrences") },
   { pattern: /^\/api\/bank-(accounts|statements)(\/|$)/, target: p("finance.banking") },
+  // Empréstimos: ligados às contas bancárias e às prestações debitadas — mesma permissão dos bancos.
+  { pattern: /^\/api\/loans(\/|$)/, target: p("finance.banking") },
   { pattern: /^\/api\/accounting(\/|$)/, target: p("finance.accounting") },
 
   // ── Stock ────────────────────────────────────────────────────────────
@@ -139,6 +143,8 @@ export const ROUTE_RULES: RouteRule[] = [
   { pattern: /^\/api\/novo-rh\/documents\/(overview|archive|pending)$/, target: p("hr.documents") },
   { pattern: /^\/api\/novo-rh\/payslips(\/|$)/, target: p("hr.payslip_import") },
   { pattern: /^\/api\/novo-rh\/people(\/|$)/, target: p("hr.employees") },
+  // Novo colaborador → «Importar documento» (só lê; POST = MANAGE, como criar a ficha).
+  { pattern: /^\/api\/novo-rh\/identity-documents\/read$/, target: p("hr.employees") },
   { pattern: /^\/api\/novo-rh\/org-chart$/, methods: GET, target: p("hr.employees") },
   { pattern: /^\/api\/novo-rh\/time\/(holiday-calendars|holidays)(\/|$)/, target: p("company.holidays") },
   { pattern: /^\/api\/novo-rh\/time\/vacation-calendars(\/|$)/, target: p("hr.leave") },

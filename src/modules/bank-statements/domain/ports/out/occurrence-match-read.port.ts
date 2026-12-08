@@ -25,6 +25,11 @@ export interface OccurrenceMatchCandidate {
   costCenterCategoryId: string | null;
   vatRate: number | null;
   vatIncluded: boolean | null;
+  /**
+   * A que mês se refere um pagamento (da recorrência): 0 = o próprio mês, -1 = o mês anterior (salário
+   * de setembro pago em outubro). Sem valor = 0.
+   */
+  paymentPeriodOffset?: 0 | -1;
 }
 
 export interface OccurrenceMatchReadPort {

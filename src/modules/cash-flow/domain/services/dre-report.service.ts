@@ -1,6 +1,7 @@
 import type { BankCredit, BankDebit, CostCenterCatalog, ExpenseSources, UnpaidInvoice } from "../entities/cash-flow.js";
 import type {
   DeliverySaft,
+  DeliverySalesAnalysis,
   DeliveryStatementResult,
   DreCardFees,
   DreEntry,
@@ -20,6 +21,7 @@ import type {
 import { DELIVERY_PLATFORMS, type DeliveryPlatformKey, type ResolvedDreParameters } from "../entities/dre-parameters.js";
 import { isExcluded } from "./cash-flow-report.service.js";
 import { categorizeDebit, type ExpenseShare } from "./expense-categorizer.service.js";
+import { isRefund, refundAsDebit } from "./refunds.js";
 import { platformGross } from "./platform-gross.service.js";
 
 /** Tipos financeiros que nunca têm IVA (salários e encargos, taxas bancárias, impostos). */
@@ -51,6 +53,11 @@ export interface BuildDreInput {
   deliveryStatements?: DeliveryStatementResult[];
   /** SAF-T do AirMenu do mês: venda das plataformas sem extrato (em vez do banco). */
   deliverySaft?: DeliverySaft | null;
+  /**
+   * Vendas das plataformas guardadas na Análise de Vendas: com dias guardados, mandam nas plataformas
+   * sem extrato (em vez do SAF-T e do banco). null/ausente = sem a ligação.
+   */
+  deliverySalesAnalysis?: DeliverySalesAnalysis | null;
 }
 
 /** Uma parte de uma saída já colocada no mês, com o valor sem IVA. */
@@ -175,6 +182,26 @@ function classify(input: BuildDreInput): { operating: NetShare[]; offOperation: 
         continue;
       }
       operating.push({ share, debit, competenceDate, ...toNet(share, isExempt(share), input.categoryNetRatios, input.parameters.expenseDefaultVatPct) });
+    }
+  }
+  // Devoluções/estornos: a mesma colocação, com o sinal trocado (abatem à categoria, sem IVA).
+  for (const credit of input.credits) {
+    if (!isRefund(credit) || isExcluded(credit)) continue;
+    const debit = refundAsDebit(credit);
+    for (const share of categorizeDebit(debit, sources, catalog)) {
+      if (share.amountCents <= 0 || debit.date < period.from || debit.date > monthEnd) continue;
+      if (share.groupId !== null && outOfDre.has(share.groupId)) continue;
+      const net = toNet(share, isExempt(share), input.categoryNetRatios, input.parameters.expenseDefaultVatPct);
+      operating.push({
+        share: { ...share, amountCents: -share.amountCents },
+        debit: { ...debit, amountCents: -debit.amountCents },
+        competenceDate: debit.date,
+        netCents: -net.netCents,
+        vatCents: -net.vatCents,
+        estimatedVatCents: -net.estimatedVatCents,
+        pendingVatCents: -net.pendingVatCents,
+        vatBasis: net.vatBasis,
+      });
     }
   }
   return { operating, offOperation };
@@ -390,7 +417,11 @@ function saftShares(saft: DeliverySaft | null, statements: DeliveryStatementResu
 
 /** Venda com IVA vinda do SAF-T: IVA pela taxa do SAF-T; comissão pela taxa dos parâmetros. */
 function saftGross(grossCents: number, vatRate: number, marketingNetCents: number, p: ResolvedDreParameters) {
-  const netCents = Math.round(grossCents / (1 + vatRate));
+  return invoicedGross(grossCents, Math.round(grossCents / (1 + vatRate)), marketingNetCents, p);
+}
+
+/** Venda faturada (com e sem IVA conhecidos): comissão pela taxa dos parâmetros sobre o faturado. */
+function invoicedGross(grossCents: number, netCents: number, marketingNetCents: number, p: ResolvedDreParameters) {
   const c = p.platformCommissionPct / 100;
   const commissionNetCents = Math.round(p.commissionOnGross ? c * grossCents : c * netCents);
   return {
@@ -411,12 +442,16 @@ function saftGross(grossCents: number, vatRate: number, marketingNetCents: numbe
  * Com o SAF-T do AirMenu do mês, as plataformas sem extrato vendem o que o SAF-T faturou menos o que os
  * clientes pagaram nas que têm extrato, repartido pelo recebido no banco (o banco fica incompleto enquanto
  * as liquidações do fim do mês não chegam). Comissão pela taxa dos parâmetros sobre essa venda.
+ * Com dias guardados na Análise de Vendas (2026-12-02), as plataformas sem extrato vendem o que lá está
+ * guardado (faturado da AirMenu, com e sem IVA) — o SAF-T e o banco deixam de contar para a venda.
+ * Sem extratos, a mercadoria oferecida lançada à mão soma-se à venda e sai como promoção.
  */
 function platforms(
   credits: BankCredit[],
   p: ResolvedDreParameters,
   statements: DeliveryStatementResult[] = [],
   saft: DeliverySaft | null = null,
+  analysis: DeliverySalesAnalysis | null = null,
 ): DrePlatformRevenue[] {
   const received = new Map<string, number>();
   for (const c of credits) {
@@ -424,8 +459,16 @@ function platforms(
     received.set(c.platform, (received.get(c.platform) ?? 0) + c.amountCents);
   }
   const fromStatements = new Map(statements.map((s) => [s.platform, s]));
-  const keys = new Set<string>([...received.keys(), ...DELIVERY_PLATFORMS.filter((k) => p.marketingNetCents[k] > 0), ...fromStatements.keys()]);
-  const saftSales = saftShares(saft, statements, received, p);
+  const offered = (k: string) => p.offeredNetCents?.[k as DeliveryPlatformKey] ?? 0;
+  const useAnalysis = analysis !== null && analysis.storedDays > 0;
+  const fromAnalysis = new Map(useAnalysis ? analysis.platforms.map((a) => [a.platform, a]) : []);
+  const keys = new Set<string>([
+    ...received.keys(),
+    ...DELIVERY_PLATFORMS.filter((k) => p.marketingNetCents[k] > 0 || offered(k) > 0),
+    ...fromStatements.keys(),
+    ...[...fromAnalysis.values()].filter((a) => a.grossCents !== 0).map((a) => a.platform),
+  ]);
+  const saftSales = useAnalysis ? new Map<string, number>() : saftShares(saft, statements, received, p);
   for (const k of saftSales.keys()) keys.add(k);
   return [...keys]
     .map((platform): DrePlatformRevenue => {
@@ -452,18 +495,36 @@ function platforms(
       }
       const marketingNetCents = p.marketingNetCents[platform as DeliveryPlatformKey] ?? 0;
       const fromSaft = saftSales.get(platform);
-      const g = fromSaft !== undefined ? saftGross(fromSaft, saft!.vatRate, marketingNetCents, p) : platformGross(receivedCents, marketingNetCents, p);
+      let source: DrePlatformRevenue["source"];
+      let g: ReturnType<typeof invoicedGross>;
+      if (useAnalysis) {
+        const a = fromAnalysis.get(platform);
+        const gross = a?.grossCents ?? 0;
+        // Sem líquido guardado (bloco antigo ou só NC), o IVA médio do delivery dos parâmetros.
+        const net = a && a.netCents !== 0 ? a.netCents : Math.round(gross / (1 + p.deliverySalesVatPct / 100));
+        source = "sales_analysis";
+        g = invoicedGross(gross, net, marketingNetCents, p);
+      } else if (fromSaft !== undefined) {
+        source = "saft";
+        g = saftGross(fromSaft, saft!.vatRate, marketingNetCents, p);
+      } else {
+        source = "bank";
+        g = platformGross(receivedCents, marketingNetCents, p);
+      }
+      // Mercadoria oferecida: o faturado já vem sem ela; soma-se à venda (preço de tabela) e sai como promoção.
+      const promotionsNetCents = offered(platform);
       const contributionCents = g.netCents - g.commissionNetCents - marketingNetCents;
       return {
         platform,
-        source: fromSaft !== undefined ? "saft" : "bank",
+        source,
         receivedCents,
         marketingNetCents,
         ...g,
-        promotionsNetCents: 0,
+        netCents: g.netCents + promotionsNetCents,
+        promotionsNetCents,
         otherFeesNetCents: 0,
         contributionCents,
-        contributionPct: pct(contributionCents, g.netCents),
+        contributionPct: pct(contributionCents, g.netCents + promotionsNetCents),
       };
     })
     .sort((a, b) => b.grossCents - a.grossCents);
@@ -477,7 +538,8 @@ function platforms(
  */
 export function buildDreReport(input: BuildDreInput): DreReport {
   const loaded = input.restaurantSalesLoaded ?? true;
-  const byPlatform = platforms(input.credits, input.parameters, input.deliveryStatements, input.deliverySaft ?? null);
+  const analysis = input.deliverySalesAnalysis ?? null;
+  const byPlatform = platforms(input.credits, input.parameters, input.deliveryStatements, input.deliverySaft ?? null, analysis);
   const sumP = (f: (p: DrePlatformRevenue) => number) => byPlatform.reduce((a, p) => a + f(p), 0);
   const platformsNetCents = sumP((p) => p.netCents);
   const revenue: DreRevenue = {
@@ -487,6 +549,7 @@ export function buildDreReport(input: BuildDreInput): DreReport {
     platformsNetCents,
     platformsReceivedCents: sumP((p) => p.receivedCents),
     byPlatform,
+    salesAnalysis: analysis ? { closedDays: analysis.closedDays, storedDays: analysis.storedDays } : null,
     totalNetCents: input.restaurant.netCents + platformsNetCents,
   };
   const platformCosts: DrePlatformCosts = {
@@ -506,6 +569,7 @@ export function buildDreReport(input: BuildDreInput): DreReport {
   const purchasesVat = exp.vatCents + sumP((p) => p.commissionVatCents + p.marketingVatCents);
   return {
     period: input.period,
+    coverage: null,
     restaurantSalesLoaded: loaded,
     parameters: input.parameters,
     revenue,

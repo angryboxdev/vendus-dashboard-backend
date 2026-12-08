@@ -191,6 +191,13 @@ O módulo `invoices` declara `PayableEntryWritePort` para criar/cancelar/marcar-
 **D4 — Recorrência é apenas metadado nesta fase.**
 O campo `recurrence` regista a intenção (mensal, trimestral, anual), mas a criação automática de entradas futuras está fora do âmbito. Fica preparado para quando for implementado.
 
+### D5 — Pagar a conta a pagar paga a fatura pelo módulo invoices (ADR-0047, 2026-12-01)
+
+`InvoiceReadPort.markPaid` é implementado por `InvoicesInvoiceGatewayAdapter`, que chama a porta
+`MarkInvoicePaidPort` do módulo invoices (versão, auditoria, «a confirmar no banco», ocorrência ligada).
+O `SupabaseInvoiceReadAdapter` passou a ser só de leitura. Fatura anulada ou já paga → nada a fazer.
+A composition root recebe `markInvoicePaid` (`createPayableEntriesModule(invoicesModule.markInvoicePaid)`).
+
 ## Como testar
 
 - Domínio/use cases: `npx jest --testPathPattern="payable-entries"` (rápido, sem banco).

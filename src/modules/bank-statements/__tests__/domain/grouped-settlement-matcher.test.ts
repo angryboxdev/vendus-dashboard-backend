@@ -275,4 +275,27 @@ describe("GroupedSettlementMatcherService", () => {
     expect(result.combinations).toEqual([]);
     expect(elapsedMs).toBeLessThan(5_000);
   });
+
+  it("ranks ALL exact combinations before keeping the top N (the best is never cut by search order)", () => {
+    // 12 documentos de 100 → muitas combinações de 3 (220 no total). A melhor (as três mais antigas)
+    // não é das primeiras pela ordem das máscaras.
+    const pool: SettlementCandidate[] = Array.from({ length: 12 }, (_, i) =>
+      doc({ entityId: `d${i}`, openBalanceCents: 100, invoiceDate: `2026-05-${String(20 - i).padStart(2, "0")}`, dueDate: null }),
+    );
+    const result = matcher.findExactCombinations({ candidates: pool, targetAbsCents: 300, movementDate: "2026-06-15", maxCombinations: 5 });
+    expect(result.combinations).toHaveLength(5);
+    // Nível 3: o documento mais antigo (d11, 09-05) tem de estar na primeira.
+    expect(result.combinations[0]!.candidates.map((c) => c.entityId)).toContain("d11");
+  });
+
+  it("a bigger combination does not win just because it has more documents before the movement", () => {
+    const pool: SettlementCandidate[] = [
+      doc({ entityId: "one", openBalanceCents: 1_000, invoiceDate: "2026-06-01", dueDate: "2026-06-01" }),
+      doc({ entityId: "a", openBalanceCents: 500, invoiceDate: "2026-06-02", dueDate: "2026-06-02" }),
+      doc({ entityId: "b", openBalanceCents: 500, invoiceDate: "2026-06-03", dueDate: "2026-06-03" }),
+    ];
+    const r = matcher.findExactCombinations({ candidates: pool, targetAbsCents: 1_000, movementDate: "2026-06-15" });
+    // Nenhum documento depois do movimento em nenhuma → decide o mais antigo («one», 01-06).
+    expect(r.combinations[0]!.candidates.map((c) => c.entityId)).toEqual(["one"]);
+  });
 });

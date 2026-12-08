@@ -204,11 +204,40 @@ export class SupabaseBankMovementRepository implements BankMovementRepositoryPor
     return rows.map(toEntity);
   }
 
+  async findDebitsWithoutDocument(organizationId: OrganizationId, from: Date, to: Date): Promise<BankMovement[]> {
+    const rows: Record<string, unknown>[] = [];
+    for (let offset = 0; ; offset += PAGE_SIZE) {
+      const { data, error } = await this.scopedQuery(organizationId)
+        .table("bank_movements")
+        .select("*")
+        .eq("movement_type", "debit")
+        .is("matched_entity_type", null)
+        .gte("booking_date", from.toISOString().slice(0, 10))
+        .lte("booking_date", to.toISOString().slice(0, 10))
+        .order("booking_date", { ascending: true })
+        .order("id", { ascending: true })
+        .range(offset, offset + PAGE_SIZE - 1);
+      if (error) throw new Error(error.message);
+      const page = (data ?? []) as unknown as Record<string, unknown>[];
+      rows.push(...page);
+      if (page.length < PAGE_SIZE) break;
+    }
+    return rows.map(toEntity);
+  }
+
   async detachRule(organizationId: OrganizationId, ruleId: string): Promise<void> {
     const { error } = await this.scopedQuery(organizationId)
       .table("bank_movements")
       .update({ classified_by_rule_id: null })
       .eq("classified_by_rule_id", ruleId);
+    if (error) throw new Error(error.message);
+  }
+
+  async assignAccountByStatement(organizationId: OrganizationId, statementImportId: string, bankAccountId: string): Promise<void> {
+    const { error } = await this.scopedQuery(organizationId)
+      .table("bank_movements")
+      .update({ bank_account_id: bankAccountId, updated_at: new Date().toISOString() })
+      .eq("statement_import_id", statementImportId);
     if (error) throw new Error(error.message);
   }
 

@@ -7,6 +7,7 @@ import type {
 } from "../../domain/ports/in/supplier.ports.js";
 import { toSupplierDTO } from "./shared.js";
 import { assertSupplierDefaults } from "./shared-supplier-defaults.js";
+import { assertSupplierNifAvailable } from "./shared-supplier-nif.js";
 import type { CostCenterCategoryRepositoryPort } from "../../domain/ports/out/cost-center-category-repository.port.js";
 import type { LocationReadPort } from "../../domain/ports/out/location-read.port.js";
 
@@ -40,6 +41,8 @@ export class CreateSupplierUseCase implements CreateSupplierPort {
       costCenterCategoryId: supplier.defaultCostCenterCategoryId,
       locationId: supplier.defaultLocationId,
     });
+
+    await assertSupplierNifAvailable(this.repository, command.organizationId, supplier.nif);
 
     await this.repository.save(command.organizationId, supplier);
     return toSupplierDTO(supplier);

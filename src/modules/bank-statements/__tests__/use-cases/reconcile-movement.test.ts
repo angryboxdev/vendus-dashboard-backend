@@ -320,11 +320,21 @@ describe("ReconcileMovementUseCase", () => {
     expect(hint.savedCalls).toHaveLength(0);
   });
 
-  it("does not save hint when supplierId is absent", async () => {
+  it("learns the supplier stored on the invoice, not the one sent by the client", async () => {
     invoiceRead.setcandidates(organizationId, [makeInvoice("inv-1", 70_000)]);
 
     await useCase.execute({ organizationId, movementId: movement.id,
-      entityLinks: [{ entityType: "invoice", entityId: "inv-1", allocatedAmountCents: 70_000 }],
+      entityLinks: [{ entityType: "invoice", entityId: "inv-1", allocatedAmountCents: 70_000, supplierId: "sup-other" }],
+    });
+
+    expect(hint.savedCalls).toEqual([{ normalizedDesc: "galp energia", supplierId: "sup-galp" }]);
+  });
+
+  it("does not save hint when the invoice has no supplier", async () => {
+    invoiceRead.setcandidates(organizationId, [{ ...makeInvoice("inv-1", 70_000), supplierId: null }]);
+
+    await useCase.execute({ organizationId, movementId: movement.id,
+      entityLinks: [{ entityType: "invoice", entityId: "inv-1", allocatedAmountCents: 70_000, supplierId: "sup-galp" }],
     });
 
     expect(hint.savedCalls).toHaveLength(0);

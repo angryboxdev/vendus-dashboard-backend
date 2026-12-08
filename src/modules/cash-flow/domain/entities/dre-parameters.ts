@@ -22,8 +22,17 @@ export interface DreParameters {
   cardFeePct: number;
   /** IVA teórico dos gastos classificados sem fatura nem histórico (ex.: serviços 23%). */
   expenseDefaultVatPct: number;
-  /** Marketing das plataformas no mês, sem IVA (lançado à mão). */
+  /** Marketing (ads) das plataformas no mês, sem IVA (lançado à mão). */
   marketingNetCents: Record<DeliveryPlatformKey, number>;
+  /**
+   * Mercadoria oferecida nas promoções das plataformas no mês (ex.: pizza doce grátis na compra de uma
+   * salgada), a preço de venda sem IVA, lançada à mão. O faturado já vem sem ela e o custo dos
+   * ingredientes já está nas compras: soma-se à venda (preço de tabela) e sai como promoção — mostra o
+   * que se deu sem mexer no resultado. Só conta nas plataformas sem extratos. Não se herda.
+   */
+  offeredNetCents: Record<DeliveryPlatformKey, number>;
+  /** Ads e mercadoria oferecida do mês já lançados (mesmo que a zero). Não se herda. */
+  deliveryExtrasConfirmed: boolean;
   /**
    * Despesa de empréstimos do mês (DE do «Controle geral»), lançada à mão: prestações de empréstimos fora
    * da operação que não passam pelo banco. Não entra na DRE.
@@ -55,6 +64,8 @@ export const DEFAULT_DRE_PARAMETERS: DreParameters = {
   cardFeePct: 0,
   expenseDefaultVatPct: 23,
   marketingNetCents: { uber_eats: 0, glovo: 0, bolt_food: 0 },
+  offeredNetCents: { uber_eats: 0, glovo: 0, bolt_food: 0 },
+  deliveryExtrasConfirmed: false,
   loanExpenseCents: 0,
   rentThresholdCents: 0,
   rentVariablePct: 0,

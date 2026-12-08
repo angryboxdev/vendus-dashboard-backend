@@ -34,16 +34,18 @@ export interface NormalizedMovement {
   platform?: DeliveryPlatform;
   /** Venda do restaurante (TPA ou depósito) — para conferir com o Vendus. */
   restaurantSale?: RestaurantSaleChannel;
+  /** Venda online do site próprio (Stripe) — já está no Vendus; no fluxo de caixa, «Vendas online (site)». */
+  onlineSale?: true;
 }
 
 const UTILITIES = /\b(EDP|GALP|ENDESA|IBERDROLA|GOLD ?ENERGY|GOLDENERGY|AGUAS|ÁGUAS|EPAL|INDAQUA|SMAS|NOS|MEO|VODAFONE|NOWO|DIGI)\b/i;
 const INSURANCE = /\b(GENERALI|FIDELIDADE|ALLIANZ|AGEAS|TRANQUILIDADE|OCIDENTAL|ZURICH|MAPFRE|LIBERTY|LUSITANIA|CA SEGUROS|SEGUROS?)\b/i;
 const STATE = /\b(PAG\.?\s?DUC|PAG\.?\s?IGCP|AUTORIDADE TRIBUTARIA|SEG(URANCA)? SOCIAL|TAXA SOCIAL UNICA|INSTITUTO (DE )?GESTAO|INSTITUTO (DOS )?REGISTOS|IGFSS|FINANCAS|PORTAL DAS FINANCAS)\b/i;
 /** Entradas de vendas por contraparte (nomes decididos pelo utilizador, 2026-10-27). */
-const SALES_PLATFORMS: [RegExp, string, DeliveryPlatform | null, RestaurantSaleChannel?][] = [
+const SALES_PLATFORMS: [RegExp, string, DeliveryPlatform | null, (RestaurantSaleChannel | "online")?][] = [
   [/UBER\s+PAYMENTS|STICHTING CUSTODIAN UBER/i, "Venda plataforma Uber", "uber_eats"],
   [/\bBOLT OPERATIONS\b/i, "Venda plataforma Bolt", "bolt_food"],
-  [/^STRIPE\b/i, "Recebimento Stripe", null],
+  [/^STRIPE\b/i, "Recebimento Stripe", null, "online"], // vendas do site próprio (decisão do utilizador, 2026-12-08)
   [/\bGLOVO(APP)?\b/i, "Venda plataforma Glovo", "glovo"],
   [/\bUNICRE\b/i, "Venda restaurante cartão (Unicre)", null, "card"],
 ];
@@ -93,13 +95,16 @@ function byRules(description: string, type: MovementType): NormalizedMovement {
     if (tpa || /^CREDITO TPA\b/.test(up)) {
       return { normalizedDescription: tpa ? `Venda restaurante cartão (terminal ${tpa[1]})` : "Venda restaurante cartão", kind: "sales", restaurantSale: "card" };
     }
-    for (const [re, name, platform, restaurantSale] of SALES_PLATFORMS) {
-      if (re.test(d)) return { normalizedDescription: name, kind: "sales", ...(platform ? { platform } : {}), ...(restaurantSale ? { restaurantSale } : {}) };
+    for (const [re, name, platform, channel] of SALES_PLATFORMS) {
+      if (re.test(d)) return { normalizedDescription: name, kind: "sales", ...(platform ? { platform } : {}), ...(channel === "online" ? { onlineSale: true as const } : channel ? { restaurantSale: channel } : {}) };
     }
     // Todos os depósitos contam como venda do restaurante em dinheiro (decisão do utilizador, 2026-10-27)
     if (/^DEP(OSITO)?\b/.test(up)) {
       return { normalizedDescription: /\bNUM/.test(up) ? "Venda restaurante dinheiro (depósito em numerário)" : "Venda restaurante dinheiro (depósito)", kind: "deposit", restaurantSale: "cash" };
     }
+    // Extrato do cartão de crédito: a dívida do mês passa para a conta-empresa (pagamento centralizado,
+    // debitado na conta à ordem como «BUS PAGAMENTO CARTAO») — contrapartida interna, não é receita.
+    if (/^TRANSF\.?\s*P\/\s*CONTA\s+EMPR\b/.test(up)) return { normalizedDescription: "Pagamento do cartão de crédito (dívida do mês)", kind: "internal_transfer" };
     if (/^TRF\.?\s*(DE|P\/O)\b/.test(up)) return { normalizedDescription: `Transferência de ${titleCase(counterpart(d.replace(/^TRF\.?\s*(DE|P\/O)\s*/i, "")))}`, kind: "transfer_in" };
     return { normalizedDescription: titleCase(counterpart(d)), kind: "to_review" };
   }

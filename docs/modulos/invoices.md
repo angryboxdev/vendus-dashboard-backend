@@ -1,26 +1,29 @@
 # Módulo: invoices
 
-**Área:** Financeiro · **Estado (README):** ativo (2026-09-30 (fix: crash ao mudar "Impacto no stock"/descartar) · **Código:** 90 ficheiros, 32 ficheiros de teste
+**Área:** Financeiro · **Estado (README):** ativo · **Resumo atualizado:** 2026-12-07 · **Código:** 90 ficheiros, 32 ficheiros de teste
 
 ## Objetivo
 Todos os meses chegam dezenas de faturas à Angrybox — da Makro, da EDP, da NOS, de plataformas de marketing, de fornecedores de embalagens. Sem um sistema, essas faturas ficam em papel, em email ou numa pasta de computador, e o manager não sabe ao certo o que deve, quando vence, nem quanto gastou por área.
 
 ## Estado atual
-Implementado. F1 (task Financeiro/Stock v1.2) em produção desde 2026-10-14 (PR #79). F2 backend concluído no ramo `financeiro` (não integrado em `main`).
+Implementado e em produção (F1–F3 da task v1.2; **redesenho `financeiro-v2`**, backend #201–#225, 2026-12-04 a 2026-12-07). Os marcadores `[ramo financeiro]` abaixo são históricos: esse trabalho já está em `main`.
 
-**Funcionalidades relevantes** (`[ramo financeiro]` = commits locais/ramo não integrado em `main`):
+**Redesenho `financeiro-v2` (2026-12-04 → 12-07, em produção):**
+- Estado de pagamento derivado (ADR-0047: o extrato bancário é a prova do pagamento) e pagamento à mão parcial com meio.
+- Novo ecrã de Faturas por **piloto por empresa** (fases 1–4): origem e leitura, histórico com data de corte, Configurações › Faturas, fila de documentos recebidos (vários ficheiros, fotografia, novas tentativas; 3 leituras em paralelo, limite por leitura, cadeado com validade). Ligar/desligar: `npm run invoices:new-screen` (por `ORG_ID`).
+- «O QR da AT manda»: com QR lê-se sem IA; sem QR recusa, com «É fatura — ler com IA». «Ler linhas» tenta primeiro o modelo do fornecedor (Makro e outros); linhas lidas em segundo plano pelo histórico do fornecedor, pela ordem do documento; categorias sugeridas às linhas sem categoria (no conflito prevalece a classificação mais recente).
+- Número de lançamento sequencial por empresa (contador que nunca reutiliza números).
+- Desempenho: leitura de 2,4 s para 0,5 s (processo de PDF «quente»); relatório `npm run invoices:read-timings`.
+- Aviso de possível fatura duplicada (mesmo fornecedor, data e total; #188, 2026-11-16).
+- Migrações: `20261227100000`→`20261231140000` (todas com rollback).
+
+**Funcionalidades anteriores:**
 - Importação por IA (PDF/imagem) com revisão; reimportação do mesmo ficheiro (SHA-256) ou da mesma identidade fiscal devolve o documento existente (F1).
 - Motor único de valores no servidor ao criar/confirmar: decimal exato, descontos %/€ por linha e global, rodapé sem duplicar, IVA por taxa, «Diferença para a fatura»; finaliza só a 0,00 € (422 `amounts_not_reconciled`); ajuste de arredondamento ≤ 1 cêntimo/taxa com motivo (F1).
 - Identidade fiscal partilhada com o Stock via `fiscal-documents` (409 com `code`); uma obrigação ativa por fatura; conta a pagar acompanha total/vencimento (409 `payable_settled` se já paga) (F1).
 - Versão com bloqueio otimista (409 `version_conflict`), auditoria (`invoice_audit_logs`) e `Idempotency-Key` opcional em criar/importar/confirmar (F1).
-- [ramo financeiro] «Enviar para Stock»: sugestão (exceção da loja → fornecedor → categoria) e validação em criar/confirmar (422 `stock_decision_required`/`stock_reason_required`).
-- [ramo financeiro] Modos «Única | Por artigo | Por valores» (`line_detail_mode` simple|detailed|by_values) + `invoice_allocations`; linhas reais guardadas em todos os modos; «Guardar rascunho» (`POST /invoices/:id/draft`); `PUT /invoices/:id/allocations`; detalhe devolve `storedAmounts`.
-- [ramo financeiro] `GET /invoices/payables-summary` — Total a pagar | Em atraso sobre o saldo aberto do razão.
-- [produção 2026-10-24] Leitor inteligente: QR fiscal + layout Makro antes da IA no import, categoria sugerida por linha, documentos de cobrança AT/SS (`domain/services/reading/`, `domain/services/classification/`). Ver `.scratch/leitor-faturas/spec.md`.
-- [produção 2026-10-27, #149] Faturas de eletricidade (taxa de IVA na linha) lidas linha a linha sem IA (`RateLinesLayout`) e classificadas em Energia (regra de serviço). Ver README «Linhas com a taxa de IVA».
-- [produção 2026-10-25] Lote em segundo plano (E4, `keepDraftLines`), orçamento diário de IA por organização (`ai_usage_daily`, migração `20261112160000`, `AI_DAILY_LIMIT_PER_ORG`), ligar documento de cobrança a registo existente (`POST /invoices/:id/link-obligation`), etiqueta «Obrigação» na lista.
-- [produção 2026-10-25] Importar no Stock (F3c): `POST /invoices/import-for-stock`, `invoices.import_origin`; linhas já em Compras por rever ficam protegidas ao confirmar/guardar (`shared-stock-locked-lines.ts`).
-- [produção 2026-10-25] Rascunho de obrigação AT/SS (E3b-2): `POST /invoices/obligations`, `invoices.document_kind` + referência/entidade MB/período (migração `20261109100000`); sem IVA, linhas nem Stock; conta a pagar ao confirmar.
+- «Enviar para Stock», modos «Única | Por artigo | Por valores» + `invoice_allocations`, «Guardar rascunho», `GET /invoices/payables-summary` (F2).
+- Leitor inteligente (QR fiscal, layout Makro, faturas de eletricidade linha a linha), lote em segundo plano, orçamento diário de IA, obrigações AT/SS, importar no Stock (F3c) — ver README do módulo.
 
 ## Arquitetura
 - Código: `src/modules/invoices/` (domain, application, adapters); composição: `invoices.module.ts`; documentação detalhada: `src/modules/invoices/README.md`.
@@ -43,8 +46,7 @@ Importa portas/tipos de: [financial-base](financial-base.md), [fiscal-documents]
 - Frontend ainda não envia `Idempotency-Key`.
 
 ## Próximos trabalhos
-- 2026-10-26 (ramo `financeiro-faturas-recorrencias`): QR em vetor/várias páginas/vários QR; linhas da IA conferidas com o QR; fornecedor com NIF ≠ QR recusado; documento de pagamento → uma fatura por QR (`payment_group_id`, migração `20261130110000`); associação automática à recorrência ao lançar (ADR-0041).
-- Concluir F2 no frontend e integrar (ver docs/02_ESTADO_ATUAL.md).
-- Correr o backfill da identidade fiscal em produção (dry-run primeiro).
+- Candidatos (2026-12-07, por aprovar): edição atómica «Por valores» (`allocations` no `PATCH /invoices/:id`) e `Idempotency-Key` no frontend; bucket `invoice-documents` privado com URLs assinados; paginação de `GET /invoices/lines`; remover `cost_center_id` legado.
+- README do módulo com notas desatualizadas (ex.: importação por email já existe em `invoice-email-intake`).
 
 Guia de migração F1: `docs/migrations/financeiro-f1.md`. Task completa: `.scratch/financeiro-stock-v1-2/task-mestre-v1.2.md`.

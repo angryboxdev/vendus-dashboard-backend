@@ -1,3 +1,4 @@
+import { SupplierNifAlreadyExistsError } from "../../domain/errors.js";
 import { FakeCostCenterCategoryRepository } from "../fakes/fake-cost-center-category-repository.js";
 import { FakeLocationRead } from "../fakes/fake-location-read.js";
 import { mintOrganizationId } from "../../../../kernel/organization-id.js";
@@ -39,5 +40,22 @@ describe("CreateSupplierUseCase", () => {
     expect(result.email).toBe("encomendas@makro.pt");
     expect(result.paymentTermsDays).toBe(30);
     expect(result.iban).toBeNull();
+  });
+
+  it("guarda o NIF normalizado (sem espaços, pontos nem hífens)", async () => {
+    const result = await useCase.execute({ organizationId: ORG_ID, name: "Makro", nif: " 500.123-456 " });
+    expect(result.nif).toBe("500123456");
+  });
+
+  it("um NIF = um fornecedor: recusa um segundo fornecedor com o mesmo NIF", async () => {
+    const first = await useCase.execute({ organizationId: ORG_ID, name: "Makro", nif: "500123456" });
+    const err = await useCase.execute({ organizationId: ORG_ID, name: "Makro Portugal", nif: "500 123 456" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SupplierNifAlreadyExistsError);
+    expect((err as SupplierNifAlreadyExistsError).existingSupplierId).toBe(first.id);
+  });
+
+  it("fornecedores sem NIF não colidem entre si", async () => {
+    await useCase.execute({ organizationId: ORG_ID, name: "Feira", nif: null });
+    await expect(useCase.execute({ organizationId: ORG_ID, name: "Mercado", nif: "" })).resolves.toBeDefined();
   });
 });

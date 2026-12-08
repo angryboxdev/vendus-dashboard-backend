@@ -254,11 +254,21 @@ export class CsvStatementParser {
     try {
       bookingDate = this.parseDate(dateStr);
     } catch {
+      // Parece uma data mas é impossível (31-02-2026): erro, nunca descartar o movimento em silêncio.
+      // Texto que não é data (rodapés «Saldo final», «Total») continua a ser ignorado.
+      if (/^\d{1,4}[-\/.]\d{1,2}[-\/.]\d{1,4}$/.test(dateStr)) {
+        throw new ParseError(`Data inválida no extrato: «${dateStr}» (${descStr}). Corrija o ficheiro e importe de novo.`);
+      }
       return null;
     }
 
     const valueDateStr = get("valueDate");
-    const valueDate = valueDateStr ? this.parseDate(valueDateStr) : bookingDate;
+    let valueDate = bookingDate;
+    try {
+      if (valueDateStr) valueDate = this.parseDate(valueDateStr);
+    } catch {
+      valueDate = bookingDate; // data-valor ilegível: fica a do movimento
+    }
 
     // balanceAfter is optional (XLSX format omits Saldo)
     const balanceAfter = balStr ? (this.parseAmount(balStr) ?? 0) : 0;
@@ -359,12 +369,18 @@ export class CsvStatementParser {
    * Parses DD-MM-YYYY or DD/MM/YYYY date strings.
    */
   private parseDate(raw: string): Date {
-    const parts = raw.trim().split(/[-\/]/);
-    if (parts.length !== 3) throw new Error(`Invalid date: ${raw}`);
-    const [day, month, year] = parts;
-    const iso = `${year!.padStart(4, "20")}-${month!.padStart(2, "0")}-${day!.padStart(2, "0")}`;
-    const d = new Date(`${iso}T00:00:00.000Z`);
-    if (isNaN(d.getTime())) throw new Error(`Invalid date: ${raw}`);
-    return d;
+    const parts = raw.trim().split(/[-\/.]/);
+    if (parts.length !== 3 || parts.some((p) => !/^\d+$/.test(p))) throw new Error(`Invalid date: ${raw}`);
+    // DD-MM-AAAA (bancos portugueses) ou AAAA-MM-DD (XLSX convertido / exportações ISO).
+    const [day, month, year] = parts[0]!.length === 4 ? [parts[2]!, parts[1]!, parts[0]!] : [parts[0]!, parts[1]!, parts[2]!];
+    const y = Number(year.length === 2 ? `20${year}` : year);
+    const m = Number(month);
+    const d = Number(day);
+    const date = new Date(Date.UTC(y, m - 1, d));
+    // Sem «rolar» datas impossíveis (31-02 → 03-03): o dia, o mês e o ano têm de sobreviver.
+    if (y < 1900 || date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) {
+      throw new Error(`Invalid date: ${raw}`);
+    }
+    return date;
   }
 }

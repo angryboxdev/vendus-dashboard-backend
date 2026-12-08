@@ -1,3 +1,4 @@
+import { createLoansModule } from "./modules/loans/loans.module.js";
 import { hashPin } from "./utils/kiosk.js";
 import compression from "compression";
 import { ENV } from "./config/env.js";
@@ -5,6 +6,7 @@ import cors from "cors";
 import { documentsRoutes } from "./routes/documentsRoutes.js";
 import { dreRoutes } from "./routes/dreRoutes.js";
 import express from "express";
+import path from "node:path";
 import { createInternalCronRouter } from "./routes/internalCronRoutes.js";
 import { pizzaRoutes } from "./routes/pizzaRoutes.js";
 import { preparationRoutes } from "./routes/preparationRoutes.js";
@@ -69,6 +71,7 @@ import { createAuditModule } from "./modules/audit/audit.module.js";
 import { createOrgStructureModule } from "./modules/org-structure/org-structure.module.js";
 import { createNotificationsModule } from "./modules/notifications/notifications.module.js";
 import { createPeopleModule } from "./modules/people/people.module.js";
+import { createIdentityDocumentsModule } from "./modules/identity-documents/identity-documents.module.js";
 import { createTimeBaseModule } from "./modules/time-base/time-base.module.js";
 import { createAttendanceModule } from "./modules/attendance/attendance.module.js";
 import { createAbsencesModule } from "./modules/absences/absences.module.js";
@@ -172,6 +175,14 @@ app.use((req, res, next) => {
 
 // `commit` (fornecido pelo Render) confirma qual versão está no ar depois de um deploy.
 app.get("/api/health", (_req, res) => res.json({ ok: true, commit: (process.env.RENDER_GIT_COMMIT ?? "").slice(0, 7) || null }));
+
+// TEMPORÁRIO (branch margem-angrybox): relatório estático de margem da Angry Box
+// servido por link sem login. Remover assim que deixar de ser necessário.
+app.get("/relatorios/angrybox-margem", (_req, res) => {
+  res.set("X-Robots-Tag", "noindex, nofollow");
+  res.set("Cache-Control", "no-store");
+  res.sendFile(path.resolve(process.cwd(), "public/relatorios/angrybox-out-nov-2026.html"));
+});
 
 // populateAuth runs for ALL routes (populates req.auth from Bearer token if present)
 app.use(populateAuth);
@@ -738,6 +749,14 @@ const peopleModule = createPeopleModule({
   },
 });
 app.use("/api", peopleModule.router);
+// Novo colaborador → «Importar documento»: lê CC/TR/Passaporte (OCR local da MRZ) e pré-preenche a ficha.
+const identityDocumentsModule = createIdentityDocumentsModule({
+  // OCR local primeiro (sem IA); Gemini só como segunda tentativa se GEMINI_API_KEY existir. A OpenAI fica só para o chat.
+  gemini: { apiKey: process.env.GEMINI_API_KEY ?? "", model: process.env.GEMINI_MODEL || "gemini-2.5-flash" },
+  clock: new OrganizationTimezoneClock(createScopedQuery),
+  audit: auditModule.recorder,
+});
+app.use("/api", identityDocumentsModule.router);
 const settingsModule = createSettingsModule({
   canRetroactive: (req) => !!req.access && can(req.access, "governance.settings_retroactive", "MANAGE"),
   audit: auditModule.recorder,
@@ -1761,7 +1780,7 @@ app.use("/api", recipeCostingModule.router);
 app.use("/api", stockPlanningModule.router);
 
 // Payable entries module (hexagonal)
-const payableEntriesModule = createPayableEntriesModule();
+const payableEntriesModule = createPayableEntriesModule(invoicesModule.markInvoicePaid);
 app.use("/api", payableEntriesModule.router);
 
 // Payable recurrences module (hexagonal) — criado acima, antes das faturas
@@ -1780,8 +1799,19 @@ const bankStatementsModule = createBankStatementsModule(bankAccountsModule.accou
 }, {
   settle: invoicesModule.settleInvoiceFromBank,
   reopen: invoicesModule.reopenInvoiceFromBank,
-});
+}, bankAccountsModule.listBanks);
 app.use("/api", bankStatementsModule.router);
+
+// Loans module (hexagonal) — empréstimos: plano, prestações repartidas e recorrência «Prestação».
+const loansModule = createLoansModule({
+  listAccountMovements: bankStatementsModule.listAccountMovements,
+  createReconciliationRule: bankStatementsModule.createReconciliationRule,
+  createRecurrence: payableRecurrencesModule.createRecurrence,
+  setOccurrenceForecasts: payableRecurrencesModule.setOccurrenceForecasts,
+  listCostCenterCategories: financialBaseModule.listCostCenterCategories,
+  createCostCenterCategory: financialBaseModule.createCostCenterCategory,
+});
+app.use("/api", loansModule.router);
 
 // Cash flow module (hexagonal) — «Fluxo de caixa» do Mapa de rentabilidade: entradas vs saídas do
 // banco, e DRE pela conciliação bancária. Recebe portas de bank-statements, payable-entries,
@@ -1794,12 +1824,34 @@ const deliveryPlatformsModule = createDeliveryPlatformsModule({
   getRecipeCosting: recipeCostingModule.getRecipeCosting,
   getStockItemCosts: recipeCostingModule.getStockItemCosts,
 });
+// Análise de Vendas (hexagonal) — vendas por dia/hora/canal com cache de dias fechados. Antes do cash-flow:
+// o Mapa lê daí as vendas da AirMenu (só o que já está guardado).
+// AirMenu só a pedido (um mês de cada vez). Previsão do mês com o fornecedor de IA do Assistente.
+const salesAnalysisModule = createSalesAnalysisModule(vendusModule.getSummary, airMenuModule.getSummary, {
+  airMenuEnterpriseId: ENV.AIRMENU_SALES_SUMMARY_ENTERPRISE_ID,
+  forecast: {
+    provider: process.env.ASSISTANT_PROVIDER,
+    gemini: { apiKey: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || "gemini-2.5-flash" },
+    openai: { apiKey: ENV.OPENAI_API_KEY, model: process.env.ASSISTANT_MODEL || ENV.OPENAI_MODEL_TEXT },
+  },
+  // Busca diária do dia anterior da AirMenu (loja principal). SALES_ANALYSIS_AIRMENU_DAILY=false desliga.
+  dailyAirMenuSyncOrganizationId: process.env.SALES_ANALYSIS_AIRMENU_DAILY === "false" ? null : UNATTENDED_SCOPE.organizationId,
+});
+
 const cashFlowModule = createCashFlowModule({
   describeMovement: bankStatementsModule.describeMovement,
+  getStatementCoverage: bankStatementsModule.getStatementCoverage,
   getPayableSummary: payableEntriesModule.getPayableSummary,
   getInvoiceAlerts: invoicesModule.getInvoiceAlerts,
   vendusGetSummary: vendusModule.getSummary,
   deliveryMarginReport: deliveryPlatformsModule.getMarginReport,
+  salesAnalysisTotals: salesAnalysisModule.getStoredMonthTotals,
+  loanSplits: loansModule.loanSplits,
+  passThrough: {
+    classifyMovement: bankStatementsModule.classifyMovement,
+    listCostCenterCategories: financialBaseModule.listCostCenterCategories,
+    createCostCenterCategory: financialBaseModule.createCostCenterCategory,
+  },
 });
 app.use("/api", cashFlowModule.router);
 app.use("/api", deliveryPlatformsModule.router);
@@ -1820,18 +1872,7 @@ const salesSummaryModule = createSalesSummaryModule(
 );
 app.use("/api", salesSummaryModule.router);
 
-// Análise de Vendas (hexagonal) — vendas por dia/hora/canal com cache de dias fechados;
-// AirMenu só a pedido (um mês de cada vez). Previsão do mês com o fornecedor de IA do Assistente.
-const salesAnalysisModule = createSalesAnalysisModule(vendusModule.getSummary, airMenuModule.getSummary, {
-  airMenuEnterpriseId: ENV.AIRMENU_SALES_SUMMARY_ENTERPRISE_ID,
-  forecast: {
-    provider: process.env.ASSISTANT_PROVIDER,
-    gemini: { apiKey: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || "gemini-2.5-flash" },
-    openai: { apiKey: ENV.OPENAI_API_KEY, model: process.env.ASSISTANT_MODEL || ENV.OPENAI_MODEL_TEXT },
-  },
-  // Busca diária do dia anterior da AirMenu (loja principal). SALES_ANALYSIS_AIRMENU_DAILY=false desliga.
-  dailyAirMenuSyncOrganizationId: process.env.SALES_ANALYSIS_AIRMENU_DAILY === "false" ? null : UNATTENDED_SCOPE.organizationId,
-});
+// Análise de Vendas: módulo instanciado antes do cash-flow (o Mapa lê daí as vendas da AirMenu).
 app.use("/api", salesAnalysisModule.router);
 
 // Sales Declaration (hexagonal) — Excel para o Mercado Bom Sucesso a partir dos SAF-T enviados
@@ -1855,6 +1896,13 @@ if (invoiceEmailIntakeModule.configured) {
     console.log("[cron] faturas-email: novas tentativas a cada 10 min");
   });
 }
+
+// Faturas carregadas (fila de documentos, fase 3): o que ficou por ler (falhas passageiras, leituras
+// interrompidas por um reinício) a cada 10 min, desfasado 5 min do email.
+void import("node-cron").then(({ default: cron }) => {
+  cron.schedule("5-59/10 * * * *", () => void invoicesModule.retryReceivedDocuments(), { timezone: "Europe/Lisbon" });
+  console.log("[cron] faturas-fila: novas tentativas a cada 10 min");
+});
 
 if (ENV.ENABLE_DAILY_CONSUMPTION_CRON) {
   void import("node-cron").then(({ default: cron }) => {

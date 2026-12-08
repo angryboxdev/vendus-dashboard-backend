@@ -2,9 +2,13 @@ import * as path from "node:path";
 import { IsolatedPdfContentReaderAdapter } from "../../adapters/out/isolated-pdf-content-reader.adapter.js";
 
 const worker = (name: string) => path.join(__dirname, "..", "fixtures", name);
-const make = (name: string, timeoutMs = 3000) =>
+// Folga larga: arrancar o processo filho numa máquina de build carregada (Render, 4000 testes em paralelo)
+// passou dos 3 s e o deploy de #217 falhou (2026-12-06). Os testes do limite de tempo passam o seu.
+const make = (name: string, timeoutMs = 15_000) =>
   new IsolatedPdfContentReaderAdapter({ workerPath: worker(name), timeoutMs });
 const PDF = Buffer.from("%PDF-1.7\n% ficticio\n");
+
+jest.setTimeout(30_000);
 
 describe("IsolatedPdfContentReaderAdapter", () => {
   beforeEach(() => jest.spyOn(console, "error").mockImplementation(() => undefined));
@@ -38,5 +42,12 @@ describe("IsolatedPdfContentReaderAdapter", () => {
     const reader = make("pdf-worker-crash.cjs");
     await expect(reader.readBarcode(PDF, 2)).resolves.toEqual({ status: "absent" });
     await expect(reader.extractLogo(PDF)).resolves.toBeNull();
+  });
+
+  it("processo «quente»: várias leituras seguidas no mesmo processo (arrancar era o passo mais caro)", async () => {
+    const reader = make("pdf-worker-warm.cjs");
+    const a = (await reader.read(PDF, "application/pdf")) as unknown as { pid: number };
+    const b = (await reader.read(PDF, "application/pdf")) as unknown as { pid: number };
+    expect(b.pid).toBe(a.pid);
   });
 });

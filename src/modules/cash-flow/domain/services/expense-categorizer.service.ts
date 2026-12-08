@@ -47,7 +47,12 @@ export function collectExpenseReferences(debits: BankDebit[], { withOwnCategory 
   const invoices = new Set<string>();
   const payables = new Set<string>();
   const occurrences = new Set<string>();
+  const occurrenceDebits: { movementId: string; occurrenceId: string; amountCents: number }[] = [];
   for (const m of debits) {
+    if (m.matchedEntityType === "recurrence_occurrence" && m.matchedEntityId && m.links.length === 0) {
+      occurrences.add(m.matchedEntityId);
+      occurrenceDebits.push({ movementId: m.id, occurrenceId: m.matchedEntityId, amountCents: m.amountCents });
+    }
     if (hasOwnCategory(m) && !withOwnCategory) continue;
     for (const l of m.links) (l.entityType === "invoice" ? invoices : payables).add(l.entityId);
     if (m.links.length > 0 || !m.matchedEntityId) continue;
@@ -55,7 +60,7 @@ export function collectExpenseReferences(debits: BankDebit[], { withOwnCategory 
     else if (m.matchedEntityType === "payable_entry") payables.add(m.matchedEntityId);
     else if (m.matchedEntityType === "recurrence_occurrence") occurrences.add(m.matchedEntityId);
   }
-  return { invoiceIds: [...invoices], payableIds: [...payables], occurrenceIds: [...occurrences] };
+  return { invoiceIds: [...invoices], payableIds: [...payables], occurrenceIds: [...occurrences], occurrenceDebits };
 }
 
 /**
@@ -141,7 +146,12 @@ export function distribute(total: number, weights: number[]): number[] {
  */
 export function categorizeDebit(m: BankDebit, sources: ExpenseSources, catalog: CostCenterCatalog): ExpenseShare[] {
   let weights: Weighted[];
-  if (hasOwnCategory(m)) {
+  const loanSplit = sources.loanSplits?.get(m.id);
+  if (loanSplit && loanSplit.length > 0) {
+    // Prestação de empréstimo: capital (fora da DRE) e encargos pelo plano, sobre o débito real; sem IVA.
+    const document = m.matchedEntityType && m.matchedEntityId ? entityDocument(m.matchedEntityType, m.matchedEntityId, sources) : null;
+    weights = loanSplit.map((s) => ({ groupId: s.groupId, categoryId: s.categoryId, weight: s.cents, netRatio: 1, document }));
+  } else if (hasOwnCategory(m)) {
     // Categoria do movimento; a data vem do (primeiro) documento conciliado, se houver.
     const document = debitDocuments(m, sources)[0] ?? null;
     weights = [{ groupId: m.groupId, categoryId: m.categoryId, weight: 1, netRatio: movementNetRatio(m), document }];

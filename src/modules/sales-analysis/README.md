@@ -1,7 +1,7 @@
 # Module: sales-analysis
 
 > Status: active
-> Last updated: 2026-11-21
+> Last updated: 2026-12-02
 
 ---
 
@@ -65,6 +65,9 @@ destaques (frontend) e não altera Vendus, AirMenu nem Resultados.
 - `FetchAirMenuMonthPort` — inicia, em segundo plano, a busca de um mês (só dias em falta + hoje).
 - `GetSalesForecastPort` — previsão do mês corrente (cache por dia e fonte);
   `pending` se faltar histórico guardado.
+- `GetStoredMonthTotalsPort` — totais de um mês por canal, só dos dias fechados já
+  guardados (dias fechados / guardados). Só lê a cache. Exportado pelo módulo para o
+  Mapa de rentabilidade (`cash-flow`, ADR-0048), que lê daqui as vendas da AirMenu.
 
 ### Output (domain dependencies)
 
@@ -101,6 +104,8 @@ destaques (frontend) e não altera Vendus, AirMenu nem Resultados.
 - **ADR-0045** — dias fechados guardados em blocos e nunca mais pedidos; Vendus enche-se
   sozinha; AirMenu só a pedido, um mês de cada vez, só os dias em falta.
 - **ADR-0012** — só a loja principal (enterprise `AIRMENU_SALES_SUMMARY_ENTERPRISE_ID`, Vendus da organização).
+- **ADR-0048** — o Mapa de rentabilidade lê as vendas da AirMenu daqui (só o já guardado):
+  buscar um mês na Análise de Vendas é o que atualiza o delivery do Mapa.
 - **ADR-0011** — receita bruta com IVA, líquida de notas de crédito (como o Resultados).
 - Permissão própria `sales.analysis`, fora dos defaults por módulo: Admin (MANAGE) e Manager/Gerência (READ).
 

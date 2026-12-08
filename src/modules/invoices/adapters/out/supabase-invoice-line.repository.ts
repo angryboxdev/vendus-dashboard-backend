@@ -41,6 +41,12 @@ function toEntity(row: Record<string, unknown>): InvoiceLine {
   });
 }
 
+function takePosition(next: Map<string, number | null>, invoiceId: string): number | null {
+  const p = next.get(invoiceId) ?? null;
+  if (p !== null) next.set(invoiceId, p + 1);
+  return p;
+}
+
 /**
  * Nunca guarda um `SupabaseClient` — recebe o factory `createScopedQuery`
  * (`ScopedQueryFactory`) injectado pelo composition root e constrói um
@@ -51,8 +57,14 @@ export class SupabaseInvoiceLineRepository implements InvoiceLineRepositoryPort 
 
   async saveAll(organizationId: OrganizationId, lines: InvoiceLine[]): Promise<void> {
     if (lines.length === 0) return;
+    // `position`: a ordem em que as linhas chegam (a do documento). Gravadas no mesmo milissegundo,
+    // created_at não as distingue (migração 20261231130000). Uma linha acrescentada a uma fatura que
+    // já tem linhas vai para o fim; numa fatura antiga (linhas sem posição) fica sem posição também,
+    // e o created_at mais recente põe-na no fim.
+    const next = await this.nextPositions(organizationId, [...new Set(lines.map((l) => l.invoiceId))]);
     const rows = lines.map((l) => ({
       id: l.id,
+      position: takePosition(next, l.invoiceId),
       invoice_id: l.invoiceId,
       description: l.description,
       type: l.type,
@@ -86,13 +98,42 @@ export class SupabaseInvoiceLineRepository implements InvoiceLineRepositoryPort 
     if (error) throw new Error(error.message);
   }
 
+  /** Próxima posição livre por fatura: 0 sem linhas, max + 1, ou null se as linhas que lá estão não têm posição. */
+  private async nextPositions(organizationId: OrganizationId, invoiceIds: string[]): Promise<Map<string, number | null>> {
+    const next = new Map<string, number | null>(invoiceIds.map((id) => [id, 0]));
+    for (let i = 0; i < invoiceIds.length; i += IN_CHUNK) {
+      const { data, error } = await this.scopedQuery(organizationId)
+        .table("invoice_lines")
+        .select("invoice_id, position")
+        .in("invoice_id", invoiceIds.slice(i, i + IN_CHUNK));
+      if (error) throw new Error(error.message);
+      for (const r of (data ?? []) as unknown as { invoice_id: string; position: number | null }[]) {
+        const cur = next.get(r.invoice_id);
+        if (r.position === null || cur === null) next.set(r.invoice_id, null);
+        else next.set(r.invoice_id, Math.max(cur ?? 0, r.position + 1));
+      }
+    }
+    return next;
+  }
+
   async findAll(organizationId: OrganizationId): Promise<InvoiceLine[]> {
-    const { data, error } = await this.scopedQuery(organizationId)
-      .table("invoice_lines")
-      .select("*")
-      .order("created_at", { ascending: true });
-    if (error) throw new Error(error.message);
-    return ((data ?? []) as unknown as Record<string, unknown>[]).map((r) => toEntity(r));
+    // Pela ordem do documento (o ecrã agrupa por fatura e mantém esta ordem) e por páginas: o PostgREST
+    // corta cada resposta no máximo de linhas configurado.
+    const rows: Record<string, unknown>[] = [];
+    for (let page = 0; ; page++) {
+      const { data, error } = await this.scopedQuery(organizationId)
+        .table("invoice_lines")
+        .select("*")
+        .order("position", { ascending: true, nullsFirst: false })
+        .order("created_at", { ascending: true })
+        .order("id", { ascending: true })
+        .range(page * PAGE, page * PAGE + PAGE - 1);
+      if (error) throw new Error(error.message);
+      const batch = (data ?? []) as unknown as Record<string, unknown>[];
+      rows.push(...batch);
+      if (batch.length < PAGE) break;
+    }
+    return rows.map((r) => toEntity(r));
   }
 
   async findByInvoiceId(organizationId: OrganizationId, invoiceId: string): Promise<InvoiceLine[]> {
@@ -100,7 +141,9 @@ export class SupabaseInvoiceLineRepository implements InvoiceLineRepositoryPort 
       .table("invoice_lines")
       .select("*")
       .eq("invoice_id", invoiceId)
-      .order("created_at", { ascending: true });
+      .order("position", { ascending: true, nullsFirst: false })
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true });
     if (error) throw new Error(error.message);
     return ((data ?? []) as unknown as Record<string, unknown>[]).map((r) => toEntity(r));
   }
@@ -116,6 +159,7 @@ export class SupabaseInvoiceLineRepository implements InvoiceLineRepositoryPort 
           .table("invoice_lines")
           .select("*")
           .in("invoice_id", ids)
+          .order("position", { ascending: true, nullsFirst: false })
           .order("created_at", { ascending: true })
           .order("id", { ascending: true })
           .range(page * PAGE, page * PAGE + PAGE - 1);
