@@ -8,8 +8,8 @@ export class BankStatementsMovementKindAdapter implements MovementKindPort {
   describe(
     description: string,
     movementType: "debit" | "credit",
-  ): { kind: string; platform: string | null; restaurantSale: "card" | "cash" | null; label: string } {
+  ): { kind: string; platform: string | null; restaurantSale: "card" | "cash" | null; onlineSale: boolean; label: string } {
     const n = this.describeMovement.describe(description, movementType);
-    return { kind: n.kind, platform: n.platform ?? null, restaurantSale: n.restaurantSale ?? null, label: n.normalizedDescription };
+    return { kind: n.kind, platform: n.platform ?? null, restaurantSale: n.restaurantSale ?? null, onlineSale: n.onlineSale === true, label: n.normalizedDescription };
   }
 }

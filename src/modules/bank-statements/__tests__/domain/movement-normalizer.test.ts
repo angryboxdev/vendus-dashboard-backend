@@ -62,6 +62,9 @@ describe("normalizeMovement", () => {
     expect(normalizeMovement("DEP NUM MTM12345", "credit").restaurantSale).toBe("cash");
     expect(normalizeMovement("DEPOSITO 12345", "credit")).toMatchObject({ normalizedDescription: "Venda restaurante dinheiro (depósito)", restaurantSale: "cash" });
     expect(normalizeMovement("STICHTING CUSTODIAN UBER PAYMENTS", "credit").restaurantSale).toBeUndefined();
+    // Stripe = vendas do site próprio (2026-12-08): venda online, não TPA nem numerário.
+    expect(normalizeMovement("STRIPE TECHNOLOGY EUROPE, LIMITED", "credit")).toMatchObject({ kind: "sales", onlineSale: true });
+    expect(normalizeMovement("STRIPE", "credit").restaurantSale).toBeUndefined();
     expect(normalizeMovement("STRIPE", "credit").restaurantSale).toBeUndefined();
   });
 });
