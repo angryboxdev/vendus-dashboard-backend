@@ -1,6 +1,6 @@
 # Fluxo de caixa V2 — operacional e real
 
-Status: em curso
+Status: implementado (F1–F3, por publicar)
 Data: 2026-12-08
 
 ## Decisões do utilizador (2026-12-08)
@@ -29,10 +29,12 @@ Data: 2026-12-08
 `GET /api/reports/dre/fluxo-caixa` ganha `flows`:
 - `lines[]` — `{ key, direction: in|out, activity, label, kind, groupId, code, amountCents, previousAmountCents, count }`
 - `days[]` — por dia, entradas e saídas de cada atividade.
-- `passThrough` — `{ candidates[{ creditId, debitId, amountCents, creditDate, debitDate, creditLabel, debitLabel }], confirmedCents }`
+- `passThrough` — `{ candidateCount, confirmedCents }` (sem descritivos: o relatório geral é `dre.statement`).
+
+`GET /api/reports/dre/fluxo-caixa/por-classificar` (`finance.banking`) — `{ unclassified[{ id, direction, date, amountCents, label }], passThroughCandidates[{ creditId, debitId, amountCents, creditDate, debitDate, creditLabel, debitLabel }] }`.
 - `balances[]` — por conta à ordem: banco, conta, saldo no início e no fim do período (pelo `balance_after` do extrato).
 
-`POST /api/reports/dre/fluxo-caixa/passagens { creditId, debitId }` — garante a categoria «Passagens» (grupo «Fora da DRE», tipo `transitory`, criada se faltar) e justifica os dois movimentos com ela (`recibo_comprovativo`, nota «Passagem»). Permissão: a de classificar movimentos (`finance.banking`).
+`POST /api/reports/dre/fluxo-caixa/passagens?year=&month= { creditId, debitId }` (204; 400 se o par não for uma passagem provável) — garante a categoria «Passagens» (grupo «Fora da DRE», tipo `transitory`, criada se faltar) e justifica os dois movimentos com ela (`recibo_comprovativo`, nota «Passagem»). Permissão: a de classificar movimentos (`finance.banking`).
 
 ## Fases
 
