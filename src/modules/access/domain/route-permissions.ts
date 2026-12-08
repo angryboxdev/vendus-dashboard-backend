@@ -70,6 +70,8 @@ export const ROUTE_RULES: RouteRule[] = [
   { pattern: /^\/api\/reports\/dre\/(receita-bruta|kpis|fluxo-caixa|resultado|conferencia-vendas|parametros|plataformas-extras|vendas-restaurante)$/, target: p("dre.statement") },
   // «Para tratar» do fluxo de caixa: totais das contas a pagar e faturas por rever — só quem vê Contas a pagar.
   { pattern: /^\/api\/reports\/dre\/fluxo-caixa\/para-tratar$/, target: p("finance.payables") },
+  // Fluxo de caixa V2: descritivos dos movimentos por classificar e confirmar passagens = Bancos.
+  { pattern: /^\/api\/reports\/dre\/fluxo-caixa\/(por-classificar|passagens)$/, target: p("finance.banking") },
   // Pagamentos por trás de cada rubrica da DRE: mostra o descritivo dos movimentos — só quem vê Bancos.
   { pattern: /^\/api\/reports\/dre\/pagamentos$/, target: p("finance.banking", "READ") },
   // Extratos das plataformas de delivery: importar (POST) = MANAGE, listar = READ.

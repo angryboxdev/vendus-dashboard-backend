@@ -10,8 +10,12 @@ import type { MovementKindPort } from "../../domain/ports/out/movement-kind.port
 import { cashFlowPeriod } from "../../domain/services/cash-flow-period.js";
 import { buildCashFlowReport, type CashFlowWindowData } from "../../domain/services/cash-flow-report.service.js";
 import { collectExpenseReferences } from "../../domain/services/expense-categorizer.service.js";
+import { buildCashFlowFlows, buildToClassify } from "../../domain/services/cash-flow-activities.service.js";
+import type { GetCashFlowToClassifyPort } from "../../domain/ports/in/cash-flow-to-classify.port.js";
+import type { CashFlowToClassify } from "../../domain/entities/cash-flow.js";
+import type { BankBalanceReadPort } from "../../domain/ports/out/bank-balance-read.port.js";
 
-export class GetCashFlowUseCase implements GetCashFlowPort {
+export class GetCashFlowUseCase implements GetCashFlowPort, GetCashFlowToClassifyPort {
   constructor(
     private readonly bankMovements: BankMovementReadPort,
     private readonly expenseSources: ExpenseSourceReadPort,
@@ -21,24 +25,36 @@ export class GetCashFlowUseCase implements GetCashFlowPort {
     private readonly today: () => string = () => new Date().toISOString().slice(0, 10),
     /** Cobertura dos extratos (módulo bank-statements); sem ela, `coverage: null`. */
     private readonly statementCoverage: StatementCoverageReadPort | null = null,
+    /** Saldos das contas à ordem (fluxo V2); sem ela, `flows.balances` vem vazio. */
+    private readonly bankBalances: BankBalanceReadPort | null = null,
   ) {}
 
   async execute({ organizationId, year, month }: GetCashFlowParams): Promise<CashFlowReport> {
     const today = this.today();
     const period = cashFlowPeriod(year, month, today);
 
-    const [catalog, current, previous, coverage] = await Promise.all([
+    const [catalog, current, previous, coverage, balances] = await Promise.all([
       this.catalog.load(organizationId),
       this.window(organizationId, period.from, period.to),
       this.window(organizationId, period.previous.from, period.previous.to),
       this.coverage(organizationId, period, today),
+      this.bankBalances ? this.bankBalances.balances(organizationId, period.from, period.to) : Promise.resolve([]),
     ]);
     const sources = await this.expenseSources.load(
       organizationId,
       collectExpenseReferences([...current.debits, ...previous.debits]),
     );
 
-    return { ...buildCashFlowReport({ period, current, previous, sources, catalog }), coverage };
+    const flows = { ...buildCashFlowFlows({ from: period.from, to: period.to, current, previous, sources, catalog }), balances };
+    return { ...buildCashFlowReport({ period, current, previous, sources, catalog }), coverage, flows };
+  }
+
+  /** Por classificar no mês, com os descritivos (pedido à parte, permissão de Bancos). */
+  async toClassify({ organizationId, year, month }: GetCashFlowParams): Promise<CashFlowToClassify> {
+    const period = cashFlowPeriod(year, month, this.today());
+    const [catalog, current] = await Promise.all([this.catalog.load(organizationId), this.window(organizationId, period.from, period.to)]);
+    const sources = await this.expenseSources.load(organizationId, collectExpenseReferences(current.debits));
+    return buildToClassify(current, sources, catalog);
   }
 
   /** Mês (até ontem, se corrente) e período de comparação, que já é passado e conta como fechado. */
@@ -61,8 +77,8 @@ export class GetCashFlowUseCase implements GetCashFlowPort {
       this.bankMovements.listCredits(organizationId, from, to),
     ]);
     return {
-      debits: debits.map(({ description, ...d }) => ({ ...d, kind: this.movementKind.describe(description, "debit").kind })),
-      credits: credits.map(({ description, ...c }) => ({ ...c, ...this.movementKind.describe(description, "credit") })),
+      debits: debits.map(({ description, ...d }) => ({ ...d, kind: this.movementKind.describe(description, "debit").kind, text: description })),
+      credits: credits.map(({ description, ...c }) => ({ ...c, ...this.movementKind.describe(description, "credit"), text: description })),
     };
   }
 }

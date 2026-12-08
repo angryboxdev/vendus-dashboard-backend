@@ -23,6 +23,11 @@ import { SupabaseDreParametersRepository } from "./adapters/out/supabase-dre-par
 import { SupabaseCategoryVatRatioReadAdapter } from "./adapters/out/supabase-category-vat-ratio-read.adapter.js";
 import { GetCashFlowUseCase } from "./application/use-cases/get-cash-flow.use-case.js";
 import { BankStatementsCoverageAdapter } from "./adapters/out/bank-statements-coverage.adapter.js";
+import { SupabaseBankBalanceReadAdapter } from "./adapters/out/supabase-bank-balance-read.adapter.js";
+import { BankStatementsMovementJustifyAdapter, FinancialBasePassThroughCategoryAdapter } from "./adapters/out/pass-through.adapters.js";
+import { ConfirmPassThroughUseCase } from "./application/use-cases/confirm-pass-through.use-case.js";
+import type { ClassifyMovementPort } from "../bank-statements/domain/ports/in/bank-statement.ports.js";
+import type { CreateCostCenterCategoryPort, ListCostCenterCategoriesPort } from "../financial-base/domain/ports/in/cost-center-category.ports.js";
 import type { GetStatementCoveragePort } from "../bank-statements/domain/ports/in/statement-coverage.port.js";
 import { GetCashFlowToHandleUseCase } from "./application/use-cases/get-cash-flow-to-handle.use-case.js";
 import { GetDreEntriesUseCase, GetDreUseCase } from "./application/use-cases/get-dre.use-case.js";
@@ -48,6 +53,8 @@ export interface CashFlowModuleDeps {
   loanSplits?: LoanSplitsPort;
   /** Cobertura dos extratos por conta (bank-statements): aviso de mês incompleto no Fluxo de caixa e na DRE. */
   getStatementCoverage?: GetStatementCoveragePort;
+  /** Passagens (fluxo V2): justificar os dois movimentos (bank-statements) na categoria «Passagens» (financial-base). */
+  passThrough?: { classifyMovement: ClassifyMovementPort; listCostCenterCategories: ListCostCenterCategoriesPort; createCostCenterCategory: CreateCostCenterCategoryPort };
 }
 
 /**
@@ -71,7 +78,7 @@ export function createCashFlowModule(deps: CashFlowModuleDeps): CashFlowModule {
 
   // Aviso de mês incompleto: cobertura dos extratos pelo bank-statements (sem a porta → `coverage: null`).
   const statementCoverage = deps.getStatementCoverage ? new BankStatementsCoverageAdapter(deps.getStatementCoverage) : null;
-  const getCashFlow = new GetCashFlowUseCase(bankMovements, sourcesWithLoans, catalog, movementKind, undefined, statementCoverage);
+  const getCashFlow = new GetCashFlowUseCase(bankMovements, sourcesWithLoans, catalog, movementKind, undefined, statementCoverage, new SupabaseBankBalanceReadAdapter(createScopedQuery));
   const getToHandle = new GetCashFlowToHandleUseCase(
     new PayableEntriesSummaryAdapter(deps.getPayableSummary),
     new InvoiceAlertsToReviewAdapter(deps.getInvoiceAlerts),
@@ -107,6 +114,14 @@ export function createCashFlowModule(deps: CashFlowModuleDeps): CashFlowModule {
     new GetDreRestaurantSalesUseCase(restaurantSales, parameters),
     new GetDreEntriesUseCase(dreMovements, sourcesWithLoans, catalog, movementKind, parameters, categoryVatRatios, expenseSources),
     new SaveDreDeliveryExtrasUseCase(parameters),
+    getCashFlow,
+    deps.passThrough
+      ? new ConfirmPassThroughUseCase(
+          getCashFlow,
+          new FinancialBasePassThroughCategoryAdapter(deps.passThrough.listCostCenterCategories, deps.passThrough.createCostCenterCategory),
+          new BankStatementsMovementJustifyAdapter(deps.passThrough.classifyMovement),
+        )
+      : null,
   );
   return { router: controller.router };
 }

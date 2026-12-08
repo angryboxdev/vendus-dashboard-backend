@@ -1,6 +1,6 @@
 import { ListAccountMovementsUseCase } from "./application/use-cases/list-account-movements.use-case.js";
 import type { ListAccountMovementsPort } from "./domain/ports/in/account-movements.ports.js";
-import type { CreateReconciliationRulePort } from "./domain/ports/in/bank-statement.ports.js";
+import type { ClassifyMovementPort, CreateReconciliationRulePort } from "./domain/ports/in/bank-statement.ports.js";
 import { PayableRecurrencesOccurrencePaymentAdapter } from "./adapters/out/payable-recurrences-occurrence-payment.adapter.js";
 import type { ReopenOccurrenceFromBankPort, SettleOccurrenceFromBankPort } from "../payable-recurrences/domain/ports/in/bank-payment.ports.js";
 import type { ReopenInvoiceFromBankPort, SettleInvoiceFromBankPort } from "../invoices/domain/ports/in/bank-payment.ports.js";
@@ -105,7 +105,7 @@ export function createBankStatementsModule(
   invoicePayment: { settle: SettleInvoiceFromBankPort; reopen: ReopenInvoiceFromBankPort },
   /** Porta do módulo bank-accounts: contas de todos os bancos, para a cobertura dos extratos (aviso de mês incompleto). */
   listBanks: ListBanksPort,
-): { router: Router; describeMovement: DescribeMovementPort; getStatementCoverage: GetStatementCoveragePort; createReconciliationRule: CreateReconciliationRulePort; listAccountMovements: ListAccountMovementsPort } {
+): { router: Router; describeMovement: DescribeMovementPort; getStatementCoverage: GetStatementCoveragePort; createReconciliationRule: CreateReconciliationRulePort; listAccountMovements: ListAccountMovementsPort; classifyMovement: ClassifyMovementPort } {
   // V2 (F3): banco e conta encontrados ou criados a partir do extrato (módulo bank-accounts, D10).
   const accountResolver = resolveStatementAccount ? new BankAccountsStatementAccountAdapter(resolveStatementAccount) : undefined;
   // Adapters out
@@ -225,5 +225,7 @@ export function createBankStatementsModule(
     getStatementCoverage,
     createReconciliationRule: createRule,
     listAccountMovements: new ListAccountMovementsUseCase(movementRepo),
+    // Para o cash-flow: confirmar uma passagem justifica os dois movimentos como no painel.
+    classifyMovement,
   };
 }
