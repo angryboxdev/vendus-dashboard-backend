@@ -787,3 +787,16 @@ export interface ConfirmGroupedSettlementResult {
 export interface ConfirmGroupedSettlementPort {
   execute(command: ConfirmGroupedSettlementCommand): Promise<ConfirmGroupedSettlementResult>;
 }
+
+/**
+ * Extrato parcial sem saldos (ex.: «Consulta de movimentos» do Millennium em XLSX/PDF): saldos de
+ * abertura e de fecho a partir do que a conta já tem (último extrato anterior + movimentos gravados
+ * depois dele). `null` quando a conta não tem extrato anterior — o utilizador indica os saldos.
+ */
+export interface ResolvePartialStatementBalancesPort {
+  execute(
+    organizationId: OrganizationId,
+    bankAccountId: string,
+    movements: { bookingDate: Date; amount: number; movementType: "debit" | "credit" }[],
+  ): Promise<{ openingBalance: number; closingBalance: number } | null>;
+}

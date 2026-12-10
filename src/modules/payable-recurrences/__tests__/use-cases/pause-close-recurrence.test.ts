@@ -1,3 +1,4 @@
+import { FakeOccurrenceRepository } from "../fakes/fake-occurrence-repository.js";
 import { mintOrganizationId } from "../../../../kernel/organization-id.js";
 import { CreateRecurrenceUseCase } from "../../application/use-cases/create-recurrence.use-case.js";
 import { PauseRecurrenceUseCase } from "../../application/use-cases/pause-recurrence.use-case.js";
@@ -28,7 +29,7 @@ describe("Pause / Resume / Close recurrence use cases", () => {
       create: new CreateRecurrenceUseCase(repo, new FakeEmployeeDirectoryRead()),
       pause: new PauseRecurrenceUseCase(repo),
       resume: new ResumeRecurrenceUseCase(repo),
-      close: new CloseRecurrenceUseCase(repo),
+      close: new CloseRecurrenceUseCase(repo, new FakeOccurrenceRepository()),
     };
   }
 

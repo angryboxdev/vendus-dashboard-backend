@@ -2,6 +2,7 @@ import type { OrganizationId } from "../../../../kernel/organization-id.js";
 import type { RecurrenceRuleTarget, RecurrenceRuleTargetPort } from "../../domain/ports/out/recurrence-rule-target.port.js";
 import type {
   GetRecurrenceForBankRulePort,
+  ListPayeeRecurrencesForBankPort,
   SettleRecurrenceFromBankPort,
 } from "../../../payable-recurrences/domain/ports/in/bank-payment.ports.js";
 
@@ -10,7 +11,12 @@ export class PayableRecurrencesRuleTargetAdapter implements RecurrenceRuleTarget
   constructor(
     private readonly getRecurrence: GetRecurrenceForBankRulePort,
     private readonly settleRecurrence: SettleRecurrenceFromBankPort,
+    private readonly listPayeeRecurrences?: ListPayeeRecurrencesForBankPort,
   ) {}
+
+  async listPayees(organizationId: OrganizationId): Promise<{ id: string; payeeName: string }[]> {
+    return this.listPayeeRecurrences ? this.listPayeeRecurrences.execute({ organizationId }) : [];
+  }
 
   async describe(organizationId: OrganizationId, recurrenceId: string): Promise<RecurrenceRuleTarget | null> {
     const r = await this.getRecurrence.execute({ organizationId, recurrenceId });

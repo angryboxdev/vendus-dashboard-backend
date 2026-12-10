@@ -513,6 +513,29 @@ contas ligadas). A função SQL da liquidação agrupada continua a gravar o pag
 
 `rangeCoverage` (`domain/services/statement-coverage.service.ts`) mede a cobertura pelo **período** (`periodStart`/`periodEnd`) dos extratos ligados à conta — um dia sem movimentos dentro do período está coberto — e soma os dias com movimentos importados, para não dar falsos avisos nas importações antigas sem período fiável (decisão do utilizador, Q4 da spec `.scratch/aviso-mes-incompleto/spec.md`; alinhado com `computeMonthFigures`, que já considera «importado» um mês com movimentos). `monthCoverage` (calendário da conta) passou a delegar nela com o mesmo resultado. Extratos sem conta associada não contam. A lista de contas vem do bank-accounts pela porta de entrada `ListBanksPort` (não pelo `accountRepo`), seguindo a regra 3 do CLAUDE.md.
 
+### Extratos parciais sem saldos e o mês inteiro depois (2026-12-10)
+
+A exportação «Consulta de movimentos» do Millennium (XLSX/PDF/TXT) pode ser de parte do mês (ex.: de 1 a 10,
+com só a manhã do dia 10). Sem saldos no ficheiro, os saldos de abertura/fecho vêm da conta
+(`ResolvePartialStatementBalancesUseCase`: fecho do último extrato anterior + movimentos já gravados entre
+ele e o 1.º dia do ficheiro; sem extrato anterior, o utilizador indica-os) e os saldos por linha são
+calculados pela ordem do banco (`partial-statement.service.ts`: ficheiros do mais recente para o mais
+antigo também dentro do dia). O extrato do mês inteiro reconhece depois os mesmos movimentos
+(`selectNewMovements`, um-para-um, pelo saldo e pela descrição) — dois movimentos iguais no mesmo dia
+contam como dois. O saldo calculado do extrato conta agora o período inteiro (novos + já gravados nesses
+dias): uma diferença para o saldo final do banco aponta duplicados ou movimentos em falta (antes, o
+2.º extrato do mês mostrava sempre uma diferença falsa — ex.: outubro, 937,83 €).
+`XLSX.SSF` não é exportado pelo nome em ESM: lê-se do `default` (todos os XLSX falhavam em produção
+desde 2026-12-07).
+
+### Regra sem recorrência escolhida paga a recorrência de quem recebe (2026-12-10)
+
+Uma saída justificada por uma regra sem `recurrenceId` (ex.: salário em «Recibo/comprovativo») liga-se
+à recorrência ativa sem fatura cujo nome de quem recebe corresponde à descrição
+(`payee-recurrence-match.service.ts`: 1.º nome + outra palavra do nome; só com uma candidata) e paga a
+ocorrência do mês pelo mesmo caminho das regras ligadas. Sem resposta segura, fica justificada pela
+regra como antes. Antes, o movimento ficava «Justificado» e o salário continuava por pagar no calendário.
+
 ## Liquidação agrupada
 
 Um único movimento bancário pode liquidar N documentos (faturas + notas de

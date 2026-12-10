@@ -4,6 +4,7 @@ import { BankStatementImport } from "../../domain/entities/bank-statement-import
 import { BankMovement } from "../../domain/entities/bank-movement.js";
 import { ReconciliationCalculatorService } from "../../domain/services/reconciliation-calculator.service.js";
 import { selectNewMovements } from "../../domain/services/movement-dedup.service.js";
+import { withRunningBalances } from "../../domain/services/partial-statement.service.js";
 import { AutoMatchingService } from "../../domain/services/auto-matching.service.js";
 import type { BankReconciliationRuleRepositoryPort } from "../../domain/ports/out/bank-reconciliation-rule-repository.port.js";
 import type { StatementAccountResolution, StatementAccountResolverPort } from "../../domain/ports/out/statement-account-resolver.port.js";
@@ -135,21 +136,10 @@ export class ImportBankStatementUseCase implements ImportBankStatementPort {
     // (org_id, deduplication_hash) no insert em lote.
     const seenHashes = new Set<string>();
 
-    // If the file didn't supply balances (all zero), compute them from openingBalance.
-    // Sort ascending by bookingDate first — files like BCP XLSX come newest-first.
+    // Ficheiro sem saldos (todos a zero): calculados a partir do saldo de abertura, pela ordem do banco
+    // (os XLSX vêm do mais recente para o mais antigo, também dentro do dia — `chronological`).
     const allBalancesZero = command.movements.every((m) => m.balanceAfter === 0);
-    const resolvedMovements = allBalancesZero
-      ? (() => {
-          const sorted = [...command.movements].sort(
-            (a, b) => a.bookingDate.getTime() - b.bookingDate.getTime()
-          );
-          let running = command.openingBalance;
-          return sorted.map((m) => {
-            running += m.movementType === "credit" ? m.amount : -m.amount;
-            return { ...m, balanceAfter: running };
-          });
-        })()
-      : command.movements;
+    const resolvedMovements = allBalancesZero ? withRunningBalances(command.movements, command.openingBalance) : command.movements;
 
     // Duplicados contra o que já está gravado da mesma conta, um-para-um e pelo saldo após o movimento
     // quando o ficheiro o traz (ver `selectNewMovements`). Dois movimentos iguais no mesmo ficheiro
@@ -204,8 +194,11 @@ export class ImportBankStatementUseCase implements ImportBankStatementPort {
       }
     }
 
-    // 4. Compute stats and update statement
-    const stats = this.calculator.compute(command.openingBalance, toSave);
+    // 4. Compute stats and update statement. O saldo calculado conta o período inteiro — os novos e todos os
+    // que a conta já tinha nesses dias (ex.: extrato parcial importado antes): a diferença para o saldo final
+    // do banco aponta duplicados ou movimentos em falta, em vez de dar sempre diferença no 2.º extrato do mês.
+    const periodStats = this.calculator.compute(command.openingBalance, [...toSave, ...existing]);
+    const stats = { ...this.calculator.compute(command.openingBalance, toSave), calculatedClosingBalance: periodStats.calculatedClosingBalance };
     const updated = statement.updateStats({
       importedMovementsCount: toSave.length,
       calculatedClosingBalance: stats.calculatedClosingBalance,

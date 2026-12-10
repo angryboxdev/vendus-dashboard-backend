@@ -13,8 +13,7 @@ import type {
   SettleRecurrenceFromBankPort,
   SettleRecurrenceFromBankResult,
   GetRecurrenceForBankRulePort,
-  RecurrenceForBankRuleDTO,
-} from "../../domain/ports/in/bank-payment.ports.js";
+  RecurrenceForBankRuleDTO, ListPayeeRecurrencesForBankPort, PayeeRecurrenceDTO } from "../../domain/ports/in/bank-payment.ports.js";
 
 /** Marca no pagamento qual foi o movimento — é por ela que se sabe se o pode desfazer. */
 export const bankPaymentNote = (movementId: string) => `Pago pela conciliação bancária [movimento ${movementId}]`;
@@ -102,6 +101,15 @@ export class SettleRecurrenceFromBankUseCase implements SettleRecurrenceFromBank
       if (raced) return raced;
       throw e;
     }
+  }
+}
+
+export class ListPayeeRecurrencesForBankUseCase implements ListPayeeRecurrencesForBankPort {
+  constructor(private readonly recurrenceRepo: RecurrenceRepositoryPort) {}
+
+  async execute(command: { organizationId: SettleRecurrenceFromBankCommand["organizationId"] }): Promise<PayeeRecurrenceDTO[]> {
+    const active = await this.recurrenceRepo.findAll(command.organizationId, { status: "active" });
+    return active.filter((r) => !r.requireInvoice && r.supplierName.trim() !== "").map((r) => ({ id: r.id, payeeName: r.supplierName }));
   }
 }
 

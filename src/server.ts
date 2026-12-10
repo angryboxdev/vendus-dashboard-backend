@@ -1816,6 +1816,7 @@ const bankStatementsModule = createBankStatementsModule(bankAccountsModule.accou
   reopen: payableRecurrencesModule.reopenOccurrenceFromBank,
   settleRecurrence: payableRecurrencesModule.settleRecurrenceFromBank,
   getRecurrence: payableRecurrencesModule.getRecurrenceForBankRule,
+  listPayeeRecurrences: payableRecurrencesModule.listPayeeRecurrencesForBank,
 }, {
   settle: invoicesModule.settleInvoiceFromBank,
   reopen: invoicesModule.reopenInvoiceFromBank,

@@ -121,6 +121,60 @@ describe("Regra ligada a uma recorrência", () => {
   });
 });
 
+describe("Regra sem recorrência escolhida (salário pelo nome de quem recebe)", () => {
+  let movementRepo: FakeBankMovementRepository;
+  let statementRepo: FakeBankStatementImportRepository;
+  let target: FakeRecurrenceTarget & { listPayees(org: OrganizationId): Promise<{ id: string; payeeName: string }[]> };
+  let payment: RecordingOccurrencePayment;
+  const salaryRule = () =>
+    BankReconciliationRule.create({
+      name: "Salário — Ana Exemplo",
+      descriptionContains: "TRF P/ ANA MARIA EXEMPLO",
+      bankAccountId: ACCOUNT,
+      justificationType: "recibo_comprovativo",
+    });
+
+  beforeEach(() => {
+    movementRepo = new FakeBankMovementRepository();
+    statementRepo = new FakeBankStatementImportRepository();
+    target = Object.assign(new FakeRecurrenceTarget(), {
+      listPayees: async () => [
+        { id: "rec-ana", payeeName: "Ana Maria Exemplo Costa" },
+        { id: "rec-rui", payeeName: "Rui Exemplo Santos" },
+      ],
+    });
+    payment = new RecordingOccurrencePayment();
+  });
+
+  it("a transferência paga o salário dessa pessoa no mês (fica ligada à ocorrência)", async () => {
+    const m = transfer("TRF P/ ANA MARIA EXEMPLO COSTA", 140_000, "2026-11-02");
+    await movementRepo.saveBulk(organizationId, [m]);
+    await applyRulesToAccount({ movementRepo, statementRepo, recurrenceLinking: { target, occurrencePayment: payment } }, organizationId, ACCOUNT, [salaryRule()]);
+    expect(await movementRepo.findById(organizationId, m.id)).toMatchObject({
+      reconciliationStatus: "justificado",
+      justificationType: "contrato_recorrencia",
+      matchedEntityType: "recurrence_occurrence",
+      matchedEntityId: "rec-ana:2026-11",
+    });
+  });
+
+  it("sem recorrência com esse nome, fica justificada pela regra como antes", async () => {
+    const m = transfer("TRF P/ ANA MARIA EXEMPLO COSTA", 140_000, "2026-11-02");
+    await movementRepo.saveBulk(organizationId, [m]);
+    target.listPayees = async () => [];
+    await applyRulesToAccount({ movementRepo, statementRepo, recurrenceLinking: { target, occurrencePayment: payment } }, organizationId, ACCOUNT, [salaryRule()]);
+    expect(await movementRepo.findById(organizationId, m.id)).toMatchObject({ justificationType: "recibo_comprovativo", matchedEntityId: null });
+  });
+
+  it("o mês já pago por outro movimento: fica justificada pela regra, sem ligação", async () => {
+    target.paidBy.set("rec-ana:2026-11", "outro-movimento");
+    const m = transfer("TRF P/ ANA MARIA EXEMPLO COSTA", 140_000, "2026-11-02");
+    await movementRepo.saveBulk(organizationId, [m]);
+    await applyRulesToAccount({ movementRepo, statementRepo, recurrenceLinking: { target, occurrencePayment: payment } }, organizationId, ACCOUNT, [salaryRule()]);
+    expect(await movementRepo.findById(organizationId, m.id)).toMatchObject({ justificationType: "recibo_comprovativo", matchedEntityId: null });
+  });
+});
+
 describe("Travas ao criar uma regra ligada a uma recorrência", () => {
   let ruleRepo: FakeBankReconciliationRuleRepository;
   let movementRepo: FakeBankMovementRepository;

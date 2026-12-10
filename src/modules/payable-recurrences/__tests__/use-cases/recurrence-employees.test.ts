@@ -1,3 +1,4 @@
+import { FakeOccurrenceRepository } from "../fakes/fake-occurrence-repository.js";
 import { mintOrganizationId } from "../../../../kernel/organization-id.js";
 import { CreateRecurrenceUseCase } from "../../application/use-cases/create-recurrence.use-case.js";
 import { UpdateRecurrenceUseCase } from "../../application/use-cases/update-recurrence.use-case.js";
@@ -38,7 +39,7 @@ function make() {
     update: new UpdateRecurrenceUseCase(repo, employees),
     pause: new PauseRecurrenceUseCase(repo),
     resume: new ResumeRecurrenceUseCase(repo),
-    close: new CloseRecurrenceUseCase(repo),
+    close: new CloseRecurrenceUseCase(repo, new FakeOccurrenceRepository()),
     listEmployees: new ListRecurrenceEmployeesUseCase(employees),
   };
 }
