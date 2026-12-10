@@ -1,3 +1,4 @@
+import { dec, pctOfCents } from "../../../../kernel/money/decimal.js";
 import type { OrganizationId } from "../../../../kernel/organization-id.js";
 import type { AiExtractedLineDTO, CreateInvoiceLineCommand, InvoiceImportResultDTO } from "../../domain/ports/in/invoice.ports.js";
 import type { SaveInvoiceDraftUseCase } from "./save-invoice-draft.use-case.js";
@@ -10,14 +11,18 @@ export function extractedToLineCommand(l: AiExtractedLineDTO): CreateInvoiceLine
   const quantity = l.quantity && l.quantity > 0 ? l.quantity : 1;
   const hasDiscount = (l.discountPct ?? 0) > 0 || (l.discountAmount ?? 0) > 0;
   const unit = l.unitPriceWithoutVat ?? (!hasDiscount && l.totalWithoutVat != null ? Math.round(l.totalWithoutVat / quantity) : 0);
-  const vatAmount = l.vatAmount ?? 0;
+  const vatRate = nearestVat(l.vatRate);
+  const net = l.totalWithoutVat ?? Math.round(unit * quantity);
+  // O leitor determinístico lê a base da linha (sem IVA): o IVA da linha calcula-se pela taxa — nunca
+  // gravar a base como se fosse o total com IVA (o ecrã somaria as linhas sem IVA).
+  const vatAmount = l.vatAmount ?? (l.totalWithVat != null ? l.totalWithVat - net : pctOfCents(net, dec(String(vatRate))));
   return {
     description: l.description,
     quantity,
     unitCostWithoutVat: unit,
-    vatRate: nearestVat(l.vatRate),
+    vatRate,
     vatAmount,
-    totalWithVat: l.totalWithVat ?? (l.totalWithoutVat ?? Math.round(unit * quantity)) + vatAmount,
+    totalWithVat: l.totalWithVat ?? net + vatAmount,
     quantityText: l.quantityText ?? null,
     unitPriceText: l.unitPriceText ?? null,
     grossCentsPrinted: l.grossWithoutDiscount ?? null,

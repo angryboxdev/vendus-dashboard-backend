@@ -1,4 +1,4 @@
-import { dec, parseDecimal, resolveQuantity, type Dec } from "../../../../kernel/money/decimal.js";
+import { dec, parseDecimal, pctOfCents, resolveQuantity, type Dec } from "../../../../kernel/money/decimal.js";
 import { computeDocumentAmounts, distribute, type AmountIssue, type Discount, type DocumentAmounts } from "../../../../kernel/money/document-amounts.js";
 
 /**
@@ -35,6 +35,8 @@ export interface AmountHeaderInput {
 export interface InvoiceAmounts extends DocumentAmounts {
   /** IVA por linha (repartição exata do IVA de cada taxa). */
   lineVatCents: Map<string, number>;
+  /** O IVA do documento foi arredondado linha a linha (e não por taxa) — explica a diferença ao cêntimo. */
+  vatRoundedPerLine: boolean;
   roundingAdjustmentCents: number;
   /** Diferença depois do ajuste de arredondamento autorizado. */
   finalDifferenceCents: number | null;
@@ -93,12 +95,58 @@ export function computeInvoiceAmounts(header: AmountHeaderInput, lines: AmountLi
   const adj = header.roundingAdjustment;
   const maxAdj = Math.max(1, r.vatByRate.length) * ROUNDING_CENTS_PER_RATE;
   const adjAllowed = !!adj && Math.abs(adj.cents) <= maxAdj && adj.reason.trim().length >= 5;
+
+  // Sem ajuste pedido: o documento pode ter o IVA arredondado linha a linha (ex.: águas).
+  const perLine = adjAllowed ? null : vatRoundedPerLine(r);
+  if (perLine) {
+    const vatCents = perLine.vatByRate.reduce((a, v) => a + v.vatCents, 0);
+    return {
+      ...r,
+      vatByRate: perLine.vatByRate,
+      vatCents,
+      totalCents: r.netCents + vatCents + r.adjustmentsCents,
+      differenceCents: 0,
+      issues: [],
+      reconciled: true,
+      lineVatCents: perLine.lineVatCents,
+      vatRoundedPerLine: true,
+      roundingAdjustmentCents: 0,
+      finalDifferenceCents: 0,
+      canFinalize: true,
+      blocking: [],
+    };
+  }
   const roundingAdjustmentCents = adjAllowed ? adj!.cents : 0;
   const finalDifferenceCents = r.differenceCents === null ? null : r.differenceCents - roundingAdjustmentCents;
   // A diferença coberta pelo ajuste autorizado deixa de bloquear; o resto dos problemas bloqueia sempre.
   const blocking = r.issues.filter((i) => i.code !== "difference" && !(i.code === "vat_mismatch" && adjAllowed && Math.abs(i.declaredCents - i.computedCents) <= ROUNDING_CENTS_PER_RATE));
   if (finalDifferenceCents !== null && finalDifferenceCents !== 0) blocking.push({ code: "difference", cents: finalDifferenceCents });
-  return { ...r, lineVatCents, roundingAdjustmentCents, finalDifferenceCents, canFinalize: blocking.length === 0, blocking };
+  return { ...r, lineVatCents, vatRoundedPerLine: false, roundingAdjustmentCents, finalDifferenceCents, canFinalize: blocking.length === 0, blocking };
+}
+
+/**
+ * IVA arredondado linha a linha pelo emitente: o IVA de cada linha arredondado ao cêntimo, somado,
+ * explica EXATAMENTE a diferença para o total declarado e o IVA de cada taxa do quadro do documento
+ * (quando o há). Não é um ajuste — é o método de cálculo do documento (cada linha erra no máximo
+ * meio cêntimo, por isso a diferença aceite nunca passa de meio cêntimo por linha). Qualquer outro
+ * problema (linha sem taxa, desconto, total em falta) → null, e fica o cálculo por taxa.
+ */
+function vatRoundedPerLine(r: DocumentAmounts): { lineVatCents: Map<string, number>; vatByRate: DocumentAmounts["vatByRate"] } | null {
+  if (!r.differenceCents) return null;
+  if (r.issues.some((i) => i.code !== "difference" && i.code !== "vat_mismatch")) return null;
+  const lineVatCents = new Map<string, number>();
+  const byRate = new Map<string, number>();
+  for (const l of r.lines) {
+    if (l.vatRate === null) return null;
+    const vat = pctOfCents(l.netCents, dec(l.vatRate));
+    lineVatCents.set(l.id, vat);
+    byRate.set(l.vatRate, (byRate.get(l.vatRate) ?? 0) + vat);
+  }
+  const vatByRate = r.vatByRate.map((g) => ({ ...g, vatCents: byRate.get(g.rate) ?? 0 }));
+  const delta = vatByRate.reduce((a, v) => a + v.vatCents, 0) - r.vatCents;
+  if (delta !== r.differenceCents) return null;
+  for (const i of r.issues) if (i.code === "vat_mismatch" && byRate.get(i.rate) !== i.declaredCents) return null;
+  return { lineVatCents, vatByRate };
 }
 
 /** Faturas sem linhas (classificação única): base + IVA + ajustes = total, ao cêntimo. */

@@ -21,7 +21,7 @@ import { claimFiscalIdentity } from "./shared-fiscal-identity.js";
 import type { FiscalIdentityPort } from "../../domain/ports/out/fiscal-identity.port.js";
 import type { SupplierLookupPort } from "../../domain/ports/out/supplier-lookup.port.js";
 import type { InvoiceAmountsWritePort } from "../../domain/ports/out/invoice-amounts-write.port.js";
-import { reconcileForFinalize } from "./shared-amounts.js";
+import { reconcileForFinalize, storedLineCommand, withStoredReadingTexts } from "./shared-amounts.js";
 import { keepLinesUnderStockReview, type StockLockedLinesDeps } from "./shared-stock-locked-lines.js";
 import type { FillSupplierLogosPort } from "../../domain/ports/in/supplier-logo.ports.js";
 import type { StockRoutingPort } from "../../domain/ports/out/stock-routing.port.js";
@@ -130,8 +130,12 @@ export class ConfirmImportedInvoiceUseCase implements ConfirmImportedInvoicePort
     });
     const requestLines = kept ? undefined : command.lines;
 
+    // Textos lidos do documento (preço com todas as casas, quantidade, desconto): as linhas reenviadas
+    // sem eles herdam-nos da linha gravada igual; as gravadas sem pedido recalculam-se com eles.
+    const storedAmounts = storedBefore.length ? await this.amountsWrite.read(command.organizationId, confirmed.id).catch(() => null) : null;
+
     // Linhas confirmadas (novas) + as que o rascunho já tinha.
-    const lineCommands = requestLines ?? [];
+    const lineCommands = withStoredReadingTexts(requestLines ?? [], storedBefore, storedAmounts);
     const newLines: InvoiceLine[] = lineCommands.map((lc) => {
       const lineProps: Parameters<typeof InvoiceLine.create>[0] = {
         invoiceId: confirmed.id,
@@ -161,7 +165,7 @@ export class ConfirmImportedInvoiceUseCase implements ConfirmImportedInvoicePort
     const amounts = reconcileForFinalize(
       confirmed,
       // Linhas mantidas pela revisão de Stock: os valores do pedido (descontos, textos) servem para as recalcular.
-      [...storedLines.map((line, i) => ({ line, cmd: kept ? command.lines?.[i] : undefined })), ...newLines.map((line, i) => ({ line, cmd: lineCommands[i] }))],
+      [...storedLines.map((line, i) => ({ line, cmd: kept ? command.lines?.[i] : storedLineCommand(line, storedAmounts) })), ...newLines.map((line, i) => ({ line, cmd: lineCommands[i] }))],
       command.amounts,
     );
     confirmed = amounts.invoice;

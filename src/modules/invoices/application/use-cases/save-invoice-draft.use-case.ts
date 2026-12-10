@@ -9,7 +9,7 @@ import type { InvoiceAmountsWritePort } from "../../domain/ports/out/invoice-amo
 import type { InvoiceAuditPort } from "../../domain/ports/out/invoice-audit.port.js";
 import type { InvoiceLineRepositoryPort } from "../../domain/ports/out/invoice-line-repository.port.js";
 import type { InvoiceRepositoryPort } from "../../domain/ports/out/invoice-repository.port.js";
-import { computeAmountsForInvoice } from "./shared-amounts.js";
+import { computeAmountsForInvoice, storedLineCommand, withStoredReadingTexts } from "./shared-amounts.js";
 import { auditSnapshot } from "./shared-audit.js";
 import { buildAllocations, toLineDetailMode } from "./shared-financial-mode.js";
 import { toInvoiceDTO } from "./shared.js";
@@ -74,19 +74,22 @@ export class SaveInvoiceDraftUseCase {
 
     // Linhas reais: as enviadas substituem as do rascunho; sem `lines` mantêm-se.
     // F3c: já em Compras por rever → mantêm-se as guardadas (só a classificação muda) ou pede confirmação.
+    const storedBefore = await this.lineRepo.findByInvoiceId(command.organizationId, draft.id);
+    // Textos lidos do documento (preço com todas as casas, quantidade, desconto) para as linhas sem eles.
+    const storedAmounts = storedBefore.length ? await this.amountsWrite.read(command.organizationId, draft.id).catch(() => null) : null;
     const kept = await keepLinesUnderStockReview(this.stockLines, {
       organizationId: command.organizationId,
       invoiceId: draft.id,
-      storedLines: command.lines === undefined ? [] : await this.lineRepo.findByInvoiceId(command.organizationId, draft.id),
+      storedLines: command.lines === undefined ? [] : storedBefore,
       lineCommands: command.lines,
       confirmRemoveStockReview: command.confirmRemoveStockReview,
       actor: command.actor ?? "sistema",
     });
-    const lineCommands = kept ? undefined : command.lines;
+    const lineCommands = kept || command.lines === undefined ? undefined : withStoredReadingTexts(command.lines, storedBefore, storedAmounts);
     const lines = kept
       ? kept
       : lineCommands === undefined
-        ? await this.lineRepo.findByInvoiceId(command.organizationId, draft.id)
+        ? storedBefore
         : lineCommands.map((lc) => {
             const props: Parameters<typeof InvoiceLine.create>[0] = {
               invoiceId: draft.id,
@@ -104,7 +107,7 @@ export class SaveInvoiceDraftUseCase {
             return InvoiceLine.create(props);
           });
 
-    const amounts = computeAmountsForInvoice(draft, lines.map((line, i) => ({ line, cmd: (kept ? command.lines : lineCommands)?.[i] })), command.amounts);
+    const amounts = computeAmountsForInvoice(draft, lines.map((line, i) => ({ line, cmd: kept ? command.lines?.[i] : lineCommands ? lineCommands[i] : storedLineCommand(line, storedAmounts) })), command.amounts);
     draft = amounts.invoice;
 
     const mode = toLineDetailMode(command.financialMode) ?? draft.lineDetailMode;

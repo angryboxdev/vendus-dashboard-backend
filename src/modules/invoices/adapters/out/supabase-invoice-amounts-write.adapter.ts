@@ -14,7 +14,7 @@ export class SupabaseInvoiceAmountsWriteAdapter implements InvoiceAmountsWritePo
       .maybeSingle();
     if (head.error) throw new Error(head.error.message);
     if (!head.data) return null;
-    const lines = await this.scopedQuery(organizationId).table("invoice_lines").select("id, quantity_text, unit_price_text, discount_kind, discount_value").eq("invoice_id", invoiceId);
+    const lines = await this.scopedQuery(organizationId).table("invoice_lines").select("id, quantity_text, unit_price_text, gross_cents, discount_kind, discount_value").eq("invoice_id", invoiceId);
     if (lines.error) throw new Error(lines.error.message);
     const h = head.data as unknown as Record<string, unknown>;
     const num = (v: unknown) => (v == null ? null : Number(v));
@@ -30,6 +30,7 @@ export class SupabaseInvoiceAmountsWriteAdapter implements InvoiceAmountsWritePo
         lineId: l.id as string,
         quantityText: (l.quantity_text as string | null) ?? null,
         unitPriceText: (l.unit_price_text as string | null) ?? null,
+        grossCents: num(l.gross_cents),
         discountKind: (l.discount_kind as "pct" | "amount" | null) ?? null,
         discountValue: num(l.discount_value),
       })),
