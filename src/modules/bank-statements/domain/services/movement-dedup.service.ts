@@ -22,7 +22,11 @@ const descKey = (m: DedupMovement) => `${day(m.bookingDate)}|${m.amount}|${m.mov
  * Antes, o hash `conta|data|descrição|valor|tipo` tratava o 2.º movimento igual como duplicado e
  * perdia-o.
  */
-export function selectNewMovements<T extends DedupMovement>(incoming: T[], existing: DedupMovement[], balancesReliable: boolean): { fresh: T[]; duplicates: number } {
+export function selectNewMovements<T extends DedupMovement, E extends DedupMovement = DedupMovement>(
+  incoming: T[],
+  existing: E[],
+  balancesReliable: boolean,
+): { fresh: T[]; duplicates: number; matchedExisting: E[] } {
   const consumed = new Set<number>();
   const index = (key: (m: DedupMovement) => string) => {
     const map = new Map<string, number[]>();
@@ -44,5 +48,7 @@ export function selectNewMovements<T extends DedupMovement>(incoming: T[], exist
   if (balancesReliable) incoming.forEach((m, i) => take(byBalance, balanceKey(m)) && matched.add(i));
   incoming.forEach((m, i) => !matched.has(i) && take(byDesc, descKey(m)) && matched.add(i));
 
-  return { fresh: incoming.filter((_, i) => !matched.has(i)), duplicates: matched.size };
+  // Os gravados que correspondem a linhas do ficheiro: com os novos, são o período inteiro (verificação do saldo).
+  const matchedExisting = existing.filter((_, i) => consumed.has(i));
+  return { fresh: incoming.filter((_, i) => !matched.has(i)), duplicates: matched.size, matchedExisting };
 }

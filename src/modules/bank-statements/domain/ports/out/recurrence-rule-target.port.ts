@@ -15,6 +15,8 @@ export interface RecurrenceRuleTarget {
  */
 export interface RecurrenceRuleTargetPort {
   describe(organizationId: OrganizationId, recurrenceId: string): Promise<RecurrenceRuleTarget | null>;
+  /** Recorrências ativas sem fatura, pelo nome de quem recebe (para regras que não escolheram a recorrência). */
+  listPayees?(organizationId: OrganizationId): Promise<{ id: string; payeeName: string }[]>;
   settle(
     organizationId: OrganizationId,
     input: { recurrenceId: string; movementId: string; paidAt: string; bankAccountId: string | null },

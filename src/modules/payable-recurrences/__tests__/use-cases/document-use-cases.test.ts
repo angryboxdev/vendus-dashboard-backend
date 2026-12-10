@@ -36,7 +36,7 @@ function make() {
     occurrenceRepo,
     storage,
     createRec: new CreateRecurrenceUseCase(recurrenceRepo, new FakeEmployeeDirectoryRead()),
-    closeRec: new CloseRecurrenceUseCase(recurrenceRepo),
+    closeRec: new CloseRecurrenceUseCase(recurrenceRepo, new FakeOccurrenceRepository()),
     generateOcc: new GenerateOccurrenceUseCase(recurrenceRepo, occurrenceRepo),
     uploadRec: new UploadRecurrenceDocumentUseCase(recurrenceRepo, storage),
     deleteRec: new DeleteRecurrenceDocumentUseCase(recurrenceRepo, storage),

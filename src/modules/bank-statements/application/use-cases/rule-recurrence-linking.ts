@@ -3,6 +3,7 @@ import type { BankMovement } from "../../domain/entities/bank-movement.js";
 import type { BankReconciliationRule } from "../../domain/entities/bank-reconciliation-rule.js";
 import type { RecurrenceRuleTargetPort } from "../../domain/ports/out/recurrence-rule-target.port.js";
 import type { OccurrencePaymentPort } from "../../domain/ports/out/occurrence-payment.port.js";
+import { matchPayeeRecurrence } from "../../domain/services/payee-recurrence-match.service.js";
 
 type RuleMatch = { original: BankMovement; updated: BankMovement; rule: BankReconciliationRule };
 
@@ -33,7 +34,11 @@ export async function linkRuleRecurrences(
   const linked = matches
     .filter((m) => m.rule.recurrenceId !== null)
     .sort((a, b) => a.original.bookingDate.getTime() - b.original.bookingDate.getTime() || Math.abs(b.original.amount) - Math.abs(a.original.amount));
-  if (linked.length === 0 || !deps) return { matches: plain, settled: [] };
+  if (!deps) return { matches: plain, settled: [] };
+  // Regras que não escolheram a recorrência (2026-12-10): a saída paga a recorrência de quem recebe,
+  // se houver exatamente uma pelo nome; sem resposta segura fica justificada pela regra, como antes.
+  const byPayee = await payeeLinks(organizationId, plain, deps);
+  if (linked.length === 0 && byPayee.size === 0) return { matches: plain, settled: [] };
 
   const claimed = new Set<string>();
   const kept: RuleMatch[] = [];
@@ -50,7 +55,34 @@ export async function linkRuleRecurrences(
     if (r.paidNow) settled.push({ occurrenceId: r.occurrenceId, movementId: m.original.id });
     kept.push({ ...m, updated: m.original.classifyByRule(m.rule, r.occurrenceId) });
   }
-  return { matches: [...plain, ...kept], settled };
+  const plainKept: RuleMatch[] = [];
+  for (const m of plain) {
+    const recurrenceId = byPayee.get(m.original.id);
+    const r = recurrenceId
+      ? await deps.target.settle(organizationId, { recurrenceId, movementId: m.original.id, paidAt: m.original.bookingDate.toISOString().slice(0, 10), bankAccountId: m.original.bankAccountId })
+      : null;
+    if (!r || claimed.has(r.occurrenceId)) {
+      plainKept.push(m);
+      continue;
+    }
+    claimed.add(r.occurrenceId);
+    if (r.paidNow) settled.push({ occurrenceId: r.occurrenceId, movementId: m.original.id });
+    plainKept.push({ ...m, updated: m.original.classifyByRule({ ...m.rule, justificationType: "contrato_recorrencia" }, r.occurrenceId) });
+  }
+  return { matches: [...plainKept, ...kept], settled };
+}
+
+/** Saídas justificadas por regras sem recorrência → recorrência de quem recebe (uma só, pelo nome). */
+async function payeeLinks(organizationId: OrganizationId, plain: RuleMatch[], deps: RecurrenceLinkingDeps): Promise<Map<string, string>> {
+  const candidates = plain.filter((m) => m.original.movementType === "debit" && !m.rule.classifyOnly);
+  if (candidates.length === 0 || !deps.target.listPayees) return new Map();
+  const payees = await deps.target.listPayees(organizationId);
+  const links = new Map<string, string>();
+  for (const m of candidates) {
+    const id = matchPayeeRecurrence(m.original.description, payees);
+    if (id) links.set(m.original.id, id);
+  }
+  return links;
 }
 
 /** Desfaz os pagamentos feitos por `linkRuleRecurrences` (a gravação dos movimentos falhou). */

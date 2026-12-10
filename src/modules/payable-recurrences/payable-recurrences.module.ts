@@ -1,8 +1,8 @@
 import type { CreateRecurrencePort } from "./domain/ports/in/recurrence.ports.js";
 import type { SetOccurrenceForecastsPort } from "./domain/ports/in/occurrence-forecast.ports.js";
 import { SetOccurrenceForecastsUseCase } from "./application/use-cases/set-occurrence-forecasts.use-case.js";
-import type { GetRecurrenceForBankRulePort, ReopenOccurrenceFromBankPort, SettleOccurrenceFromBankPort, SettleRecurrenceFromBankPort } from "./domain/ports/in/bank-payment.ports.js";
-import { GetRecurrenceForBankRuleUseCase, ReopenOccurrenceFromBankUseCase, SettleOccurrenceFromBankUseCase, SettleRecurrenceFromBankUseCase } from "./application/use-cases/occurrence-bank-payment.use-cases.js";
+import type { GetRecurrenceForBankRulePort, ListPayeeRecurrencesForBankPort, ReopenOccurrenceFromBankPort, SettleOccurrenceFromBankPort, SettleRecurrenceFromBankPort } from "./domain/ports/in/bank-payment.ports.js";
+import { GetRecurrenceForBankRuleUseCase, ListPayeeRecurrencesForBankUseCase, ReopenOccurrenceFromBankUseCase, SettleOccurrenceFromBankUseCase, SettleRecurrenceFromBankUseCase } from "./application/use-cases/occurrence-bank-payment.use-cases.js";
 import type { Router } from "express";
 import { createScopedQuery } from "../../infra/scoped-db/scoped-query.js";
 
@@ -67,6 +67,7 @@ export interface PayableRecurrencesModule {
   /** Para o módulo bank-statements: «movimento recorrente» ligado a uma recorrência → paga a ocorrência do mês. */
   settleRecurrenceFromBank: SettleRecurrenceFromBankPort;
   getRecurrenceForBankRule: GetRecurrenceForBankRulePort;
+  listPayeeRecurrencesForBank: ListPayeeRecurrencesForBankPort;
   /** Para o módulo loans: criar a recorrência «Prestação» e pôr o previsto de cada mês (plano do empréstimo). */
   createRecurrence: CreateRecurrencePort;
   setOccurrenceForecasts: SetOccurrenceForecastsPort;
@@ -106,7 +107,7 @@ export function createPayableRecurrencesModule(): PayableRecurrencesModule {
     updateRecurrence: new UpdateRecurrenceUseCase(recurrenceRepo, employeeDirectory),
     pauseRecurrence: new PauseRecurrenceUseCase(recurrenceRepo),
     resumeRecurrence: new ResumeRecurrenceUseCase(recurrenceRepo),
-    closeRecurrence: new CloseRecurrenceUseCase(recurrenceRepo),
+    closeRecurrence: new CloseRecurrenceUseCase(recurrenceRepo, occurrenceRepo),
     listRecurrences: new ListRecurrencesUseCase(recurrenceRepo),
     getRecurrence: new GetRecurrenceUseCase(recurrenceRepo),
     listRecurrenceEmployees: new ListRecurrenceEmployeesUseCase(employeeDirectory),
@@ -153,6 +154,7 @@ export function createPayableRecurrencesModule(): PayableRecurrencesModule {
     reopenOccurrenceFromBank: new ReopenOccurrenceFromBankUseCase(occurrenceRepo),
     settleRecurrenceFromBank: new SettleRecurrenceFromBankUseCase(recurrenceRepo, occurrenceRepo, bankMovementLinkRead),
     getRecurrenceForBankRule: new GetRecurrenceForBankRuleUseCase(recurrenceRepo),
+    listPayeeRecurrencesForBank: new ListPayeeRecurrencesForBankUseCase(recurrenceRepo),
     createRecurrence: new CreateRecurrenceUseCase(recurrenceRepo, employeeDirectory),
     setOccurrenceForecasts: new SetOccurrenceForecastsUseCase(recurrenceRepo, occurrenceRepo),
   };

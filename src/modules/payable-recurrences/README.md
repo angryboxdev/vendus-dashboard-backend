@@ -504,6 +504,14 @@ recalcula o real; apagar a última volta ao previsto.
 
 ---
 
+### Encerrar anula as previsões seguintes; anular não apaga (2026-12-10)
+
+`CloseRecurrenceUseCase` anula (status `cancelled`) as ocorrências por pagar e sem fatura que vencem
+depois da data de encerramento — antes ficavam no calendário e em «A pagar». `CancelOccurrenceUseCase`
+passa a anular em vez de apagar a linha: numa recorrência ativa a leitura seguinte voltava a gerá-la, e
+apagava também as pagas (uma paga não se anula). `ListPayeeRecurrencesForBankPort`: recorrências ativas
+sem fatura pelo nome de quem recebe, para o bank-statements ligar pagamentos de regras sem recorrência.
+
 ## Como testar
 
 - Domínio/use cases: `npx jest --testPathPattern="payable-recurrences" --no-coverage` (rápido, sem banco).

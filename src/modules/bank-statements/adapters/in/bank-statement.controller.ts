@@ -27,6 +27,8 @@ import {
   StatementAccountTypeMismatchError,
   InvalidClassificationError,
 } from "../../domain/errors.js";
+import type { OrganizationId } from "../../../../kernel/organization-id.js";
+import type { ResolvePartialStatementBalancesPort } from "../../domain/ports/in/bank-statement.ports.js";
 import type { ImportBankStatementPort } from "../../domain/ports/in/bank-statement.ports.js";
 import type { ListBankStatementsPort } from "../../domain/ports/in/bank-statement.ports.js";
 import type { GetBankStatementPort } from "../../domain/ports/in/bank-statement.ports.js";
@@ -146,9 +148,21 @@ export class BankStatementController {
     private readonly updateRule?: UpdateReconciliationRulePort,
     /** «Possíveis pagamentos no banco» das faturas com mais de 30 dias de atraso. */
     private readonly suggestInvoicePayments?: SuggestInvoicePaymentsPort,
+    /** Extrato parcial sem saldos: saldos a partir do que a conta já tem (pedido de 2026-12-10). */
+    private readonly resolvePartialBalances?: ResolvePartialStatementBalancesPort,
   ) {
     this.router = Router();
     this.registerRoutes();
+  }
+
+  /**
+   * Saldos de um ficheiro sem saldos (nenhum no cabeçalho nem por linha), a partir da conta escolhida.
+   * `null` quando o ficheiro traz saldos, não há conta ou a conta não tem extrato anterior.
+   */
+  private async partialBalances(orgId: OrganizationId, bankAccountId: unknown, parsed: ParsedStatement): Promise<{ openingBalance: number; closingBalance: number } | null> {
+    if (!this.resolvePartialBalances || typeof bankAccountId !== "string" || !bankAccountId) return null;
+    if (parsed.openingBalance != null || parsed.movements.some((m) => m.balanceAfter !== 0)) return null;
+    return this.resolvePartialBalances.execute(orgId, bankAccountId, parsed.movements);
   }
 
   /** Lê o ficheiro enviado pelo formato: PDF (modelo reconhecido), TXT do Millennium, XLSX ou CSV. */
@@ -184,12 +198,15 @@ export class BankStatementController {
           }
           const { parsed, pdf } = await this.readUpload(req.file);
           const sum = (type: "credit" | "debit") => parsed.movements.filter((m) => m.movementType === type).reduce((s, m) => s + m.amount, 0);
+          const fromAccount = await this.partialBalances(req.auth!.orgId, (req.body as Record<string, unknown> | undefined)?.bankAccountId, parsed);
 
           res.json({
             bankName: parsed.bankName,
             accountNumber: parsed.accountNumber,
-            openingBalance: parsed.openingBalance,   // cents | null
-            closingBalance: parsed.closingBalance,   // cents | null
+            openingBalance: parsed.openingBalance ?? fromAccount?.openingBalance ?? null,   // cents | null
+            closingBalance: parsed.closingBalance ?? fromAccount?.closingBalance ?? null,   // cents | null
+            // Saldos calculados a partir dos extratos anteriores da conta (o ficheiro não os traz).
+            balancesFromAccount: parsed.openingBalance == null && fromAccount != null,
             periodStart: parsed.periodStart?.toISOString().slice(0, 10) ?? null,
             periodEnd: parsed.periodEnd?.toISOString().slice(0, 10) ?? null,
             movementsCount: parsed.movements.length,
@@ -258,12 +275,12 @@ export class BankStatementController {
           const bankName = (body.bankName as string | undefined) ?? parsed.bankName;
           const accountNumber =
             (body.accountNumber as string | undefined) ?? parsed.accountNumber ?? pdfStatement?.iban ?? null;
-          const openingBalance = body.openingBalance != null
-            ? Math.round(Number(body.openingBalance))
-            : parsed.openingBalance;
-          const closingBalance = body.closingBalance != null
-            ? Math.round(Number(body.closingBalance))
-            : parsed.closingBalance;
+          // Extrato parcial sem saldos: o saldo do banco no dia anterior vale mais do que o escrito à mão.
+          const fromAccount = await this.partialBalances(req.auth!.orgId, body.bankAccountId, parsed);
+          const openingBalance = fromAccount?.openingBalance
+            ?? (body.openingBalance != null ? Math.round(Number(body.openingBalance)) : parsed.openingBalance);
+          const closingBalance = fromAccount?.closingBalance
+            ?? (body.closingBalance != null ? Math.round(Number(body.closingBalance)) : parsed.closingBalance);
 
           if (!bankName) {
             res.status(400).json({ error: "bankName is required (not detectable from CSV)" });

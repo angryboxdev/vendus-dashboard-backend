@@ -66,6 +66,17 @@ export interface RecurrenceForBankRuleDTO {
   paymentPeriodOffset: 0 | -1;
 }
 
+/** Recorrência ativa sem fatura (salários, rendas pagas por transferência), pelo nome de quem recebe. */
+export interface PayeeRecurrenceDTO {
+  id: string;
+  payeeName: string;
+}
+
+/** Para ligar um pagamento justificado por uma regra sem recorrência à recorrência da mesma pessoa. */
+export interface ListPayeeRecurrencesForBankPort {
+  execute(command: { organizationId: OrganizationId }): Promise<PayeeRecurrenceDTO[]>;
+}
+
 export interface GetRecurrenceForBankRulePort {
   execute(command: { organizationId: OrganizationId; recurrenceId: string }): Promise<RecurrenceForBankRuleDTO | null>;
 }

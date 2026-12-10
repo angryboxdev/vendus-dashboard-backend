@@ -1,10 +1,11 @@
+import { ResolvePartialStatementBalancesUseCase } from "./application/use-cases/resolve-partial-statement-balances.use-case.js";
 import { ListAccountMovementsUseCase } from "./application/use-cases/list-account-movements.use-case.js";
 import type { ListAccountMovementsPort } from "./domain/ports/in/account-movements.ports.js";
 import type { ClassifyMovementPort, CreateReconciliationRulePort } from "./domain/ports/in/bank-statement.ports.js";
 import { PayableRecurrencesOccurrencePaymentAdapter } from "./adapters/out/payable-recurrences-occurrence-payment.adapter.js";
 import type { ReopenOccurrenceFromBankPort, SettleOccurrenceFromBankPort } from "../payable-recurrences/domain/ports/in/bank-payment.ports.js";
 import type { ReopenInvoiceFromBankPort, SettleInvoiceFromBankPort } from "../invoices/domain/ports/in/bank-payment.ports.js";
-import type { GetRecurrenceForBankRulePort, SettleRecurrenceFromBankPort } from "../payable-recurrences/domain/ports/in/bank-payment.ports.js";
+import type { GetRecurrenceForBankRulePort, ListPayeeRecurrencesForBankPort, SettleRecurrenceFromBankPort } from "../payable-recurrences/domain/ports/in/bank-payment.ports.js";
 import { PayableRecurrencesRuleTargetAdapter } from "./adapters/out/payable-recurrences-rule-target.adapter.js";
 import { InvoicesInvoicePaymentAdapter } from "./adapters/out/invoices-invoice-payment.adapter.js";
 import { GroupedSettlementPaymentCascadeWrite, InvoicePaymentCascadeWrite } from "./adapters/out/invoice-payment-cascade.decorators.js";
@@ -100,6 +101,8 @@ export function createBankStatementsModule(
     /** «Movimentos recorrentes» ligados a uma recorrência (rendas, salários). */
     settleRecurrence?: SettleRecurrenceFromBankPort;
     getRecurrence?: GetRecurrenceForBankRulePort;
+    /** Recorrências pelo nome de quem recebe: regras sem recorrência também pagam o salário/renda. */
+    listPayeeRecurrences?: ListPayeeRecurrencesForBankPort;
   } | undefined,
   /** Portas do módulo invoices: fatura conciliada por inteiro → paga em cadeia; anulada → reabre. */
   invoicePayment: { settle: SettleInvoiceFromBankPort; reopen: ReopenInvoiceFromBankPort },
@@ -135,7 +138,7 @@ export function createBankStatementsModule(
   // Regras ligadas a recorrências: a regra paga a ocorrência do mês (rendas, salários).
   const recurrenceLinking =
     occurrencePayment && recurrencePayment?.settleRecurrence && recurrencePayment.getRecurrence
-      ? { target: new PayableRecurrencesRuleTargetAdapter(recurrencePayment.getRecurrence, recurrencePayment.settleRecurrence), occurrencePayment }
+      ? { target: new PayableRecurrencesRuleTargetAdapter(recurrencePayment.getRecurrence, recurrencePayment.settleRecurrence, recurrencePayment.listPayeeRecurrences), occurrencePayment }
       : undefined;
   const unreconcileMovement = new UnreconcileMovementUseCase(movementRepo, entityLinkRepo, invoiceRead, invoiceReconciliationWrite, occurrencePayment);
   const classifyMovement = new ClassifyMovementUseCase(movementRepo, occurrencePayment, { linkRepo: entityLinkRepo, unreconcile: unreconcileMovement });
@@ -208,6 +211,7 @@ export function createBankStatementsModule(
     accountResolver ? new PreviewStatementAccountUseCase(accountResolver) : undefined,
     updateRule,
     new SuggestInvoicePaymentsUseCase(invoiceRead, entityLinkRepo, movementRepo, movementHint),
+    new ResolvePartialStatementBalancesUseCase(statementRepo, movementRepo),
   );
 
   // Para o módulo cash-flow (ligado em server.ts): tipo genérico de um movimento.

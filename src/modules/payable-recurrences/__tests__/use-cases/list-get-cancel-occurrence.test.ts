@@ -1,3 +1,4 @@
+import { CloseRecurrenceUseCase } from "../../application/use-cases/close-recurrence.use-case.js";
 import { mintOrganizationId } from "../../../../kernel/organization-id.js";
 import { CreateRecurrenceUseCase } from "../../application/use-cases/create-recurrence.use-case.js";
 import { GenerateOccurrenceUseCase } from "../../application/use-cases/generate-occurrence.use-case.js";
@@ -143,13 +144,13 @@ describe("GetOccurrenceUseCase", () => {
 });
 
 describe("CancelOccurrenceUseCase", () => {
-  it("apaga uma ocorrência em forecast", async () => {
+  it("anula uma ocorrência em forecast (fica cancelada, não é apagada — senão a leitura seguinte voltava a gerá-la)", async () => {
     const { create, generate, cancel, get } = make();
     const rec = await create.execute(BASE_CMD);
     const occ = await generate.execute({ organizationId, recurrenceId: rec.id, year: 2026, month: 7 });
 
     await cancel.execute({ organizationId, id: occ.id });
-    await expect(get.execute({ organizationId, id: occ.id })).rejects.toThrow(OccurrenceNotFoundError);
+    expect((await get.execute({ organizationId, id: occ.id })).status).toBe("cancelled");
   });
 
   it("lança OccurrenceNotFoundError para id inexistente", async () => {
@@ -157,13 +158,14 @@ describe("CancelOccurrenceUseCase", () => {
     await expect(cancel.execute({ organizationId, id: "nao-existe" })).rejects.toThrow(OccurrenceNotFoundError);
   });
 
-  it("lança OccurrenceNotFoundError ao apagar ocorrência já apagada", async () => {
-    const { create, generate, cancel } = make();
+  it("anular duas vezes não dá erro", async () => {
+    const { create, generate, cancel, get } = make();
     const rec = await create.execute(BASE_CMD);
     const occ = await generate.execute({ organizationId, recurrenceId: rec.id, year: 2026, month: 7 });
     await cancel.execute({ organizationId, id: occ.id });
 
-    await expect(cancel.execute({ organizationId, id: occ.id })).rejects.toThrow(OccurrenceNotFoundError);
+    await cancel.execute({ organizationId, id: occ.id });
+    expect((await get.execute({ organizationId, id: occ.id })).status).toBe("cancelled");
   });
 
   it("não apaga uma ocorrência de outra organização", async () => {
@@ -180,3 +182,22 @@ describe("CancelOccurrenceUseCase", () => {
     expect(dto.id).toBe(occ.id);
   });
 });
+
+describe("CloseRecurrenceUseCase — previsões depois do encerramento", () => {
+  it("anula as ocorrências por pagar que vencem depois do encerramento; as anteriores e as pagas ficam", async () => {
+    const { create, generate, occurrenceRepo, recurrenceRepo } = make();
+    const rec = await create.execute(BASE_CMD);
+    const jul = await generate.execute({ organizationId, recurrenceId: rec.id, year: 2026, month: 7 });
+    const aug = await generate.execute({ organizationId, recurrenceId: rec.id, year: 2026, month: 8 });
+    const sep = await generate.execute({ organizationId, recurrenceId: rec.id, year: 2026, month: 9 });
+    const close = new CloseRecurrenceUseCase(recurrenceRepo, occurrenceRepo);
+
+    await close.execute({ organizationId, id: rec.id, closedAt: "2026-08-01" });
+
+    const status = async (id: string) => (await occurrenceRepo.findById(organizationId, id))!.status;
+    expect(await status(jul.id)).not.toBe("cancelled");
+    expect(await status(aug.id)).toBe("cancelled");
+    expect(await status(sep.id)).toBe("cancelled");
+  });
+});
+
