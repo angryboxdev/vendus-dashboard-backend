@@ -2,7 +2,7 @@ import type { Invoice } from "../../domain/entities/invoice.js";
 import type { InvoiceLine } from "../../domain/entities/invoice-line.js";
 import { InvoiceAmountsNotReconciledError } from "../../domain/errors.js";
 import type { CreateInvoiceLineCommand, DocumentAmountsCommand } from "../../domain/ports/in/invoice.ports.js";
-import type { InvoiceAmountsRecord } from "../../domain/ports/out/invoice-amounts-write.port.js";
+import type { InvoiceAmountsRecord, StoredAmountsView } from "../../domain/ports/out/invoice-amounts-write.port.js";
 import { computeHeaderOnlyDifference, computeInvoiceAmounts, describeIssues } from "../../domain/services/invoice-amounts.service.js";
 
 export interface ReconciledAmounts {
@@ -137,4 +137,59 @@ export function reconcileForFinalize(
   const { blocking, ...result } = computeAmountsForInvoice(invoice, lines, amounts, now);
   if (blocking) throw blocking;
   return result;
+}
+
+type ReadingTexts = Pick<CreateInvoiceLineCommand, "quantityText" | "unitPriceText" | "grossCentsPrinted" | "discount">;
+
+/** Textos lidos do documento gravados para uma linha (quantidade, preço com todas as casas, desconto). */
+function storedTextsOf(lineId: string, stored: StoredAmountsView | null): ReadingTexts | null {
+  const s = stored?.lines.find((l) => l.lineId === lineId);
+  if (!s || (!s.quantityText && !s.unitPriceText && !s.discountKind)) return null;
+  return {
+    quantityText: s.quantityText,
+    unitPriceText: s.unitPriceText,
+    grossCentsPrinted: s.grossCents ?? null,
+    discount: s.discountKind && s.discountValue !== null ? { kind: s.discountKind, value: s.discountValue } : null,
+  };
+}
+
+/**
+ * Linha já gravada, sem pedido que a acompanhe: recalcula-se com os textos lidos do documento — sem
+ * eles, «9 m3 × 1,924800» seria 9 × 1,92 = 17,28 € em vez dos 17,32 € impressos.
+ */
+export function storedLineCommand(line: InvoiceLine, stored: StoredAmountsView | null): CreateInvoiceLineCommand | undefined {
+  const texts = storedTextsOf(line.id, stored);
+  if (!texts) return undefined;
+  return { description: line.description, quantity: line.quantity, unitCostWithoutVat: line.unitCostWithoutVat, vatRate: line.vatRate, vatAmount: line.vatAmount, totalWithVat: line.totalWithVat, ...texts };
+}
+
+/**
+ * Linhas reenviadas só com cêntimos (ex.: o novo ecrã de Faturas): uma linha do pedido IGUAL a uma
+ * linha gravada herda os textos lidos do documento; uma linha mudada pelo utilizador (outro preço e
+ * outro total) vale pelos números do pedido. Cada linha gravada serve uma só vez.
+ */
+export function withStoredReadingTexts(
+  commands: CreateInvoiceLineCommand[],
+  storedLines: readonly InvoiceLine[],
+  stored: StoredAmountsView | null,
+): CreateInvoiceLineCommand[] {
+  if (!stored || storedLines.length === 0) return commands;
+  const used = new Set<string>();
+  return commands.map((c) => {
+    if (c.quantityText || c.unitPriceText || c.discount !== undefined) return c;
+    // Igual = mesma descrição, quantidade e taxa, e o mesmo preço em cêntimos OU o mesmo total com IVA
+    // (o ecrã pode mandar o preço recalculado a partir do total).
+    const same = storedLines.find(
+      (l) =>
+        !used.has(l.id) &&
+        l.description.trim() === c.description.trim() &&
+        l.quantity === c.quantity &&
+        l.vatRate === c.vatRate &&
+        (l.unitCostWithoutVat === c.unitCostWithoutVat || Math.abs(l.totalWithVat) === Math.abs(c.totalWithVat)),
+    );
+    if (!same) return c;
+    used.add(same.id);
+    const texts = storedTextsOf(same.id, stored);
+    return texts ? { ...c, ...texts } : c;
+  });
 }

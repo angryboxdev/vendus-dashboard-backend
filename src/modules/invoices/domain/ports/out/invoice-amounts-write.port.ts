@@ -52,5 +52,6 @@ export interface StoredAmountsView {
   roundingAdjustmentCents: number;
   roundingAdjustmentReason: string | null;
   differenceCents: number | null;
-  lines: { lineId: string; quantityText: string | null; unitPriceText: string | null; discountKind: "pct" | "amount" | null; discountValue: number | null }[];
+  /** `grossCents`: bruto gravado da linha (resolve a quantidade pelo texto, ex.: «0,0000» gravada como 1). */
+  lines: { lineId: string; quantityText: string | null; unitPriceText: string | null; grossCents?: number | null; discountKind: "pct" | "amount" | null; discountValue: number | null }[];
 }

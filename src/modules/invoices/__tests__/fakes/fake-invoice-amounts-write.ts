@@ -16,7 +16,7 @@ export class FakeInvoiceAmountsWrite implements InvoiceAmountsWritePort {
       roundingAdjustmentCents: r.roundingAdjustmentCents,
       roundingAdjustmentReason: r.roundingAdjustmentReason,
       differenceCents: r.differenceCents,
-      lines: r.lines.map((l) => ({ lineId: l.lineId, quantityText: l.quantityText, unitPriceText: l.unitPriceText, discountKind: l.discountKind, discountValue: l.discountValue })),
+      lines: r.lines.map((l) => ({ lineId: l.lineId, quantityText: l.quantityText, unitPriceText: l.unitPriceText, grossCents: l.grossCents, discountKind: l.discountKind, discountValue: l.discountValue })),
     };
   }
 }
