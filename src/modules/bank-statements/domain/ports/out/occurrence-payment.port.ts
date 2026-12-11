@@ -7,6 +7,7 @@ import type { OrganizationId } from "../../../../../kernel/organization-id.js";
  * quando a ocorrência tem/exige fatura (o movimento tem de ser conciliado com a fatura).
  */
 export interface OccurrencePaymentPort {
-  settle(organizationId: OrganizationId, input: { occurrenceId: string; movementId: string; paidAt: string; bankAccountId: string | null }): Promise<void>;
+  /** `amountCents`: valor do movimento — sem fatura, a ocorrência fica com o real = soma dos movimentos ligados. */
+  settle(organizationId: OrganizationId, input: { occurrenceId: string; movementId: string; paidAt: string; bankAccountId: string | null; amountCents?: number }): Promise<void>;
   reopen(organizationId: OrganizationId, input: { occurrenceId: string; movementId: string }): Promise<void>;
 }

@@ -25,7 +25,7 @@ export class PayableRecurrencesRuleTargetAdapter implements RecurrenceRuleTarget
 
   async settle(
     organizationId: OrganizationId,
-    input: { recurrenceId: string; movementId: string; paidAt: string; bankAccountId: string | null },
+    input: { recurrenceId: string; movementId: string; paidAt: string; bankAccountId: string | null; amountCents?: number },
   ): Promise<{ occurrenceId: string; paidNow: boolean } | null> {
     const r = await this.settleRecurrence.execute({ organizationId, ...input });
     return r.result === "not_applicable" ? null : { occurrenceId: r.occurrenceId, paidNow: r.result === "paid" };

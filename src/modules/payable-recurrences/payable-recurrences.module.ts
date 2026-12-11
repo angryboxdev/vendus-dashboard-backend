@@ -104,7 +104,7 @@ export function createPayableRecurrencesModule(): PayableRecurrencesModule {
   const router = createRecurrenceRouter({
     // Recorrências
     createRecurrence: new CreateRecurrenceUseCase(recurrenceRepo, employeeDirectory),
-    updateRecurrence: new UpdateRecurrenceUseCase(recurrenceRepo, employeeDirectory),
+    updateRecurrence: new UpdateRecurrenceUseCase(recurrenceRepo, employeeDirectory, occurrenceRepo),
     pauseRecurrence: new PauseRecurrenceUseCase(recurrenceRepo),
     resumeRecurrence: new ResumeRecurrenceUseCase(recurrenceRepo),
     closeRecurrence: new CloseRecurrenceUseCase(recurrenceRepo, occurrenceRepo),
@@ -150,8 +150,8 @@ export function createPayableRecurrencesModule(): PayableRecurrencesModule {
     router,
     autoLinkInvoice,
     releaseInvoiceLinks,
-    settleOccurrenceFromBank: new SettleOccurrenceFromBankUseCase(occurrenceRepo),
-    reopenOccurrenceFromBank: new ReopenOccurrenceFromBankUseCase(occurrenceRepo),
+    settleOccurrenceFromBank: new SettleOccurrenceFromBankUseCase(occurrenceRepo, bankMovementLinkRead, recurrenceRepo),
+    reopenOccurrenceFromBank: new ReopenOccurrenceFromBankUseCase(occurrenceRepo, bankMovementLinkRead),
     settleRecurrenceFromBank: new SettleRecurrenceFromBankUseCase(recurrenceRepo, occurrenceRepo, bankMovementLinkRead),
     getRecurrenceForBankRule: new GetRecurrenceForBankRuleUseCase(recurrenceRepo),
     listPayeeRecurrencesForBank: new ListPayeeRecurrencesForBankUseCase(recurrenceRepo),

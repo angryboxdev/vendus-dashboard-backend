@@ -1,5 +1,6 @@
 import type { RecurrenceRepositoryPort } from "../../domain/ports/out/recurrence-repository.port.js";
 import type { EmployeeDirectoryReadPort } from "../../domain/ports/out/employee-directory-read.port.js";
+import type { OccurrenceRepositoryPort } from "../../domain/ports/out/occurrence-repository.port.js";
 import type { UpdateRecurrencePort, UpdateRecurrenceCommand, RecurrenceDTO } from "../../domain/ports/in/recurrence.ports.js";
 import { RecurrenceNotFoundError } from "../../domain/errors.js";
 import { resolveEmployeePayee, toRecurrenceDTO } from "./shared.js";
@@ -8,6 +9,8 @@ export class UpdateRecurrenceUseCase implements UpdateRecurrencePort {
   constructor(
     private readonly repo: RecurrenceRepositoryPort,
     private readonly employees: EmployeeDirectoryReadPort,
+    /** Mudar «exige fatura» passa para as ocorrências ainda em aberto e sem fatura. */
+    private readonly occurrenceRepo?: OccurrenceRepositoryPort,
   ) {}
 
   async execute(command: UpdateRecurrenceCommand): Promise<RecurrenceDTO> {
@@ -45,6 +48,12 @@ export class UpdateRecurrenceUseCase implements UpdateRecurrencePort {
     });
 
     await this.repo.update(command.organizationId, updated);
+    if (this.occurrenceRepo && updated.requireInvoice !== recurrence.requireInvoice) {
+      for (const o of await this.occurrenceRepo.findAll(command.organizationId, { recurrenceId: updated.id })) {
+        const synced = o.syncRequireInvoice(updated.requireInvoice);
+        if (synced !== o) await this.occurrenceRepo.update(command.organizationId, synced);
+      }
+    }
     return toRecurrenceDTO(updated);
   }
 }

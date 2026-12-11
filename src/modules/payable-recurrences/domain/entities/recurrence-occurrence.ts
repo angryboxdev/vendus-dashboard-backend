@@ -172,6 +172,8 @@ export class RecurrenceOccurrence {
     paymentMethod?: OccurrencePaymentMethod | null,
     paymentBankAccountId?: string | null,
     paymentNotes?: string | null,
+    /** Pago pelo banco sem fatura: o valor pago passa a ser o real (Gabriel: 1 400 € pagos, 1 350 € previstos). */
+    paidAmountCents?: number,
   ): RecurrenceOccurrence {
     if (this.requireInvoice && this.status !== "invoice_linked") {
       throw new OccurrenceInvoiceRequiredError(this.id);
@@ -187,6 +189,38 @@ export class RecurrenceOccurrence {
       paymentMethod: paymentMethod ?? null,
       paymentBankAccountId: paymentBankAccountId ?? null,
       paymentNotes: paymentNotes ?? null,
+      ...(paidAmountCents !== undefined && this.invoiceId === null && { realAmountCents: paidAmountCents > 0 ? paidAmountCents : null }),
+      updatedAt: new Date(),
+    });
+  }
+
+  /**
+   * Paga pelo banco, sem fatura, com mais do que um movimento (Lucas: dois pagamentos em dezembro): o real
+   * passa a ser a soma dos movimentos; `paymentNotes` aponta para um movimento que continua ligado.
+   * Com fatura o real é sempre o da fatura — nada muda.
+   */
+  setBankPaidAmount(totalPaidCents: number, paymentNotes?: string): RecurrenceOccurrence {
+    if (this.status !== "paid") throw new OccurrenceInvalidTransitionError(this.id, this.status, "set-bank-paid-amount");
+    if (this.invoiceId !== null) return this;
+    return new RecurrenceOccurrence({
+      ...this.toProps(),
+      realAmountCents: totalPaidCents > 0 ? totalPaidCents : null,
+      ...(paymentNotes !== undefined && { paymentNotes }),
+      updatedAt: new Date(),
+    });
+  }
+
+  /**
+   * O contrato mudou «exige fatura»: as ocorrências ainda em aberto e sem fatura seguem o contrato (a renda
+   * deixou de exigir fatura, mas as ocorrências criadas antes continuavam «à espera de fatura»).
+   */
+  syncRequireInvoice(requireInvoice: boolean): RecurrenceOccurrence {
+    if (requireInvoice === this.requireInvoice || this.invoiceId !== null) return this;
+    if (this.status !== "forecast" && this.status !== "awaiting_invoice") return this;
+    return new RecurrenceOccurrence({
+      ...this.toProps(),
+      requireInvoice,
+      status: requireInvoice ? "awaiting_invoice" : "forecast",
       updatedAt: new Date(),
     });
   }
@@ -200,6 +234,8 @@ export class RecurrenceOccurrence {
     return new RecurrenceOccurrence({
       ...this.toProps(),
       status: this.invoiceId ? "invoice_linked" : this.requireInvoice ? "awaiting_invoice" : "forecast",
+      // Sem fatura, o real só vinha do pagamento: volta ao previsto.
+      realAmountCents: this.invoiceId ? this.realAmountCents : null,
       paidAt: null,
       paymentMethod: null,
       paymentBankAccountId: null,
