@@ -17,6 +17,27 @@ const sameLine = (stored: InvoiceLine, cmd: CreateInvoiceLineCommand) =>
   Math.round(stored.unitCostWithoutVat) === Math.round(cmd.unitCostWithoutVat);
 
 /**
+ * «Não entra no stock» escolhido no documento (`force_skip`): essa escolha é a confirmação. Uma
+ * revisão ainda por aplicar em Compras por rever (ex.: encaminhada antes pela regra automática) é
+ * retirada; já movimentada → bloqueia com o motivo (é preciso anular a entrada no Stock primeiro).
+ * Sem revisão, ou outra escolha → nada muda.
+ */
+export async function releaseStockReviewWhenSkipped(
+  deps: StockLockedLinesDeps | undefined,
+  opts: { organizationId: OrganizationId; invoiceId: string; override: string | undefined; actor: string },
+): Promise<void> {
+  if (!deps || opts.override !== "force_skip") return;
+  await guardAgainstBlockingStockReview({
+    organizationId: opts.organizationId,
+    invoiceId: opts.invoiceId,
+    confirmRemoveStockReview: true,
+    actor: opts.actor,
+    statusRead: deps.statusRead,
+    draftDelete: deps.draftDelete,
+  });
+}
+
+/**
  * F3c: as linhas de uma fatura que já está em Compras por rever (importada no Stock, ou encaminhada)
  * não podem ser apagadas e recriadas — as linhas da revisão apontam para elas. Se o pedido traz as
  * mesmas linhas (pela ordem: descrição, quantidade e preço), mantêm-se as guardadas e só se aplica a

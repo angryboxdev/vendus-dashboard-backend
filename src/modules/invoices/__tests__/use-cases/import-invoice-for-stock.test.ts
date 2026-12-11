@@ -138,4 +138,30 @@ describe("ImportInvoiceForStockUseCase (F3c)", () => {
     await s.confirm.execute({ organizationId: ORG, id: r.invoiceId, lines: changed, confirmRemoveStockReview: true }).catch(() => undefined);
     expect(s.draftDelete.calls.map((c) => c.invoiceId)).toEqual([r.invoiceId]);
   });
+
+  test("«Não entra no stock» escolhido no documento é a confirmação: retira a compra por aplicar; movimentada → bloqueia com o motivo", async () => {
+    const s = setup();
+    const r = await s.run();
+    const changed = s.draftRequests[0]!.lines!.map((l, i) => ({ ...l, quantity: i === 0 ? l.quantity + 1 : l.quantity, quantityText: null }));
+    const skip = { stockReviewOverride: "force_skip" as const, stockReviewOverrideReason: "Decidido na revisão." };
+
+    s.statusRead.seed(r.invoiceId, { reviewId: r.reviewId!, status: "applied" });
+    await expect(s.confirm.execute({ organizationId: ORG, id: r.invoiceId, lines: changed, ...skip })).rejects.toBeInstanceOf(InvoiceLinesLockedByAppliedStockReviewError);
+    expect(s.draftDelete.calls).toHaveLength(0);
+
+    s.statusRead.seed(r.invoiceId, { reviewId: r.reviewId!, status: "pending" });
+    const err = await s.confirm.execute({ organizationId: ORG, id: r.invoiceId, lines: changed, ...skip }).then(() => null, (e: unknown) => e);
+    expect(err).not.toBeInstanceOf(StockReviewRemovalConfirmationRequiredError);
+    expect(s.draftDelete.calls.map((c) => c.invoiceId)).toContain(r.invoiceId);
+  });
+
+  test("guardar rascunho com «Não entra no stock» também retira a compra por aplicar (sem pedir confirmação)", async () => {
+    const s = setup();
+    const r = await s.run();
+    const save = new SaveInvoiceDraftUseCase(s.invoiceRepo, s.lineRepo, new FakeInvoiceAmountsWrite(), new FakeCostCenterCategoryReader(), new FakeInvoiceAllocationRepository(), new FakeInvoiceAudit(), { statusRead: s.statusRead, draftDelete: s.draftDelete });
+    const changed = s.draftRequests[0]!.lines!.map((l, i) => ({ ...l, quantity: i === 0 ? l.quantity + 1 : l.quantity, quantityText: null }));
+    const err = await save.execute({ organizationId: ORG, id: r.invoiceId, lines: changed, stockReviewOverride: "force_skip", stockReviewOverrideReason: "Decidido na revisão." }).then(() => null, (e: unknown) => e);
+    expect(err).not.toBeInstanceOf(StockReviewRemovalConfirmationRequiredError);
+    expect(s.draftDelete.calls.map((c) => c.invoiceId)).toContain(r.invoiceId);
+  });
 });
