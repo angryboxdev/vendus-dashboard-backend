@@ -135,4 +135,41 @@ describe("Liquidação agrupada → faturas pagas em cadeia", () => {
     ]);
     expect(payment.reopened).toEqual(["inv-old"]);
   });
+
+  it("fatura que fica sem movimento: reabre o pagamento do banco e só depois normaliza o estado de conciliação", async () => {
+    const movementRepo = new FakeBankMovementRepository();
+    const linkRepo = new FakeBankMovementEntityLinkRepository();
+    const reconciliation = new FakeInvoiceReconciliationWrite();
+    const invoiceRead = new FakeInvoiceMatchRead();
+    const payment = new RecordingInvoicePayment();
+    await linkRepo.saveAll(organizationId, [
+      { id: "l-1", movementId: "mov-x", entityType: "invoice", entityId: "inv-old", amountCents: 12_300, allocatedAmountCents: 12_300, entityLabel: "FT-old" },
+    ]);
+    invoiceRead.setcandidates(organizationId, [invoice({ id: "inv-old", status: "paid", reconciliationStatus: "reconciled" })]);
+    const base: GroupedSettlementWritePort = {
+      async confirm() {
+        invoiceRead.setcandidates(organizationId, [invoice({ id: "inv-old", status: "paid", reconciliationStatus: "pending_reconciliation" })]);
+        return { reconciliationStatus: "saida_nao_justificada" };
+      },
+    };
+    const write = new GroupedSettlementPaymentCascadeWrite(base, invoiceRead, movementRepo, linkRepo, payment, reconciliation);
+    await write.confirm(organizationId, "mov-x", []);
+    expect(payment.reopened).toEqual(["inv-old"]);
+    expect(reconciliation.unreconciledCalls).toEqual(["inv-old"]);
+  });
+});
+
+describe("Anular associação → ordem dos passos", () => {
+  it("desfaz primeiro o pagamento do banco e só depois grava o estado de conciliação", async () => {
+    const order: string[] = [];
+    const base = new FakeInvoiceReconciliationWrite();
+    const originalUnreconciled = base.markUnreconciled.bind(base);
+    base.markUnreconciled = async (org, id) => { order.push("conciliacao"); await originalUnreconciled(org, id); };
+    const payment: InvoicePaymentPort = {
+      async settle() {},
+      async reopen() { order.push("reabrir"); },
+    };
+    await new InvoicePaymentCascadeWrite(base, new FakeInvoiceMatchRead(), payment).markUnreconciled(organizationId, "inv-1");
+    expect(order).toEqual(["reabrir", "conciliacao"]);
+  });
 });

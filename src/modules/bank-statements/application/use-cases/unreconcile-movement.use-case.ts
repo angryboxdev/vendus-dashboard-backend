@@ -5,6 +5,7 @@ import type { InvoiceMatchReadPort } from "../../domain/ports/out/invoice-match-
 import type { InvoiceReconciliationWritePort } from "../../domain/ports/out/invoice-reconciliation-write.port.js";
 import type { UnreconcileMovementCommand, UnreconcileMovementPort } from "../../domain/ports/in/bank-statement.ports.js";
 import type { OccurrencePaymentPort } from "../../domain/ports/out/occurrence-payment.port.js";
+import { invoiceCoverage } from "../../domain/services/invoice-coverage.service.js";
 
 export class UnreconcileMovementUseCase implements UnreconcileMovementPort {
   constructor(
@@ -53,9 +54,10 @@ export class UnreconcileMovementUseCase implements UnreconcileMovementPort {
           const inv = invoiceMap.get(invoiceId);
           if (!inv) return;
 
-          if (totalAllocated === 0) {
+          const coverage = invoiceCoverage(totalAllocated, inv.totalWithVat);
+          if (coverage === "none") {
             await this.invoiceReconciliationWrite.markUnreconciled(organizationId, invoiceId);
-          } else if (totalAllocated >= inv.totalWithVat - 1) {
+          } else if (coverage === "full") {
             await this.invoiceReconciliationWrite.markReconciled(organizationId, invoiceId, movement.bookingDate, movement.bankAccountId);
           } else {
             await this.invoiceReconciliationWrite.markPartiallyReconciled(organizationId, invoiceId);

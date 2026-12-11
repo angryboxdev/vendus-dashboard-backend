@@ -43,8 +43,9 @@ export class InvoicePaymentCascadeWrite implements InvoiceReconciliationWritePor
   }
 
   async markUnreconciled(organizationId: OrganizationId, invoiceId: string): Promise<void> {
-    await this.base.markUnreconciled(organizationId, invoiceId);
+    // Primeiro desfaz o pagamento feito pelo banco; o estado de conciliação depende de a fatura ficar ou não paga.
     await this.payment.reopen(organizationId, invoiceId);
+    await this.base.markUnreconciled(organizationId, invoiceId);
   }
 }
 
@@ -59,6 +60,8 @@ export class GroupedSettlementPaymentCascadeWrite implements GroupedSettlementWr
     private readonly movementRepo: BankMovementRepositoryPort,
     private readonly linkRepo: BankMovementEntityLinkRepositoryPort,
     private readonly payment: InvoicePaymentPort,
+    /** Normaliza o estado de conciliação das que ficaram sem movimento (a função SQL deixa-as sempre «pendentes»). */
+    private readonly reconciliationWrite?: InvoiceReconciliationWritePort,
   ) {}
 
   async confirm(organizationId: OrganizationId, movementId: string, links: GroupedSettlementLinkInput[]): Promise<GroupedSettlementWriteResult> {
@@ -70,8 +73,15 @@ export class GroupedSettlementPaymentCascadeWrite implements GroupedSettlementWr
 
     const movement = await this.movementRepo.findById(organizationId, movementId);
     for (const after of await this.invoiceRead.findByIds(organizationId, ids)) {
-      if (after.documentType !== "invoice") continue;
-      if (after.reconciliationStatus === "reconciled") {
+      if (after.documentType !== "invoice") {
+        if (after.reconciliationStatus === "pending_reconciliation") await this.reconciliationWrite?.markUnreconciled(organizationId, after.id);
+        continue;
+      }
+      if (after.reconciliationStatus === "pending_reconciliation") {
+        // Sem nenhum movimento: desfaz o pagamento do banco e só depois decide entre «sem banco» e «a confirmar».
+        await this.payment.reopen(organizationId, after.id);
+        await this.reconciliationWrite?.markUnreconciled(organizationId, after.id);
+      } else if (after.reconciliationStatus === "reconciled") {
         await this.payment.settle(organizationId, {
           invoiceId: after.id,
           paidAt: after.paidAt ?? (movement ? ymd(movement.bookingDate) : ymd(new Date())),

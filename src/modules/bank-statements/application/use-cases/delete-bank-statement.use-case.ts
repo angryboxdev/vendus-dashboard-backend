@@ -6,6 +6,7 @@ import type { InvoiceMatchReadPort } from "../../domain/ports/out/invoice-match-
 import type { InvoiceReconciliationWritePort } from "../../domain/ports/out/invoice-reconciliation-write.port.js";
 import type { OccurrencePaymentPort } from "../../domain/ports/out/occurrence-payment.port.js";
 import { StatementNotFoundError } from "../../domain/errors.js";
+import { invoiceCoverage } from "../../domain/services/invoice-coverage.service.js";
 
 /** O que é preciso para devolver as faturas ao estado certo quando os movimentos do extrato desaparecem. */
 export interface StatementDeletionDeps {
@@ -69,9 +70,9 @@ export class DeleteBankStatementUseCase implements DeleteBankStatementPort {
     for (const l of remainingLinks) allocated.set(l.entityId, (allocated.get(l.entityId) ?? 0) + l.allocatedAmountCents);
 
     for (const inv of invoices) {
-      const total = allocated.get(inv.id) ?? 0;
-      if (total === 0) await invoiceReconciliationWrite.markUnreconciled(organizationId, inv.id);
-      else if (total < inv.totalWithVat - 1) await invoiceReconciliationWrite.markPartiallyReconciled(organizationId, inv.id);
+      const coverage = invoiceCoverage(allocated.get(inv.id) ?? 0, inv.totalWithVat);
+      if (coverage === "none") await invoiceReconciliationWrite.markUnreconciled(organizationId, inv.id);
+      else if (coverage === "partial") await invoiceReconciliationWrite.markPartiallyReconciled(organizationId, inv.id);
       // ainda totalmente paga por outros movimentos: o estado não muda
     }
   }

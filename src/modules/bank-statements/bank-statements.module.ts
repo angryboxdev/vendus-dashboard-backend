@@ -177,7 +177,7 @@ export function createBankStatementsModule(
     entityLinkRepo,
     supplierNameRead,
   );
-  const groupedSettlementWrite = new GroupedSettlementPaymentCascadeWrite(baseGroupedSettlementWrite, invoiceRead, movementRepo, entityLinkRepo, invoicePaymentAdapter);
+  const groupedSettlementWrite = new GroupedSettlementPaymentCascadeWrite(baseGroupedSettlementWrite, invoiceRead, movementRepo, entityLinkRepo, invoicePaymentAdapter, baseInvoiceReconciliationWrite);
   const confirmGroupedSettlement = new ConfirmGroupedSettlementUseCase(groupedSettlementWrite);
 
   // Adapter in

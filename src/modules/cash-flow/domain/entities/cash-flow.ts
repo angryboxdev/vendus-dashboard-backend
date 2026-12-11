@@ -116,8 +116,8 @@ export interface ExpenseSources {
 }
 
 /**
- * Fatura com competência no mês ainda sem pagamento: estado «por pagar» ou «em atraso» e sem nenhum
- * movimento do banco conciliado. Entra na DRE do mês como gasto (competência), pelo total com IVA.
+ * Fatura com competência no mês ainda por pagar («por pagar» ou «em atraso»). Entra na DRE do mês como
+ * gasto (competência) pelo valor com IVA que os movimentos do banco associados ainda não cobrem.
  */
 export interface UnpaidInvoice {
   id: string;

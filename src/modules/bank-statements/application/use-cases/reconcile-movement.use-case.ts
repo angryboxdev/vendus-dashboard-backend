@@ -13,6 +13,7 @@ import type {
   ReconcileMovementPort,
 } from "../../domain/ports/in/bank-statement.ports.js";
 import type { InvoiceReconciliationWritePort } from "../../domain/ports/out/invoice-reconciliation-write.port.js";
+import { invoiceCoverage } from "../../domain/services/invoice-coverage.service.js";
 
 export class ReconcileMovementUseCase implements ReconcileMovementPort {
   constructor(
@@ -202,11 +203,11 @@ export class ReconcileMovementUseCase implements ReconcileMovementPort {
           const totalAllocated = allocByInvoice.get(invoiceId) ?? 0;
           const inv = invoiceMap.get(invoiceId);
           if (!inv) return; // safety guard
-          const invoiceTotalWithVat = inv.totalWithVat;
+          const coverage = invoiceCoverage(totalAllocated, inv.totalWithVat);
 
-          if (totalAllocated === 0) {
+          if (coverage === "none") {
             await this.invoiceReconciliationWrite.markUnreconciled(organizationId, invoiceId);
-          } else if (totalAllocated >= invoiceTotalWithVat - 1) {
+          } else if (coverage === "full") {
             await this.invoiceReconciliationWrite.markReconciled(organizationId, invoiceId, movement.bookingDate, movement.bankAccountId);
           } else {
             await this.invoiceReconciliationWrite.markPartiallyReconciled(organizationId, invoiceId);

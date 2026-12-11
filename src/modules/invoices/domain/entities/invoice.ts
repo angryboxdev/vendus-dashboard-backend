@@ -569,6 +569,8 @@ export class Invoice {
       paidAt: null,
       paymentMethod: null,
       paymentNotes: null,
+      // A conta veio do movimento que deixou de estar associado.
+      paymentBankAccountId: null,
       updatedAt: new Date(),
     });
   }

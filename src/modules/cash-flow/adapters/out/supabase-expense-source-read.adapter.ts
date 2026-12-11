@@ -41,14 +41,17 @@ const UNPAID_STATUSES = ["pending", "overdue"];
 export class SupabaseExpenseSourceReadAdapter implements ExpenseSourceReadPort, UnpaidInvoicesReadPort {
   constructor(private readonly scopedQuery: ScopedQueryFactory) {}
 
-  /** Por pagar e sem movimento conciliado, com competência (`competence_date`, senão `invoice_date`) no intervalo. */
+  /**
+   * Por pagar, com competência (`competence_date`, senão `invoice_date`) no intervalo, pelo valor ainda não
+   * coberto por movimentos do banco (o que já foi pago entra na DRE pelo próprio movimento). Não depende de
+   * `reconciliation_status`: uma fatura reaberta ou paga em parte pelo banco continua a contar pelo que falta.
+   */
   async unpaidInvoices(organizationId: OrganizationId, from: string, to: string): Promise<UnpaidInvoice[]> {
     const base = () =>
       this.scopedQuery(organizationId)
         .table("invoices")
         .select("id, total_with_vat")
         .in("status", UNPAID_STATUSES)
-        .eq("reconciliation_status", "none")
         .gt("total_with_vat", 0);
     const [withCompetence, byInvoiceDate] = await Promise.all([
       base().gte("competence_date", from).lte("competence_date", to),
@@ -56,11 +59,20 @@ export class SupabaseExpenseSourceReadAdapter implements ExpenseSourceReadPort, 
     ]);
     for (const r of [withCompetence, byInvoiceDate]) if (r.error) throw new Error(r.error.message);
     const rows = [...(withCompetence.data ?? []), ...(byInvoiceDate.data ?? [])] as unknown as { id: string; total_with_vat: number | string }[];
-    const data = await this.invoices(organizationId, rows.map((r) => r.id));
+    const ids = rows.map((r) => r.id);
+    const [data, links] = await Promise.all([
+      this.invoices(organizationId, ids),
+      this.select<{ entity_type: string; entity_id: string; allocated_amount_cents: number | string }>(
+        organizationId, "bank_movement_entity_links", "entity_type, entity_id, allocated_amount_cents", "entity_id", ids,
+      ),
+    ]);
+    const allocated = new Map<string, number>();
+    for (const l of links) if (l.entity_type === "invoice") allocated.set(l.entity_id, (allocated.get(l.entity_id) ?? 0) + Math.abs(Number(l.allocated_amount_cents)));
     return rows.flatMap((r) => {
       const d = data.get(r.id);
       // Valores das faturas já em cêntimos (bigint).
-      return d ? [{ id: r.id, totalCents: Math.round(Number(r.total_with_vat)), data: d }] : [];
+      const openCents = Math.round(Number(r.total_with_vat)) - (allocated.get(r.id) ?? 0);
+      return d && openCents > 1 ? [{ id: r.id, totalCents: openCents, data: d }] : [];
     });
   }
 
