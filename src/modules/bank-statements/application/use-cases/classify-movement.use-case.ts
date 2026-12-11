@@ -95,6 +95,7 @@ export class ClassifyMovementUseCase implements ClassifyMovementPort {
         movementId: updated.id,
         paidAt: updated.bookingDate.toISOString().slice(0, 10),
         bankAccountId: updated.bankAccountId,
+        amountCents: Math.abs(updated.amount),
       });
     }
     try {

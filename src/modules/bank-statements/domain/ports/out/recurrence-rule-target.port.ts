@@ -19,6 +19,6 @@ export interface RecurrenceRuleTargetPort {
   listPayees?(organizationId: OrganizationId): Promise<{ id: string; payeeName: string }[]>;
   settle(
     organizationId: OrganizationId,
-    input: { recurrenceId: string; movementId: string; paidAt: string; bankAccountId: string | null },
+    input: { recurrenceId: string; movementId: string; paidAt: string; bankAccountId: string | null; amountCents?: number },
   ): Promise<{ occurrenceId: string; paidNow: boolean } | null>;
 }

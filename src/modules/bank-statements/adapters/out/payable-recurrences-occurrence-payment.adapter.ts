@@ -13,7 +13,7 @@ export class PayableRecurrencesOccurrencePaymentAdapter implements OccurrencePay
     private readonly reopenFromBank: ReopenOccurrenceFromBankPort,
   ) {}
 
-  async settle(organizationId: OrganizationId, input: { occurrenceId: string; movementId: string; paidAt: string; bankAccountId: string | null }): Promise<void> {
+  async settle(organizationId: OrganizationId, input: { occurrenceId: string; movementId: string; paidAt: string; bankAccountId: string | null; amountCents?: number }): Promise<void> {
     const result = await this.settleFromBank.execute({ organizationId, ...input });
     if (result === "invoice_required") throw new OccurrenceRequiresInvoiceError(input.occurrenceId);
   }

@@ -21,8 +21,8 @@ export interface RecurrenceLinkingResult {
 
 /**
  * Regras ligadas a uma recorrência: cada movimento passa a estar ligado à ocorrência do mês (que fica paga).
- * Sem resposta segura (ou sem as portas), o movimento sai da lista e fica «Por conciliar». Por mês, o primeiro
- * pagamento (o maior, no mesmo dia) fica com a ocorrência; os seguintes ficam por conciliar.
+ * Sem resposta segura (ou sem as portas), o movimento sai da lista e fica «Por conciliar». Vários pagamentos do
+ * mesmo mês (salário pago em duas vezes) ligam-se todos à ocorrência desse mês e o real é a soma (2026-12-11).
  * Não grava os movimentos — quem chama grava e, se falhar, chama `reopenSettled`.
  */
 export async function linkRuleRecurrences(
@@ -40,7 +40,6 @@ export async function linkRuleRecurrences(
   const byPayee = await payeeLinks(organizationId, plain, deps);
   if (linked.length === 0 && byPayee.size === 0) return { matches: plain, settled: [] };
 
-  const claimed = new Set<string>();
   const kept: RuleMatch[] = [];
   const settled: RecurrenceLinkingResult["settled"] = [];
   for (const m of linked) {
@@ -49,9 +48,9 @@ export async function linkRuleRecurrences(
       movementId: m.original.id,
       paidAt: m.original.bookingDate.toISOString().slice(0, 10),
       bankAccountId: m.original.bankAccountId,
+      amountCents: Math.abs(m.original.amount),
     });
-    if (!r || claimed.has(r.occurrenceId)) continue;
-    claimed.add(r.occurrenceId);
+    if (!r) continue;
     if (r.paidNow) settled.push({ occurrenceId: r.occurrenceId, movementId: m.original.id });
     kept.push({ ...m, updated: m.original.classifyByRule(m.rule, r.occurrenceId) });
   }
@@ -59,13 +58,12 @@ export async function linkRuleRecurrences(
   for (const m of plain) {
     const recurrenceId = byPayee.get(m.original.id);
     const r = recurrenceId
-      ? await deps.target.settle(organizationId, { recurrenceId, movementId: m.original.id, paidAt: m.original.bookingDate.toISOString().slice(0, 10), bankAccountId: m.original.bankAccountId })
+      ? await deps.target.settle(organizationId, { recurrenceId, movementId: m.original.id, paidAt: m.original.bookingDate.toISOString().slice(0, 10), bankAccountId: m.original.bankAccountId, amountCents: Math.abs(m.original.amount) })
       : null;
-    if (!r || claimed.has(r.occurrenceId)) {
+    if (!r) {
       plainKept.push(m);
       continue;
     }
-    claimed.add(r.occurrenceId);
     if (r.paidNow) settled.push({ occurrenceId: r.occurrenceId, movementId: m.original.id });
     plainKept.push({ ...m, updated: m.original.classifyByRule({ ...m.rule, justificationType: "contrato_recorrencia" }, r.occurrenceId) });
   }

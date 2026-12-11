@@ -472,7 +472,7 @@ do RH; devolve só id, nome e estado (RGPD — minimização). A UI (frontend) m
 «Colaborador» quando a categoria escolhida (grupo ou sub-categoria do centro de custo) é de
 salários ou o tipo é «Pessoal».
 
-**D15b — A que mês se refere o pagamento + conciliação automática (2026-10-27).** `Recurrence.paymentPeriodOffset` (coluna `payment_period_offset`, migração `20261202100000`): 0 = o próprio mês (renda), -1 = o mês anterior (salário de setembro pago em outubro). `SettleRecurrenceFromBankPort` (para os «Movimentos recorrentes» do bank-statements): ocorrência do mês do movimento + offset, gerada se faltar (respeita período/estado da recorrência; corrida na `uq_recurrence_period` → relê) → paga com a marca do movimento. **Só esse mês, nunca outro** — um segundo pagamento no mesmo mês (adiantamento) não vai pagar o mês seguinte por engano; fica por conciliar. Mês pago à mão e sem movimento → `linked` (o movimento passa a comprovativo, sem mexer no pagamento). Recorrências que exigem fatura e ocorrências com fatura → `not_applicable` (vão pela fatura). `GetRecurrenceForBankRulePort` dá o resumo para validar a regra.
+**D15b — A que mês se refere o pagamento + conciliação automática (2026-10-27).** `Recurrence.paymentPeriodOffset` (coluna `payment_period_offset`, migração `20261202100000`): 0 = o próprio mês (renda), -1 = o mês anterior (salário de setembro pago em outubro). `SettleRecurrenceFromBankPort` (para os «Movimentos recorrentes» do bank-statements): ocorrência do mês do movimento + offset, gerada se faltar (respeita período/estado da recorrência; corrida na `uq_recurrence_period` → relê) → paga com a marca do movimento. **Só esse mês, nunca outro** — um segundo pagamento no mesmo mês não vai pagar o mês seguinte por engano; desde 2026-12-11 soma-se a esse mês (ver «Valor real pelo banco»). Mês pago à mão e sem movimento → `linked` (o movimento passa a comprovativo, sem mexer no pagamento). Recorrências que exigem fatura e ocorrências com fatura → `not_applicable` (vão pela fatura). `GetRecurrenceForBankRulePort` dá o resumo para validar a regra.
 
 **D14 — `paused_at` em vez de um registo de eventos.**
 A vista «Histórico» precisa de saber quando cada recorrência começou (`start_date`), foi
@@ -511,6 +511,13 @@ depois da data de encerramento — antes ficavam no calendário e em «A pagar»
 passa a anular em vez de apagar a linha: numa recorrência ativa a leitura seguinte voltava a gerá-la, e
 apagava também as pagas (uma paga não se anula). `ListPayeeRecurrencesForBankPort`: recorrências ativas
 sem fatura pelo nome de quem recebe, para o bank-statements ligar pagamentos de regras sem recorrência.
+
+### Valor real pelo banco, vários pagamentos e «exige fatura» segue o contrato (2026-12-11)
+
+- **Real = soma dos movimentos (sem fatura).** O comando de pagamento pelo banco traz `amountCents`; `markPaid(…, paidAmountCents)` grava-o como real (Gabriel: 1 400 € pagos, 1 350 € previstos). Com fatura o real é sempre o da fatura. Desfazer o último movimento volta ao previsto (`reopenPayment` limpa o real sem fatura).
+- **Vários movimentos na mesma ocorrência** (salário pago em duas vezes): numa ocorrência já paga pelo banco e sem fatura, o movimento seguinte soma-se (`setBankPaidAmount`). Base = o real gravado ou, nas pagas antes desta versão, a soma dos movimentos ligados; o próprio movimento conta à parte porque o bank-statements só o grava como ligado depois (na mesma importação os anteriores ainda não estão gravados). Desligar um movimento com outros ligados mantém-na paga com a soma dos que ficam e passa a nota para um deles. Paga à mão → continua «já paga» (o movimento fica como comprovativo).
+- **«Exige fatura» segue o contrato.** Mudar o contrato passa a regra para as ocorrências em aberto e sem fatura (`syncRequireInvoice`, no `UpdateRecurrenceUseCase`); o pagamento pelo banco também a acerta antes de decidir (ocorrências criadas antes da mudança — a renda ficou «à espera de fatura» depois de o contrato deixar de exigir).
+- Renda paga fora do prazo: o pagamento é da fatura que paga (a de 3/12 é a fatura de outubro) — associa-se no novo ecrã pela ocorrência desse mês («Fatura», faturas do fornecedor de qualquer mês).
 
 ## Como testar
 

@@ -53,11 +53,14 @@ describe("Movimento recorrente ligado a uma recorrência → paga a ocorrência 
     expect(await pay("2027-01-05", "mov-2")).toMatchObject({ result: "paid", period: "2026-12" });
   });
 
-  it("segundo pagamento no mesmo mês: não vai pagar o mês seguinte — fica por conciliar", async () => {
-    const { occurrenceRepo, rec, pay, generate } = await setup({ offset: -1 });
+  it("segundo pagamento no mesmo mês: soma-se ao mesmo mês — nunca vai pagar o mês seguinte", async () => {
+    const { occurrenceRepo, rec, generate, recurrenceRepo, links } = await setup({ offset: -1 });
     await generate(10); // outubro já gerado (em aberto)
-    await pay("2026-10-05", "mov-1");
-    expect(await pay("2026-10-05", "mov-2")).toEqual({ result: "not_applicable", reason: "not_open" });
+    const settle = new SettleRecurrenceFromBankUseCase(recurrenceRepo, occurrenceRepo, links);
+    const pay = (movementId: string, amountCents: number) => settle.execute({ organizationId, recurrenceId: rec.id, movementId, paidAt: "2026-10-05", bankAccountId: "acc-1", amountCents });
+    await pay("mov-1", 30_000);
+    expect(await pay("mov-2", 10_000)).toMatchObject({ result: "paid", period: "2026-09" });
+    expect((await occurrenceRepo.findByRecurrenceAndPeriod(organizationId, rec.id, "2026-09"))!.realAmountCents).toBe(40_000);
     expect((await occurrenceRepo.findByRecurrenceAndPeriod(organizationId, rec.id, "2026-10"))!.status).toBe("forecast");
   });
 

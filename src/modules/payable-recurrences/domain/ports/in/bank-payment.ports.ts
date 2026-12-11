@@ -13,11 +13,13 @@ export interface SettleOccurrenceFromBankCommand {
   /** Data do movimento (YYYY-MM-DD). */
   paidAt: string;
   bankAccountId: string | null;
+  /** Valor do movimento (positivo, cêntimos): sem fatura, passa a ser o real (soma dos movimentos). */
+  amountCents?: number;
 }
 
 /**
- * - `paid`: ficou paga agora.
- * - `already_paid`: já estava paga (ex.: segundo movimento do mesmo mês — fica ligado e soma ao real).
+ * - `paid`: ficou paga agora — ou já estava paga pelo banco e este movimento soma-se (vários pagamentos).
+ * - `already_paid`: paga por outra via (à mão) ou este movimento já conta — fica ligado sem mexer no pagamento.
  * - `skipped`: não existe ou está cancelada.
  * - `invoice_required`: tem fatura associada ou exige fatura — o movimento concilia-se com a FATURA (que paga a
  *   ocorrência em cadeia); ligá-lo à ocorrência deixaria a fatura e a conta a pagar em aberto (pagamento duplicado).
@@ -32,7 +34,7 @@ export interface SettleOccurrenceFromBankPort {
  * «Movimento recorrente» ligado a uma recorrência (conciliação automática de rendas e salários): escolhe a
  * ocorrência do mês a que o pagamento se refere (mês do movimento + `paymentPeriodOffset`), gerando-a se
  * ainda não existir, e deixa-a paga. Só esse mês — nunca outro: um segundo pagamento no mesmo mês (ex.:
- * adiantamento) não vai pagar o mês seguinte por engano; fica «Por conciliar» para decidir à mão.
+ * salário pago em duas vezes) soma-se a essa ocorrência; nunca vai pagar o mês seguinte por engano.
  */
 export interface SettleRecurrenceFromBankCommand {
   organizationId: OrganizationId;
@@ -41,13 +43,16 @@ export interface SettleRecurrenceFromBankCommand {
   /** Data do movimento (YYYY-MM-DD). */
   paidAt: string;
   bankAccountId: string | null;
+  /** Valor do movimento (positivo, cêntimos): sem fatura, passa a ser o real (soma dos movimentos). */
+  amountCents?: number;
 }
 
 /**
- * - `paid`: a ocorrência estava em aberto e ficou paga por este movimento.
+ * - `paid`: a ocorrência estava em aberto e ficou paga por este movimento, ou já estava paga pelo banco e
+ *   este movimento soma-se ao real.
  * - `linked`: já estava paga à mão e sem nenhum movimento — o movimento liga-se sem mexer no pagamento.
  * - `not_applicable`: recorrência inexistente/com fatura, mês fora do período, ocorrência cancelada, com
- *   fatura ou já paga por outro movimento → o movimento fica «Por conciliar».
+ *   fatura ou paga à mão com movimento → o movimento fica «Por conciliar».
  */
 export type SettleRecurrenceFromBankResult =
   | { result: "paid" | "linked"; occurrenceId: string; period: string }
@@ -88,6 +93,9 @@ export interface ReopenOccurrenceFromBankCommand {
 }
 
 export interface ReopenOccurrenceFromBankPort {
-  /** Só reabre se foi paga por ESTE movimento (nunca desfaz um pagamento feito por outra via). */
+  /**
+   * Só mexe se foi paga pelo banco. Com outros movimentos ainda ligados, fica paga e o real passa a ser a
+   * soma deles; sem nenhum, reabre se foi paga por ESTE movimento (nunca desfaz um pagamento de outra via).
+   */
   execute(command: ReopenOccurrenceFromBankCommand): Promise<boolean>;
 }
