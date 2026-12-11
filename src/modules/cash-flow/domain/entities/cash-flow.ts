@@ -62,7 +62,7 @@ export interface BankDebit {
 }
 
 export interface BankDebitLink {
-  entityType: "invoice" | "payable_entry";
+  entityType: "invoice" | "payable_entry" | "recurrence_occurrence";
   entityId: string;
   /** Parte do movimento atribuída a este documento. */
   amountCents: number;

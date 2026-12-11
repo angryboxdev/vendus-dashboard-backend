@@ -699,3 +699,9 @@ npx jest --testPathPattern="bank-statements|list-invoices"
 - **Leituras ainda pelo campo** (transição): DTOs do extrato/mês, fluxo de caixa/DRE, «A pagar» (`allocatedByEntity`) e a limpeza ao apagar fatura ignoram `recurrence_occurrence`. Passam para a tabela na F3b.
 - **Correção:** voltar a conciliar com faturas um movimento que pagava uma ocorrência (simples ou liquidação agrupada) reabre a ocorrência e tira a ligação — antes ficava paga sem movimento.
 - **Atenção:** este código grava `recurrence_occurrence` na tabela; correr o backend local (BD de produção) com ele antes de a migração estar aplicada faz falhar a gravação de movimentos associados a ocorrências.
+
+### F3b — leituras pela tabela (2026-12-11)
+
+- **Recorrências** (`SupabaseBankMovementLinkReadAdapter` do payable-recurrences) e **Fluxo de caixa / DRE** (`collectExpenseReferences`/`categorizeDebit`) leem as ocorrências pela tabela de ligações. O campo `matched_entity_*` só conta como associação fora do estado `sugestao` — antes a DRE tratava uma sugestão como documento aceite (0 casos em produção a 2026-12-11).
+- Equivalência garantida por teste (`expense-categorizer.test.ts`): a mesma saída pela ligação ou pelo campo dá as mesmas partes e referências. Os 20 movimentos da migração têm uma ligação cada, pelo valor inteiro — os números não mudam.
+- Continuam a usar o campo, dentro do próprio módulo (estado do agregado, escrito nos dois modelos): reabrir a ocorrência ao anular/limpar/eliminar extrato, validação de regras, sugestões do mês, `findDebitsWithoutDocument`. Os DTOs do extrato/mês e «A pagar» continuam sem o tipo novo (o frontend só conhece faturas e contas a pagar nas ligações).

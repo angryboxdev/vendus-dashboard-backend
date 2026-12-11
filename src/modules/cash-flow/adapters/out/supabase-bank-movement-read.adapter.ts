@@ -29,7 +29,7 @@ interface MovementRow {
 
 interface LinkRow {
   movement_id: string;
-  entity_type: "invoice" | "payable_entry";
+  entity_type: "invoice" | "payable_entry" | "recurrence_occurrence";
   entity_id: string;
   amount_cents: number | null;
   allocated_amount_cents: number | null;
@@ -102,8 +102,6 @@ export class SupabaseBankMovementReadAdapter implements BankMovementReadPort {
       const { data, error } = await this.scopedQuery(organizationId)
         .table("bank_movement_entity_links")
         .select("movement_id, entity_type, entity_id, amount_cents, allocated_amount_cents")
-        // A ocorrência ainda se lê pelo campo matched_entity_* (ADR-0051, transição).
-        .in("entity_type", ["invoice", "payable_entry"])
         .in("movement_id", movementIds.slice(i, i + IN_CHUNK));
       if (error) throw new Error(error.message);
       for (const row of (data ?? []) as unknown as LinkRow[]) {

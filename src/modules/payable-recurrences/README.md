@@ -542,3 +542,7 @@ sem fatura pelo nome de quem recebe, para o bank-statements ligar pagamentos de 
   `GenerateOccurrenceUseCase`, apesar do que a Fase 2 do `TRACKER.md` regista). O
   ticket 06 deu-lhe `organizationId` como a qualquer outro output port, por
   consistência, mas não o ligou nem alterou o seu comportamento.
+
+### Movimentos ligados pela tabela de ligações (2026-12-11, ADR-0051)
+
+`SupabaseBankMovementLinkReadAdapter` lê `bank_movement_entity_links` (`entity_type = recurrence_occurrence`) e depois os movimentos, em vez de `bank_movements.matched_entity_*`. Precisa da migração `20261231200000_bank_links_recurrence_occurrence` (que reconstrói as ligações antigas).

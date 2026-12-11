@@ -1,6 +1,6 @@
 # Financeiro interligado: uma só verdade por informação
 
-Status: aprovado 2026-12-11 (grilling) — F0, F1, F2 e F3a feitas (F3a com migração por aplicar); próxima: F3b (leituras pela tabela)
+Status: aprovado 2026-12-11 (grilling) — F0, F1, F2, F3a e F3b feitas (migração 20261231200000 por aplicar); próxima: F4 («a confirmar no banco»)
 Ramo: `faturas-v2` (backend; frontend no ramo de mesmo nome quando houver alterações)
 Âmbito: **funcionamento**, não visual. Faturas, Recorrências (incl. empréstimos), Bancos/Conciliação,
 Fluxo de caixa + DRE, Contabilidade/IVA. Stock e Fechos de caixa ficam fora.

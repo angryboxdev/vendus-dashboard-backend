@@ -84,6 +84,19 @@ describe("categorizeDebit", () => {
     expect(categorizeDebit(viaOccurrence, sources, catalog)[0]).toMatchObject({ groupId: "g-pes", categoryId: "c-enc" });
   });
 
+  it("ADR-0051: a ocorrência pela tabela de ligações dá o mesmo que pelo campo antigo; sugestões não contam", () => {
+    const sources = emptySources();
+    sources.occurrences.set("o1", { invoiceId: null, groupId: null, categoryId: "c-enc" });
+    const viaField = debit({ amountCents: 12_345, matchedEntityType: "recurrence_occurrence", matchedEntityId: "o1" });
+    const viaLink = debit({ amountCents: 12_345, matchedEntityType: "recurrence_occurrence", matchedEntityId: "o1", links: [{ entityType: "recurrence_occurrence", entityId: "o1", amountCents: 12_345 }] });
+    expect(categorizeDebit(viaLink, sources, catalog)).toEqual(categorizeDebit(viaField, sources, catalog));
+    expect(collectExpenseReferences([viaLink])).toEqual(collectExpenseReferences([viaField]));
+
+    const suggestion = debit({ reconciliationStatus: "sugestao", matchedEntityType: "recurrence_occurrence", matchedEntityId: "o1" });
+    expect(categorizeDebit(suggestion, sources, catalog)[0]).toMatchObject({ groupId: null, categoryId: null });
+    expect(collectExpenseReferences([suggestion]).occurrenceIds).toEqual([]);
+  });
+
   it("grupo que não está no catálogo conta como sem categoria", () => {
     const sources = emptySources();
     sources.payables.set("p1", { invoiceId: null, groupId: "centro-antigo" });
