@@ -424,15 +424,25 @@ describe("UpdateInvoiceUseCase", () => {
       expect(stockReviewDraftDelete.calls).toHaveLength(0);
     });
 
-    it("lança StockReviewRemovalConfirmationRequiredError quando há revisão pendente e não há confirmação", async () => {
+    it("lança StockReviewRemovalConfirmationRequiredError quando há revisão pendente, outra mudança e não há confirmação", async () => {
       const inv = makeInvoice();
       await repo.save(ORG_ID, inv);
       stockReviewStatusRead.seed(inv.id, { reviewId: "rev-1", status: "pending" });
 
       await expect(
-        useCase.execute({ organizationId: ORG_ID, id: inv.id, stockReviewOverride: "force_skip" }),
+        useCase.execute({ organizationId: ORG_ID, id: inv.id, stockReviewOverride: "force_create" }),
       ).rejects.toThrow(StockReviewRemovalConfirmationRequiredError);
       expect(stockReviewDraftDelete.calls).toHaveLength(0);
+    });
+
+    it("«Não entra no stock» é a própria confirmação: retira a revisão pendente sem perguntar (fatura NOS)", async () => {
+      const inv = makeInvoice();
+      await repo.save(ORG_ID, inv);
+      stockReviewStatusRead.seed(inv.id, { reviewId: "rev-1", status: "pending" });
+
+      const dto = await useCase.execute({ organizationId: ORG_ID, id: inv.id, stockReviewOverride: "force_skip", stockReviewOverrideReason: "Decidido na revisão." });
+      expect(dto.stockReviewOverride).toBe("force_skip");
+      expect(stockReviewDraftDelete.calls.map((c) => c.invoiceId)).toEqual([inv.id]);
     });
 
     it("com confirmação, apaga o rascunho e prossegue quando a revisão ainda não foi aplicada", async () => {

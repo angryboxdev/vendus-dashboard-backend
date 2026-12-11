@@ -22,7 +22,7 @@ import type { FiscalIdentityPort } from "../../domain/ports/out/fiscal-identity.
 import type { SupplierLookupPort } from "../../domain/ports/out/supplier-lookup.port.js";
 import type { InvoiceAmountsWritePort } from "../../domain/ports/out/invoice-amounts-write.port.js";
 import { reconcileForFinalize, storedLineCommand, withStoredReadingTexts } from "./shared-amounts.js";
-import { keepLinesUnderStockReview, type StockLockedLinesDeps } from "./shared-stock-locked-lines.js";
+import { keepLinesUnderStockReview, releaseStockReviewWhenSkipped, type StockLockedLinesDeps } from "./shared-stock-locked-lines.js";
 import type { FillSupplierLogosPort } from "../../domain/ports/in/supplier-logo.ports.js";
 import type { StockRoutingPort } from "../../domain/ports/out/stock-routing.port.js";
 import { resolveStockRouting } from "./shared-stock-routing.js";
@@ -120,12 +120,14 @@ export class ConfirmImportedInvoiceUseCase implements ConfirmImportedInvoicePort
 
     // F3c: linhas já em Compras por rever ficam (só a classificação muda); mudá-las exige confirmação.
     const storedBefore = await this.lineRepo.findByInvoiceId(command.organizationId, confirmed.id);
+    // «Não entra no stock» escolhido agora: retira a compra ainda por aplicar das Compras por rever.
+    await releaseStockReviewWhenSkipped(this.stockLines, { organizationId: command.organizationId, invoiceId: confirmed.id, override: command.stockReviewOverride, actor: command.actor ?? "sistema" });
     const kept = await keepLinesUnderStockReview(this.stockLines, {
       organizationId: command.organizationId,
       invoiceId: confirmed.id,
       storedLines: storedBefore,
       lineCommands: command.lines,
-      confirmRemoveStockReview: command.confirmRemoveStockReview,
+      confirmRemoveStockReview: command.confirmRemoveStockReview || command.stockReviewOverride === "force_skip",
       actor: command.actor ?? "sistema",
     });
     const requestLines = kept ? undefined : command.lines;

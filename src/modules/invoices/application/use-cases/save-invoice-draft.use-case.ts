@@ -1,4 +1,4 @@
-import { keepLinesUnderStockReview, type StockLockedLinesDeps } from "./shared-stock-locked-lines.js";
+import { keepLinesUnderStockReview, releaseStockReviewWhenSkipped, type StockLockedLinesDeps } from "./shared-stock-locked-lines.js";
 import { InvoiceLine } from "../../domain/entities/invoice-line.js";
 import type { UpdateInvoiceData } from "../../domain/entities/invoice.js";
 import { InvoiceNotDraftError, InvoiceNotFoundError, InvoiceVersionConflictError } from "../../domain/errors.js";
@@ -77,12 +77,14 @@ export class SaveInvoiceDraftUseCase {
     const storedBefore = await this.lineRepo.findByInvoiceId(command.organizationId, draft.id);
     // Textos lidos do documento (preço com todas as casas, quantidade, desconto) para as linhas sem eles.
     const storedAmounts = storedBefore.length ? await this.amountsWrite.read(command.organizationId, draft.id).catch(() => null) : null;
+    // «Não entra no stock» escolhido agora: retira a compra ainda por aplicar das Compras por rever.
+    await releaseStockReviewWhenSkipped(this.stockLines, { organizationId: command.organizationId, invoiceId: draft.id, override: command.stockReviewOverride, actor: command.actor ?? "sistema" });
     const kept = await keepLinesUnderStockReview(this.stockLines, {
       organizationId: command.organizationId,
       invoiceId: draft.id,
       storedLines: command.lines === undefined ? [] : storedBefore,
       lineCommands: command.lines,
-      confirmRemoveStockReview: command.confirmRemoveStockReview,
+      confirmRemoveStockReview: command.confirmRemoveStockReview || command.stockReviewOverride === "force_skip",
       actor: command.actor ?? "sistema",
     });
     const lineCommands = kept || command.lines === undefined ? undefined : withStoredReadingTexts(command.lines, storedBefore, storedAmounts);

@@ -61,7 +61,8 @@ export class UpdateInvoiceUseCase implements UpdateInvoicePort {
       await guardAgainstBlockingStockReview({
         organizationId: command.organizationId,
         invoiceId: command.id,
-        confirmRemoveStockReview: command.confirmRemoveStockReview,
+        // «Não entra no stock» escolhido agora é a própria confirmação (a compra por aplicar sai do Stock).
+        confirmRemoveStockReview: command.confirmRemoveStockReview || command.stockReviewOverride === "force_skip",
         actor: command.actor ?? "system",
         statusRead: this.stockReviewStatusRead,
         draftDelete: this.stockReviewDraftDelete,
