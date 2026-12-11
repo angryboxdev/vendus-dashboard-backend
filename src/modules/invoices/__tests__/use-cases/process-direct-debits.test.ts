@@ -2,6 +2,7 @@ import { ProcessDirectDebitsUseCase } from "../../application/use-cases/process-
 import { Invoice } from "../../domain/entities/invoice.js";
 import { FakeInvoiceRepository } from "../fakes/fake-invoice-repository.js";
 import { FakePayableEntryWrite } from "../fakes/fake-payable-entry-write.js";
+import { FakeOccurrenceSync } from "../fakes/fake-occurrence-sync.js";
 import { mintOrganizationId } from "../../../../kernel/organization-id.js";
 
 const ORG_ID = mintOrganizationId("org-test");
@@ -142,5 +143,16 @@ describe("ProcessDirectDebitsUseCase", () => {
 
     const updated = await invoiceRepo.findById(ORG_ID, inv.id);
     expect(updated?.paidAt?.toISOString().slice(0, 10)).toBe("2026-06-25");
+  });
+
+  it("a ocorrência ligada acompanha o débito direto", async () => {
+    const occurrenceSync = new FakeOccurrenceSync();
+    const withSync = new ProcessDirectDebitsUseCase(invoiceRepo, payableWrite, occurrenceSync);
+    const inv = makeDirectDebitInvoice({ directDebitDate: new Date("2026-01-05") });
+    await invoiceRepo.save(ORG_ID, inv);
+
+    await withSync.execute(ORG_ID);
+
+    expect(occurrenceSync.calls.map((c) => c.invoiceId)).toEqual([inv.id]);
   });
 });

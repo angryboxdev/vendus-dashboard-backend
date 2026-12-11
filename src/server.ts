@@ -310,7 +310,23 @@ const suggestStockRoutingProxy: SuggestStockRoutingPort = {
 // Identidade fiscal partilhada Financeiro/Stock (task v1.2 · F1): um documento real = uma identidade.
 const fiscalDocumentsModule = createFiscalDocumentsModule();
 // Criado antes das faturas: estas associam cada fatura lançada à recorrência (router montado mais abaixo).
-const payableRecurrencesModule = createPayableRecurrencesModule();
+const payableRecurrencesModule = createPayableRecurrencesModule({
+  // Ocorrência com fatura: paga-se a fatura (a ocorrência acompanha). O módulo das faturas é criado logo
+  // abaixo; a chamada só acontece num pedido, quando já existe.
+  invoicePayment: {
+    payInvoice: async (organizationId, input) => {
+      await invoicesModule.markInvoicePaid.execute({
+        organizationId,
+        id: input.invoiceId,
+        paidAt: input.paidAt,
+        channel: input.channel,
+        bankAccountId: input.bankAccountId,
+        paymentMethod: input.paymentMethod,
+        paymentNotes: input.paymentNotes,
+      });
+    },
+  },
+});
 const invoicesModule = createInvoicesModule(
   financialBaseModule.createSupplier,
   recordInvoiceFinalizedForStockProxy,

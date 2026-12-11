@@ -198,7 +198,7 @@ export function createInvoicesModule(
     new FinancialBaseSupplierLogoAdapter(updateSupplierPort),
   );
 
-  const processDirectDebits = new ProcessDirectDebitsUseCase(invoiceRepo, payableWrite);
+  const processDirectDebits = new ProcessDirectDebitsUseCase(invoiceRepo, payableWrite, occurrenceSync);
   const payablesLedger = new SupabasePayablesLedgerReadAdapter(createScopedQuery);
   const listInvoices = new ListInvoicesUseCase(invoiceRepo, categoryReader, allocationRepo, lineRepo, { ledger: payablesLedger, organization: organizationIdentityRead });
   const listInvoiceLines = new ListInvoiceLinesUseCase(lineRepo, invoiceRepo);
@@ -328,7 +328,7 @@ export function createInvoicesModule(
     ),
     updateInvoice: new UpdateInvoiceUseCase(invoiceRepo, lineRepo, payableWrite, reconciliationCleanup, stockReviewStatusRead, stockReviewDraftDelete, fiscal, supplierLookup, audit, allocationRepo),
     markInvoicePaid,
-    setInvoiceStatus: new SetInvoiceStatusUseCase(invoiceRepo, payableWrite),
+    setInvoiceStatus: new SetInvoiceStatusUseCase(invoiceRepo, payableWrite, occurrenceSync),
     setLineDetailMode: new SetLineDetailModeUseCase(invoiceRepo),
     addInvoiceLine: new AddInvoiceLineUseCase(invoiceRepo, lineRepo, stockLines),
     updateInvoiceLine: new UpdateInvoiceLineUseCase(invoiceRepo, lineRepo),

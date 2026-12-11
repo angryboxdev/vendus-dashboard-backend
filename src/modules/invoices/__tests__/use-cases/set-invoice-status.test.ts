@@ -2,7 +2,8 @@ import { SetInvoiceStatusUseCase } from "../../application/use-cases/set-invoice
 import { FakeInvoiceRepository } from "../fakes/fake-invoice-repository.js";
 import { FakePayableEntryWrite } from "../fakes/fake-payable-entry-write.js";
 import { Invoice } from "../../domain/entities/invoice.js";
-import { InvoiceNotFoundError } from "../../domain/errors.js";
+import { InvoiceNotFoundError, InvoicePaidByBankError, PaidStatusRequiresPaymentError } from "../../domain/errors.js";
+import { FakeOccurrenceSync } from "../fakes/fake-occurrence-sync.js";
 import { mintOrganizationId } from "../../../../kernel/organization-id.js";
 
 const ORG_ID = mintOrganizationId("org-test");
@@ -20,12 +21,14 @@ const makeInvoice = () =>
 describe("SetInvoiceStatusUseCase", () => {
   let repo: FakeInvoiceRepository;
   let payableWrite: FakePayableEntryWrite;
+  let occurrenceSync: FakeOccurrenceSync;
   let useCase: SetInvoiceStatusUseCase;
 
   beforeEach(() => {
     repo = new FakeInvoiceRepository();
     payableWrite = new FakePayableEntryWrite();
-    useCase = new SetInvoiceStatusUseCase(repo, payableWrite);
+    occurrenceSync = new FakeOccurrenceSync();
+    useCase = new SetInvoiceStatusUseCase(repo, payableWrite, occurrenceSync);
   });
 
   it("muda estado para overdue", async () => {
@@ -76,13 +79,38 @@ describe("SetInvoiceStatusUseCase", () => {
     expect(payableWrite.cancelled).toContain(inv.id);
   });
 
-  it("marks the linked payable entry as paid when status is set to paid", async () => {
+  it("«paga» pelo seletor é recusada: só «Registar pagamento», com o meio (ADR-0047)", async () => {
     const inv = makeInvoice();
     await repo.save(ORG_ID, inv);
 
-    await useCase.execute({ organizationId: ORG_ID, id: inv.id, status: "paid" });
-    expect(payableWrite.markedPaid).toHaveLength(1);
-    expect(payableWrite.markedPaid[0]!.invoiceId).toBe(inv.id);
+    await expect(useCase.execute({ organizationId: ORG_ID, id: inv.id, status: "paid" })).rejects.toThrow(PaidStatusRequiresPaymentError);
+    expect((await repo.findById(ORG_ID, inv.id))!.status).toBe("pending");
+    expect(payableWrite.markedPaid).toHaveLength(0);
+  });
+
+  it("desfazer um pagamento à mão limpa o pagamento e reabre a conta a pagar e a ocorrência", async () => {
+    const inv = makeInvoice().markPaid(new Date("2026-06-10"), "acc-1", "transfer", "pago", "company_account");
+    await repo.save(ORG_ID, inv);
+
+    const dto = await useCase.execute({ organizationId: ORG_ID, id: inv.id, status: "pending" });
+
+    expect(dto.status).toBe("pending");
+    const saved = (await repo.findById(ORG_ID, inv.id))!;
+    expect(saved.paidAt).toBeNull();
+    expect(saved.paymentChannel).toBeNull();
+    expect(saved.paymentBankAccountId).toBeNull();
+    expect(saved.reconciliationStatus).toBe("none");
+    expect(payableWrite.reopened).toEqual([inv.id]);
+    expect(occurrenceSync.reopened).toEqual([inv.id]);
+  });
+
+  it("pagamento com movimentos do banco: não se desfaz aqui (anula-se na conciliação)", async () => {
+    const inv = makeInvoice().markPaidByBank(new Date("2026-06-10"), "acc-1");
+    await repo.save(ORG_ID, inv);
+
+    await expect(useCase.execute({ organizationId: ORG_ID, id: inv.id, status: "pending" })).rejects.toThrow(InvoicePaidByBankError);
+    expect((await repo.findById(ORG_ID, inv.id))!.status).toBe("paid");
+    expect(occurrenceSync.reopened).toEqual([]);
   });
 
   it("does not touch payable entry for non-synced statuses (overdue, review)", async () => {

@@ -270,6 +270,10 @@ export class ConfirmImportedInvoiceUseCase implements ConfirmImportedInvoicePort
         dueDate: finalInvoice.dueDate,
         amount: finalInvoice.totalWithVat,
       });
+      // Confirmada já paga: a conta a pagar nasce paga (antes ficava por pagar ao lado de uma fatura paga).
+      if (finalInvoice.status === "paid" && finalInvoice.paidAt) {
+        await this.payableWrite.markPaidByInvoiceId(command.organizationId, finalInvoice.id, finalInvoice.paidAt);
+      }
     }
 
     const supplierCodes = new Map(amounts.record.lines.map((r) => [r.lineId, r.supplierItemCode ?? null] as const));

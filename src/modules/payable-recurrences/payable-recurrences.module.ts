@@ -4,6 +4,7 @@ import { SetOccurrenceForecastsUseCase } from "./application/use-cases/set-occur
 import type { GetRecurrenceForBankRulePort, ListPayeeRecurrencesForBankPort, ReopenOccurrenceFromBankPort, SettleOccurrenceFromBankPort, SettleRecurrenceFromBankPort } from "./domain/ports/in/bank-payment.ports.js";
 import { GetRecurrenceForBankRuleUseCase, ListPayeeRecurrencesForBankUseCase, ReopenOccurrenceFromBankUseCase, SettleOccurrenceFromBankUseCase, SettleRecurrenceFromBankUseCase } from "./application/use-cases/occurrence-bank-payment.use-cases.js";
 import type { Router } from "express";
+import type { OccurrenceInvoicePaymentPort } from "./domain/ports/out/invoice-payment.port.js";
 import { createScopedQuery } from "../../infra/scoped-db/scoped-query.js";
 
 // Adapters out
@@ -84,7 +85,12 @@ export interface PayableRecurrencesModule {
  * por chamada. Todos os use cases e o domínio operam apenas contra
  * interfaces (ports).
  */
-export function createPayableRecurrencesModule(): PayableRecurrencesModule {
+export interface PayableRecurrencesModuleDeps {
+  /** Ocorrência com fatura → paga a fatura pelo módulo invoices (ligado em server.ts; criado depois deste). */
+  invoicePayment?: OccurrenceInvoicePaymentPort;
+}
+
+export function createPayableRecurrencesModule(deps: PayableRecurrencesModuleDeps = {}): PayableRecurrencesModule {
   // Adapters de saída
   const recurrenceRepo = new SupabaseRecurrenceRepository(createScopedQuery);
   const occurrenceRepo = new SupabaseOccurrenceRepository(createScopedQuery);
@@ -116,7 +122,7 @@ export function createPayableRecurrencesModule(): PayableRecurrencesModule {
     listOccurrences: new ListOccurrencesUseCase(occurrenceRepo, bankMovementLinkRead, invoiceAllocatedAmountRead, invoiceRead),
     getOccurrence: new GetOccurrenceUseCase(occurrenceRepo, bankMovementLinkRead, invoiceAllocatedAmountRead, invoiceRead),
     linkInvoiceToOccurrence,
-    markOccurrenceAsPaid: new MarkOccurrenceAsPaidUseCase(occurrenceRepo),
+    markOccurrenceAsPaid: new MarkOccurrenceAsPaidUseCase(occurrenceRepo, invoiceRead, deps.invoicePayment),
     cancelOccurrence: new CancelOccurrenceUseCase(occurrenceRepo),
     getLinkedInvoiceIds: new GetLinkedInvoiceIdsUseCase(occurrenceRepo, invoiceRead),
     // Batch
