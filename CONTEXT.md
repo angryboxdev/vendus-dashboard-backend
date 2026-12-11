@@ -241,9 +241,18 @@ sempre derivado: Por pagar / Em atraso, Paga parcialmente (falta X €), Paga ·
 Paga ✓ (movimento do banco associado), Paga fora do banco (numerário ou meio sem extrato), Paga por
 compensação (notas de crédito cobrem o total, sem dinheiro a sair). O extrato bancário é a prova do
 pagamento: associar o movimento **é** pagar. Anular a associação devolve a fatura ao estado anterior
-(Por pagar, ou a confirmar se o pagamento já tinha sido registado).
+(Por pagar, ou a confirmar se o pagamento já tinha sido registado). Uma ocorrência com fatura
+associada não tem pagamento próprio: **a fatura manda** — pagar a ocorrência paga a fatura e a
+ocorrência mostra o estado dela.
 _Avoid_: «marcar como paga» e «conciliar» como duas tarefas; «conciliada» nas faturas (o termo
 fica para os movimentos bancários).
+
+**Associação (movimento ↔ documento)**:
+A ligação entre um movimento bancário e o documento cujo pagamento prova — fatura, ocorrência de
+recorrência ou parcela —, com o valor alocado (parcial possível; um movimento pode pagar vários
+documentos e um documento vários movimentos). Associar é pagar; enquanto um movimento tiver
+documento associado, vale a categoria do documento na DRE, não a classificação do movimento. Ver ADR-0051.
+_Avoid_: «conciliar» para documentos (conciliado é estado do movimento); «match».
 
 **Registar pagamento**:
 Declaração manual de que uma fatura foi paga, sempre com o meio. O valor vem preenchido com o

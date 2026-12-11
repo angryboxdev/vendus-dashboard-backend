@@ -1,0 +1,98 @@
+# Financeiro interligado: uma só verdade por informação
+
+Status: aprovado 2026-12-11 (grilling) — Fase 0 feita; próxima: Fase 1
+Ramo: `faturas-v2` (backend; frontend no ramo de mesmo nome quando houver alterações)
+Âmbito: **funcionamento**, não visual. Faturas, Recorrências (incl. empréstimos), Bancos/Conciliação,
+Fluxo de caixa + DRE, Contabilidade/IVA. Stock e Fechos de caixa ficam fora.
+
+## 1. Decisões (utilizador, 2026-12-11)
+
+| # | Decisão |
+|---|---|
+| D1 | **Sem interruptores por módulo.** Tudo vem ligado por omissão e a informação fica sempre amarrada. Os módulos passam a falar entre si só por portas, para que um interruptor futuro (SaaS) seja só acrescentar — mas não se constrói agora. Um módulo ligado sem dados (ex.: sem extratos) tem de funcionar bem. |
+| D2 | **Pago à mão vs banco (ADR-0047):** o pagamento à mão é a verdade até haver movimento; associar o movimento **confirma**, sem mudar a data. A fatura paga à mão com a conta da empresa fica «Paga · a confirmar no banco». |
+| D3 | **Ao importar o extrato**, as faturas «a confirmar no banco» com movimento de mesmo valor e data próxima aparecem no topo como «Confirmar pagamento» (1 clique, **nunca automático**). «Possíveis pagamentos» (B8) passa a incluir as pagas à mão. |
+| D4 | **Alerta «a confirmar»** como na ADR-0047: quando chega o extrato que cobre a data do pagamento e não há movimento compatível — **não** por prazo fixo (rejeitado na ADR por dar falsos alarmes). |
+| D5 | **Classificar «sem fatura»** um movimento que bate certo com uma fatura «a confirmar no banco» → aviso antes (evita contar a dobrar e a fatura ficar por confirmar para sempre). |
+| D6 | **Ocorrência com fatura: a fatura manda.** Pagar a ocorrência paga a fatura (pela porta das faturas); a ocorrência mostra o estado da fatura. Sem fatura, a ocorrência tem o seu próprio pagamento. |
+| D7 | **Um só modelo de ligação movimento ↔ documento** (ADR-0051): as ocorrências passam a usar `bank_movement_entity_links`, como as faturas. |
+| D8 | **Categoria na DRE:** se o movimento tem documento associado, vale a categoria do documento. *Já é assim:* conciliar limpa a classificação própria do movimento (`bank-movement.ts` `multiReconcile`). Falta confirmar o caminho agrupado (SQL). |
+| D9 | **Dados antigos:** contagem só de leitura → correção com simulação a seco → aprovação. |
+| D10 | **Fora desta revisão:** pagamento por compensação, compromissos gravados no servidor, página real «A pagar». |
+| D11 | **Parcelas (`payable-entries`):** o glossário já diz que «A pagar» as substitui. Não se desenvolvem; associar um movimento a uma parcela passa a pagá-la pela porta das faturas enquanto existirem (proposta — ver §5). |
+
+## 2. Mapa de hoje (verificado no código, 2026-12-11)
+
+### 2.1 Caminhos que põem uma fatura «paga»
+
+| Caminho | Atualiza ocorrência / parcela? | Problema |
+|---|---|---|
+| `PATCH /invoices/:id/paid` (`MarkInvoicePaidUseCase`) | sim / sim | — (caminho certo) |
+| Conciliação de um movimento → `SettleInvoiceFromBankUseCase` | sim / sim | escreve `reconciliation_status` diretamente a partir de bank-statements |
+| Conciliação agrupada (`fn_reconcile_movement_grouped`, SQL) | via cascata | **SQL grava `invoices.status`/`paid_at` diretamente** |
+| Parcela marcada paga → porta `markInvoicePaid` | sim / sim | — |
+| Débito direto (cron `process-direct-debits`) | **não** / sim | ocorrência fica por pagar |
+| `PATCH /:id/status` = `paid` (`SetInvoiceStatus`) | **não** / sim | **sem `paid_at` nem meio** |
+| Confirmar importação com «já paga» | **não** / **não** | — |
+| Ocorrência marcada paga (`/occurrences/:id/pay`) | — | **a fatura ligada nunca fica paga** |
+| Movimento associado a uma parcela | **nada muda** | parcela e fatura ficam por pagar |
+
+### 2.2 Desfazer
+- Anular associação: reabre só o que foi pago pelo banco (pagamento à mão sobrevive ✅), mas
+  **`markUnreconciled` grava `pending_reconciliation` em vez de `none`** (adapter e SQL) → a DRE só conta
+  como «por pagar» faturas com `none` → **a fatura sai da DRE**.
+- `reopenBankPayment` não limpa `reconciliation_status` nem a conta de pagamento.
+- `PATCH /status` de volta a por pagar não reabre ocorrência/parcela nem limpa `paid_at`.
+
+### 2.3 Conciliação
+- Faturas e parcelas: tabela de ligações (N:N, valores parciais). Ocorrências: campo único
+  `bank_movements.matched_entity_*` (1:1). Dois modelos.
+- **Notas de crédito:** a cobertura é `totalAllocated >= totalWithVat - 1` com total negativo → sempre
+  verdade → qualquer associação parcial conta como «conciliada». O SQL usa `abs()`: os dois caminhos discordam.
+- «Pago pelo banco» é reconhecido pelo texto em `payment_notes` — editar as notas quebra a reabertura.
+
+### 2.4 Quem lê o quê
+- Fluxo de caixa / DRE / Controle geral: leem **diretamente** as tabelas de faturas, linhas, ocorrências,
+  contratos, parcelas e banco. Sem extrato não há gasto real (coerente).
+- DRE «faturas por pagar»: `status in (pending, overdue)` **e** `reconciliation_status = none` → ignora
+  pagamentos parciais (banco ou à mão) e as reabertas com o bug acima.
+- Contabilidade/IVA: por portas; não depende de pagamento nem banco.
+- Frontend: Faturas V2 pede saldos em aberto a Bancos **sem tratar erro** (falha a página toda).
+
+### 2.5 Contagem nos dados (2026-12-11, só leitura, 1 organização com casos)
+| Caso | Nº |
+|---|---:|
+| Por pagar, sem ligações, estado ≠ `none` (sai da DRE) | 1 |
+| Por pagar com ligação parcial / com pagamento manual parcial | 0 / 0 |
+| NC «conciliada» sem cobertura total | 0 |
+| Paga sem data | 0 |
+| Fatura paga ↔ ocorrência por pagar (ambos sentidos) | 0 |
+| Fatura paga ↔ parcela por pagar (ambos sentidos) | 0 |
+| Paga à mão sem movimento total (a confirmar / fora do banco / histórico) | 51 |
+| Parcelas: pagas 54, pendentes 18, canceladas 8; sem fatura 14; com movimento 6 | 80 |
+| Movimentos ligados a ocorrência pelo campo único (a migrar em D7) | 20 |
+
+Os bugs existem no código mas quase não estragaram dados: corrigir agora é barato.
+
+## 3. Fases
+
+Cada fase: testes verdes → relatório → autorização para a seguinte. Migrações e produção só com aprovação.
+
+| Fase | Conteúdo | Migração |
+|---|---|---|
+| **F1 — bugs da conciliação** | anular → `none` quando não resta cobertura (adapter + SQL); cobertura das NC por valor absoluto (alinhar com SQL); `reopenBankPayment` limpa conciliação; DRE «por pagar» pelo valor em dívida (ligações + pagamento manual parcial), não pelo `reconciliation_status` | só a função SQL (`create or replace`) |
+| **F2 — um só caminho para «paga»** | ocorrência com fatura paga a fatura (D6); `SetInvoiceStatus` deixa de aceitar `paid` (usa Registar pagamento); débito direto e confirmar importação passam pelo mesmo caso de uso que sincroniza ocorrência/parcela; parcela associada a movimento paga-se (D11); SQL agrupado deixa de gravar `invoices.status` | função SQL |
+| **F3 — um só modelo de ligação** (D7, ADR-0051) | `entity_type = recurrence_occurrence` nas ligações; reconstruir as 20 ligações; leituras (cash-flow, recorrências) passam a usar a tabela | sim (aditiva + backfill) |
+| **F4 — «a confirmar no banco»** (D3–D5) | «Confirmar pagamento» no topo após importação; B8 inclui pagas à mão; alerta por extrato que cobre a data; aviso ao classificar sem fatura | não |
+| **F5 — dados antigos** (D9) | corrigir o que a contagem mostrar depois de F1–F3 (hoje: 1 fatura), a seco primeiro | só dados, com aprovação |
+| **F6 — fronteiras** (D1) | cash-flow e outros deixam de ler/escrever tabelas de outros módulos; passam por portas. Frontend: erros de outra área não derrubam a página | não |
+
+## 4. Riscos
+- F1 muda a DRE «por pagar» (passa a contar parciais): hoje 0 casos, mas confirmar com a conferência.
+- F2 muda o comportamento de `/occurrences/:id/pay` com fatura: o frontend tem de mostrar que a fatura também fica paga.
+- F3 toca o caminho mais usado da conciliação: testes de integração + simulação a seco nos 20 movimentos.
+
+## 5. Em aberto
+- **D11 — parcelas:** confirmar se se encerram (migrar para «A pagar») ou se continuam com o comportamento de D11. 14 não têm fatura.
+- **Ocorrência que exige fatura paga antes de a fatura chegar:** a adenda da ADR-0047 diz que pode
+  (aviso «falta a fatura»), mas o código recusa (`OccurrenceInvoiceRequiredError`). Qual vale?
