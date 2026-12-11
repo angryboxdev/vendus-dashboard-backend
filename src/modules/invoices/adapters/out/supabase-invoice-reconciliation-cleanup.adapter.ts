@@ -57,6 +57,7 @@ export class SupabaseInvoiceReconciliationCleanupAdapter
     const { data: remainingLinks, error: linksErr } = await this.scopedQuery(organizationId)
       .table("bank_movement_entity_links")
       .select("movement_id")
+      .in("entity_type", ["invoice", "payable_entry"])
       .in("movement_id", movementIds);
     if (linksErr) throw new Error(linksErr.message);
 

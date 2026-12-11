@@ -105,6 +105,29 @@ describe("ReconcileMovementUseCase", () => {
     expect(links[0]!.allocatedAmountCents).toBe(70_000);
   });
 
+  it("o movimento pagava uma ocorrência e passa a pagar uma fatura → a ocorrência reabre (ADR-0051)", async () => {
+    const paidOccurrence = movement.classify({ justificationType: "contrato_recorrencia", matchedEntityType: "recurrence_occurrence", matchedEntityId: "occ-1" });
+    expect(paidOccurrence.associatedOccurrenceId).toBe("occ-1");
+    await repo.update(organizationId, paidOccurrence);
+    const reopened: { occurrenceId: string; movementId: string }[] = [];
+    const withOccurrences = new ReconcileMovementUseCase(repo, hint, invoiceRead, payableRead, linkRepo, invoiceReconWrite, {
+      async settle() {},
+      async reopen(_org, input) { reopened.push(input); },
+    });
+    invoiceRead.setcandidates(organizationId, [makeInvoice("inv-42", 70_000)]);
+
+    await withOccurrences.execute({ organizationId, movementId: movement.id,
+      entityLinks: [{ entityType: "invoice", entityId: "inv-42", allocatedAmountCents: 70_000 }],
+    });
+
+    expect(reopened).toEqual([{ occurrenceId: "occ-1", movementId: movement.id }]);
+    expect((await repo.findById(organizationId, movement.id))!.associatedOccurrenceId).toBeNull();
+  });
+
+  it("uma sugestão de ocorrência não é uma associação", () => {
+    expect(movement.markAsSuggestion("recurrence_occurrence", "occ-1", 0.8).associatedOccurrenceId).toBeNull();
+  });
+
   it("single payable_entry exact match → conciliado_com_fatura", async () => {
     payableRead.setCandidates(organizationId, [makePayable("pe-7", 70_000)]);
 

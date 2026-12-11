@@ -14,6 +14,7 @@ import type {
 } from "../../domain/ports/in/bank-statement.ports.js";
 import type { InvoiceReconciliationWritePort } from "../../domain/ports/out/invoice-reconciliation-write.port.js";
 import { invoiceCoverage } from "../../domain/services/invoice-coverage.service.js";
+import type { OccurrencePaymentPort } from "../../domain/ports/out/occurrence-payment.port.js";
 
 export class ReconcileMovementUseCase implements ReconcileMovementPort {
   constructor(
@@ -23,6 +24,8 @@ export class ReconcileMovementUseCase implements ReconcileMovementPort {
     private readonly payableRead: PayableEntryMatchReadPort,
     private readonly linkRepo: BankMovementEntityLinkRepositoryPort,
     private readonly invoiceReconciliationWrite: InvoiceReconciliationWritePort,
+    /** O movimento pagava uma ocorrência e passa a pagar documentos: a ocorrência reabre (antes ficava paga sem movimento). */
+    private readonly occurrencePayment?: OccurrencePaymentPort,
   ) {}
 
   async execute(command: ReconcileMovementCommand): Promise<void> {
@@ -151,6 +154,9 @@ export class ReconcileMovementUseCase implements ReconcileMovementPort {
     await this.movementRepo.update(organizationId, updated);
     await this.linkRepo.deleteByMovementId(organizationId, movement.id);
     await this.linkRepo.saveAll(organizationId, links);
+    if (this.occurrencePayment && movement.associatedOccurrenceId) {
+      await this.occurrencePayment.reopen(organizationId, { occurrenceId: movement.associatedOccurrenceId, movementId: movement.id });
+    }
 
     // ── 10. Save learning hint — only for single-entity full-movement matches ─
 

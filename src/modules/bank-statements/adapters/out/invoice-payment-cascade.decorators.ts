@@ -7,6 +7,7 @@ import type {
 } from "../../domain/ports/out/grouped-settlement-write.port.js";
 import type { InvoiceMatchReadPort } from "../../domain/ports/out/invoice-match-read.port.js";
 import type { InvoicePaymentPort } from "../../domain/ports/out/invoice-payment.port.js";
+import type { OccurrencePaymentPort } from "../../domain/ports/out/occurrence-payment.port.js";
 import type { BankMovementRepositoryPort } from "../../domain/ports/out/bank-movement-repository.port.js";
 import type { BankMovementEntityLinkRepositoryPort } from "../../domain/ports/out/bank-movement-entity-link-repository.port.js";
 
@@ -62,14 +63,22 @@ export class GroupedSettlementPaymentCascadeWrite implements GroupedSettlementWr
     private readonly payment: InvoicePaymentPort,
     /** Normaliza o estado de conciliação das que ficaram sem movimento (a função SQL deixa-as sempre «pendentes»). */
     private readonly reconciliationWrite?: InvoiceReconciliationWritePort,
+    /** O movimento pagava uma ocorrência e passa a liquidar faturas: a ocorrência reabre e a ligação sai. */
+    private readonly occurrencePayment?: OccurrencePaymentPort,
   ) {}
 
   async confirm(organizationId: OrganizationId, movementId: string, links: GroupedSettlementLinkInput[]): Promise<GroupedSettlementWriteResult> {
     const previous = await this.linkRepo.findByMovementIds(organizationId, [movementId]);
+    const previousOccurrence = (await this.movementRepo.findById(organizationId, movementId))?.associatedOccurrenceId ?? null;
     const ids = [...new Set([...links.map((l) => l.entityId), ...previous.filter((l) => l.entityType === "invoice").map((l) => l.entityId)])];
     const before = new Map((await this.invoiceRead.findByIds(organizationId, ids)).map((i) => [i.id, i]));
 
     const result = await this.base.confirm(organizationId, movementId, links);
+    if (previousOccurrence) {
+      // A função SQL limpa matched_entity_* mas só mexe nas ligações de fatura (ADR-0051).
+      await this.linkRepo.replaceOccurrenceLinks(organizationId, movementId, []);
+      await this.occurrencePayment?.reopen(organizationId, { occurrenceId: previousOccurrence, movementId });
+    }
 
     const movement = await this.movementRepo.findById(organizationId, movementId);
     for (const after of await this.invoiceRead.findByIds(organizationId, ids)) {

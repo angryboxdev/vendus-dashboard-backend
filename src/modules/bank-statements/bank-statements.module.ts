@@ -130,7 +130,6 @@ export function createBankStatementsModule(
   // Use cases
   const listStatements = new ListBankStatementsUseCase(statementRepo);
   const getStatement = new GetBankStatementUseCase(statementRepo, movementRepo, entityLinkRepo);
-  const reconcileMovement = new ReconcileMovementUseCase(movementRepo, movementHint, invoiceRead, payableRead, entityLinkRepo, invoiceReconciliationWrite);
   // Recorrências (payable-recurrences, ligado em server.ts): movimento ligado a uma ocorrência → paga.
   const occurrencePayment = recurrencePayment
     ? new PayableRecurrencesOccurrencePaymentAdapter(recurrencePayment.settle, recurrencePayment.reopen)
@@ -140,6 +139,7 @@ export function createBankStatementsModule(
     occurrencePayment && recurrencePayment?.settleRecurrence && recurrencePayment.getRecurrence
       ? { target: new PayableRecurrencesRuleTargetAdapter(recurrencePayment.getRecurrence, recurrencePayment.settleRecurrence, recurrencePayment.listPayeeRecurrences), occurrencePayment }
       : undefined;
+  const reconcileMovement = new ReconcileMovementUseCase(movementRepo, movementHint, invoiceRead, payableRead, entityLinkRepo, invoiceReconciliationWrite, occurrencePayment);
   const unreconcileMovement = new UnreconcileMovementUseCase(movementRepo, entityLinkRepo, invoiceRead, invoiceReconciliationWrite, occurrencePayment);
   const classifyMovement = new ClassifyMovementUseCase(movementRepo, occurrencePayment, { linkRepo: entityLinkRepo, unreconcile: unreconcileMovement });
   const importStatement = new ImportBankStatementUseCase(statementRepo, movementRepo, bankAccountRead, accountResolver, ruleRepo, recurrenceLinking);
@@ -177,7 +177,7 @@ export function createBankStatementsModule(
     entityLinkRepo,
     supplierNameRead,
   );
-  const groupedSettlementWrite = new GroupedSettlementPaymentCascadeWrite(baseGroupedSettlementWrite, invoiceRead, movementRepo, entityLinkRepo, invoicePaymentAdapter, baseInvoiceReconciliationWrite);
+  const groupedSettlementWrite = new GroupedSettlementPaymentCascadeWrite(baseGroupedSettlementWrite, invoiceRead, movementRepo, entityLinkRepo, invoicePaymentAdapter, baseInvoiceReconciliationWrite, occurrencePayment);
   const confirmGroupedSettlement = new ConfirmGroupedSettlementUseCase(groupedSettlementWrite);
 
   // Adapter in

@@ -299,6 +299,14 @@ export class BankMovement {
   }
 
   /** Tem categoria (centro de custo) — conta na rubrica certa da DRE, conciliado ou não. */
+  /**
+   * Ocorrência de recorrência cujo pagamento este movimento prova (associação real, não sugestão).
+   * Escrita também em `bank_movement_entity_links` (ADR-0051) sempre que o movimento é gravado.
+   */
+  get associatedOccurrenceId(): string | null {
+    return this.reconciliationStatus === "justificado" && this.matchedEntityType === "recurrence_occurrence" ? this.matchedEntityId : null;
+  }
+
   get hasClassification(): boolean {
     return this.costCenterCategoryId !== null || this.costCenterGroupId !== null;
   }

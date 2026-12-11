@@ -46,7 +46,7 @@ export class SupabasePayablesLedgerReadAdapter implements PayablesLedgerReadPort
 
   async allocatedByEntity(organizationId: OrganizationId) {
     const data = await readAllPages((from, to) =>
-      this.scopedQuery(organizationId).table("bank_movement_entity_links").select("entity_type, entity_id, allocated_amount_cents").order("id").range(from, to),
+      this.scopedQuery(organizationId).table("bank_movement_entity_links").select("entity_type, entity_id, allocated_amount_cents").in("entity_type", ["invoice", "payable_entry"]).order("id").range(from, to),
     );
     const invoice = new Map<string, number>();
     const payable = new Map<string, number>();

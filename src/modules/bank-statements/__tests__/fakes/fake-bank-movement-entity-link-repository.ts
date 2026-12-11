@@ -37,6 +37,11 @@ export class FakeBankMovementEntityLinkRepository implements BankMovementEntityL
     );
   }
 
+  async replaceOccurrenceLinks(organizationId: OrganizationId, movementId: string, links: BankMovementEntityLink[]): Promise<void> {
+    const kept = this.linksFor(organizationId).filter((l) => !(l.movementId === movementId && l.entityType === "recurrence_occurrence"));
+    this.links.set(organizationId, [...kept, ...links]);
+  }
+
   async deleteByMovementId(organizationId: OrganizationId, movementId: string): Promise<void> {
     const list = this.linksFor(organizationId);
     this.links.set(

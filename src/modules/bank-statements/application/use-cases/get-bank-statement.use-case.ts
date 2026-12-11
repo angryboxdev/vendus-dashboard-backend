@@ -37,7 +37,8 @@ function toMovementDto(m: BankMovement, links: BankMovementEntityLink[], compute
     supplierId: m.supplierId,
     vatRate: m.vatRate,
     vatIncluded: m.vatIncluded,
-    entityLinks: links.map((l) => ({
+    // A ocorrência continua a chegar pelo campo matched_entity_* (ADR-0051, transição): o ecrã só conhece faturas e contas a pagar aqui.
+    entityLinks: links.flatMap((l) => (l.entityType === "recurrence_occurrence" ? [] : [{ ...l, entityType: l.entityType }])).map((l) => ({
       id: l.id,
       entityType: l.entityType,
       entityId: l.entityId,
