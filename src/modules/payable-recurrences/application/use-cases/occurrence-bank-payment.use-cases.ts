@@ -80,8 +80,9 @@ export class SettleOccurrenceFromBankUseCase implements SettleOccurrenceFromBank
       return added === "added" ? "paid" : "already_paid";
     }
     const occurrence = await followContract(this.recurrenceRepo, this.occurrenceRepo, command.organizationId, found);
-    // Com fatura (ou à espera dela): o movimento concilia-se com a fatura, que paga a ocorrência em cadeia.
-    if (occurrence.invoiceId !== null || occurrence.requireInvoice) return "invoice_required";
+    // Com fatura: o movimento concilia-se com a fatura, que paga a ocorrência em cadeia. À espera dela
+    // (exige fatura, ainda sem ela): fica paga com o aviso «falta a fatura» (ADR-0047, adenda).
+    if (occurrence.invoiceId !== null) return "invoice_required";
     const paid = occurrence.markPaid(
       new Date(`${command.paidAt}T00:00:00.000Z`),
       "transfer",
@@ -136,7 +137,6 @@ export class SettleRecurrenceFromBankUseCase implements SettleRecurrenceFromBank
     const { organizationId } = command;
     const recurrence = await this.recurrenceRepo.findById(organizationId, command.recurrenceId);
     if (!recurrence) return { result: "not_applicable", reason: "not_found" };
-    if (recurrence.requireInvoice) return { result: "not_applicable", reason: "invoice_required" };
 
     const [y, m] = command.paidAt.split("-").map(Number) as [number, number];
     const target = shiftPeriod(y, m, recurrence.paymentPeriodOffset);
@@ -145,7 +145,7 @@ export class SettleRecurrenceFromBankUseCase implements SettleRecurrenceFromBank
     const occurrence = await followContract(undefined, this.occurrenceRepo, organizationId, found, recurrence);
     if (occurrence.invoiceId !== null) return { result: "not_applicable", reason: "invoice_required" };
 
-    if (occurrence.status === "forecast") {
+    if (occurrence.status === "forecast" || occurrence.status === "awaiting_invoice") {
       const paid = occurrence.markPaid(
         new Date(`${command.paidAt}T00:00:00.000Z`),
         "transfer",

@@ -1,5 +1,5 @@
 import { RecurrenceOccurrence, computeOccurrenceDisplayState } from "../../domain/entities/recurrence-occurrence.js";
-import { OccurrenceInvalidTransitionError, OccurrenceInvoiceRequiredError } from "../../domain/errors.js";
+import { OccurrenceInvalidTransitionError } from "../../domain/errors.js";
 
 const BASE_PROPS = {
   recurrenceId: "rec-1",
@@ -50,9 +50,11 @@ describe("RecurrenceOccurrence.linkInvoice", () => {
     expect(() => RecurrenceOccurrence.create(BASE_PROPS).linkInvoice("inv-1", 0)).toThrow("realAmountCents must be greater than zero");
   });
 
-  it("lança OccurrenceInvalidTransitionError se já está paid", () => {
-    const occ = RecurrenceOccurrence.create(BASE_PROPS).markPaid(PAID_AT);
-    expect(() => occ.linkInvoice("inv-1", 100)).toThrow(OccurrenceInvalidTransitionError);
+  it("paga sem fatura: associar a fatura mantém-na paga; paga com outra fatura: recusa", () => {
+    const paid = RecurrenceOccurrence.create(BASE_PROPS).markPaid(PAID_AT);
+    expect(paid.linkInvoice("inv-1", 100).status).toBe("paid");
+    const withInvoice = RecurrenceOccurrence.create(BASE_PROPS).linkInvoice("inv-1", 100).markPaid(PAID_AT);
+    expect(() => withInvoice.linkInvoice("inv-2", 100)).toThrow(OccurrenceInvalidTransitionError);
   });
 });
 
@@ -71,9 +73,15 @@ describe("RecurrenceOccurrence.markPaid", () => {
     expect(occ.status).toBe("paid");
   });
 
-  it("lança OccurrenceInvoiceRequiredError se requireInvoice=true e fatura não vinculada", () => {
-    const occ = RecurrenceOccurrence.create({ ...BASE_PROPS, requireInvoice: true });
-    expect(() => occ.markPaid(PAID_AT)).toThrow(OccurrenceInvoiceRequiredError);
+  it("exige fatura mas ainda sem ela: fica paga com o aviso «falta a fatura» (ADR-0047, adenda)", () => {
+    const occ = RecurrenceOccurrence.create({ ...BASE_PROPS, requireInvoice: true }).markPaid(PAID_AT, "direct_debit");
+    expect(occ.status).toBe("paid");
+    expect(occ.missingInvoice).toBe(true);
+    // A fatura chega depois: continua paga e o aviso desaparece.
+    const linked = occ.linkInvoice("inv-1", 12_000);
+    expect(linked.status).toBe("paid");
+    expect(linked.invoiceId).toBe("inv-1");
+    expect(linked.missingInvoice).toBe(false);
   });
 
   it("lança OccurrenceInvalidTransitionError se já está paid", () => {

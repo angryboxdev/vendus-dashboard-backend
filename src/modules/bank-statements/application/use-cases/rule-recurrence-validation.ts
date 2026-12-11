@@ -36,11 +36,6 @@ export async function assertRecurrenceRule(
   const recurrence = await deps.target.describe(organizationId, rule.recurrenceId);
   if (!recurrence) throw new InvalidRuleError("A recorrência escolhida não existe.");
   if (recurrence.status === "closed") throw new InvalidRuleError(`A recorrência «${recurrence.name}» está encerrada.`);
-  if (recurrence.requireInvoice) {
-    throw new InvalidRuleError(
-      `A recorrência «${recurrence.name}» exige fatura: os pagamentos concilia-se com a fatura, que paga a recorrência.`,
-    );
-  }
 
   const text = recurringMatchText(rule.descriptionContains);
   const twin = (await deps.ruleRepo.findAll(organizationId, true)).find(

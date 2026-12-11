@@ -198,12 +198,12 @@ describe("Travas ao criar uma regra ligada a uma recorrência", () => {
     await expect(create.execute(cmd)).resolves.toMatchObject({ recurrenceId: "rec-a" });
   });
 
-  it("recusa recorrência inexistente, encerrada ou que exige fatura", async () => {
+  it("recusa recorrência inexistente ou encerrada; aceita a que exige fatura (paga com «falta a fatura»)", async () => {
     await expect(create.execute({ ...cmd, recurrenceId: "nao-existe" })).rejects.toThrow(InvalidRuleError);
     target.recurrences.set("rec-a", { id: "rec-a", name: "X", status: "closed", requireInvoice: false });
     await expect(create.execute(cmd)).rejects.toThrow(/encerrada/);
     target.recurrences.set("rec-a", { id: "rec-a", name: "X", status: "active", requireInvoice: true });
-    await expect(create.execute(cmd)).rejects.toThrow(/exige fatura/);
+    await expect(create.execute(cmd)).resolves.toBeDefined();
   });
 
   it("recusa outra regra ativa com o mesmo texto na conta", async () => {

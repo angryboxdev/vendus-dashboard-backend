@@ -101,7 +101,7 @@ export function createPayableRecurrencesModule(deps: PayableRecurrencesModuleDep
   const employeeDirectory = new SupabaseEmployeeDirectoryReadAdapter(createScopedQuery);
 
   // Fatura ↔ recorrência
-  const linkInvoiceToOccurrence = new LinkInvoiceToOccurrenceUseCase(occurrenceRepo, invoiceRead);
+  const linkInvoiceToOccurrence = new LinkInvoiceToOccurrenceUseCase(occurrenceRepo, invoiceRead, deps.invoicePayment);
   const linkInvoiceToRecurrence = new LinkInvoiceToRecurrenceUseCase(recurrenceRepo, occurrenceRepo, linkInvoiceToOccurrence);
   const autoLinkInvoice = new AutoLinkInvoiceUseCase(recurrenceRepo, occurrenceRepo, invoiceRead, linkInvoiceToRecurrence);
   const releaseInvoiceLinks = new ReleaseInvoiceLinksUseCase(occurrenceRepo, invoiceRead);

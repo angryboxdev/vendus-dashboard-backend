@@ -162,7 +162,7 @@ Instância mensal (ou trimestral/anual) de uma recorrência. Identificada por
 
 **`OccurrenceStatus`:** `forecast | awaiting_invoice | invoice_linked | paid | cancelled`
 
-Transições válidas: `forecast → paid` (pagamento directo), `forecast → awaiting_invoice` (quando `requireInvoice=true`), `awaiting_invoice → invoice_linked` (ao vincular fatura), `invoice_linked → paid`, qualquer estado não-pago → `cancelled`.
+Transições válidas: `forecast → paid` (pagamento directo), `forecast → awaiting_invoice` (quando `requireInvoice=true`), `awaiting_invoice → invoice_linked` (ao vincular fatura), `invoice_linked → paid`, `awaiting_invoice → paid` (exige fatura mas foi paga antes de ela chegar: `missingInvoice` = «falta a fatura», desde 2026-12-11), `paid` sem fatura `→ paid` com fatura (a fatura chega depois e fica paga na mesma data, pela porta das faturas), qualquer estado não-pago → `cancelled`.
 
 ### `OccurrenceGeneratorService`
 
@@ -459,7 +459,7 @@ do previsto) — eliminando a ambiguidade sem inventar um novo limiar arbitrári
 em cêntimos). Se for "parcial", só a ligação do movimento é criada, e o estado computado
 (`partially_paid`) reflecte isso normalmente até chegar outro movimento.
 
-**D14 — Pagamento pela conciliação bancária (2026-10-27).** `SettleOccurrenceFromBankPort` / `ReopenOccurrenceFromBankPort` (para o bank-statements): um movimento ligado a uma ocorrência deixa-a `paid` (data do movimento, `transfer`, conta do movimento) mesmo com valor diferente do previsto — decisão do utilizador; a diferença continua visível pelos movimentos ligados (`paidAmountCents`/`differenceCents`). A nota do pagamento guarda o id do movimento e só esse movimento a pode reabrir (`reopenPayment`: volta a fatura ligada / à espera de fatura / previsão); pagamentos marcados à mão nunca são desfeitos. Resultado explícito (`paid` / `already_paid` / `skipped` / `invoice_required`). **Ocorrência com fatura associada ou que exige fatura → `invoice_required`** (correção 2026-10-27): o movimento concilia-se com a fatura, que paga a ocorrência em cadeia; pagar só a ocorrência deixava a fatura e a conta a pagar em aberto (risco de pagamento duplicado). O bank-statements recusa a classificação (409) sem gravar nada.
+**D14 — Pagamento pela conciliação bancária (2026-10-27).** `SettleOccurrenceFromBankPort` / `ReopenOccurrenceFromBankPort` (para o bank-statements): um movimento ligado a uma ocorrência deixa-a `paid` (data do movimento, `transfer`, conta do movimento) mesmo com valor diferente do previsto — decisão do utilizador; a diferença continua visível pelos movimentos ligados (`paidAmountCents`/`differenceCents`). A nota do pagamento guarda o id do movimento e só esse movimento a pode reabrir (`reopenPayment`: volta a fatura ligada / à espera de fatura / previsão); pagamentos marcados à mão nunca são desfeitos. Resultado explícito (`paid` / `already_paid` / `skipped` / `invoice_required`). **Ocorrência com fatura associada → `invoice_required`** (correção 2026-10-27; desde 2026-12-11 «exige fatura» sem fatura já não bloqueia: fica paga com «falta a fatura», ADR-0047 adenda — o mesmo nas regras de movimentos recorrentes): o movimento concilia-se com a fatura, que paga a ocorrência em cadeia; pagar só a ocorrência deixava a fatura e a conta a pagar em aberto (risco de pagamento duplicado). O bank-statements recusa a classificação (409) sem gravar nada.
 
 **D13 — Recorrência de salários: colaborador por `employee_id`, nome em `supplier_name`.**
 Uma recorrência de salários é uma por colaborador. Guarda-se `employee_id` (FK composta
