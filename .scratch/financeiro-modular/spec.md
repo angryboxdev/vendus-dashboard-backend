@@ -94,8 +94,8 @@ Cada fase: testes verdes → relatório → autorização para a seguinte. Migra
 
 ## 5. Em aberto
 - **D11 — parcelas:** confirmar se se encerram (migrar para «A pagar») ou se continuam com o comportamento de D11. 14 não têm fatura.
-- **Ocorrência que exige fatura paga antes de a fatura chegar:** a adenda da ADR-0047 diz que pode
-  (aviso «falta a fatura»), mas o código recusa (`OccurrenceInvoiceRequiredError`). Qual vale?
+- ~~Ocorrência que exige fatura paga antes de a fatura chegar~~ — **resolvido** (c12d5124, F2): vale a adenda da
+  ADR-0047; paga-se com o aviso «falta a fatura» e a fatura que chega depois fica paga na mesma data.
 
 ## F4 — decisões de implementação (2026-12-12)
 
