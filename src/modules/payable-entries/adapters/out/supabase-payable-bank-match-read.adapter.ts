@@ -1,18 +1,15 @@
 import type { OrganizationId } from "../../../../kernel/organization-id.js";
 import type { ScopedQueryFactory } from "../../../../infra/scoped-db/scoped-query.js";
 import type {
-  PayableEntryMatchCandidate,
-  PayableEntryMatchReadPort,
-} from "../../domain/ports/out/payable-entry-match-read.port.js";
+  PayableBankMatchDto,
+} from "../../domain/ports/in/bank-match-read.port.js";
+import type { PayableBankMatchStorePort } from "../../domain/ports/out/payable-bank-match-store.port.js";
 
-/**
- * Cross-module adapter: reads from the `payable_entries` table without importing
- * any code from the payable-entries module.
- */
-export class SupabasePayableEntryMatchReadAdapter implements PayableEntryMatchReadPort {
+/** `payable_entries` (só leitura) para a conciliação bancária. SQL vindo do bank-statements (F6b-4), igual. */
+export class SupabasePayableBankMatchReadAdapter implements PayableBankMatchStorePort {
   constructor(private readonly scopedQuery: ScopedQueryFactory) {}
 
-  private mapRow(row: Record<string, unknown>): PayableEntryMatchCandidate {
+  private mapRow(row: Record<string, unknown>): PayableBankMatchDto {
     return {
       id: row.id as string,
       supplierId: (row.supplier_id as string | null) ?? null,
@@ -28,7 +25,7 @@ export class SupabasePayableEntryMatchReadAdapter implements PayableEntryMatchRe
   async findByIds(
     organizationId: OrganizationId,
     ids: string[]
-  ): Promise<PayableEntryMatchCandidate[]> {
+  ): Promise<PayableBankMatchDto[]> {
     if (ids.length === 0) return [];
     const { data, error } = await this.scopedQuery(organizationId)
       .table("payable_entries")
@@ -46,7 +43,7 @@ export class SupabasePayableEntryMatchReadAdapter implements PayableEntryMatchRe
       dateTo: string;
       toleranceCents?: number;
     }
-  ): Promise<PayableEntryMatchCandidate[]> {
+  ): Promise<PayableBankMatchDto[]> {
     const tolerance = opts.toleranceCents ?? 0;
     const min = opts.amountCents - tolerance;
     const max = opts.amountCents + tolerance;
@@ -64,5 +61,19 @@ export class SupabasePayableEntryMatchReadAdapter implements PayableEntryMatchRe
     if (error) throw new Error(error.message);
 
     return (data ?? []).map((row) => this.mapRow(row as unknown as Record<string, unknown>));
+  }
+
+  async listInvoiceLinks(organizationId: OrganizationId): Promise<{ id: string; invoiceId: string }[]> {
+    const PAGE = 1000;
+    const rows: { id: string; invoiceId: string }[] = [];
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await this.scopedQuery(organizationId).table("payable_entries").select("id, invoice_id")
+        .not("invoice_id", "is", null).order("id").range(from, from + PAGE - 1);
+      if (error) throw new Error(error.message);
+      const page = (data ?? []) as unknown as Array<{ id: string; invoice_id: string }>;
+      rows.push(...page.map((e) => ({ id: e.id, invoiceId: e.invoice_id })));
+      if (page.length < PAGE) break;
+    }
+    return rows;
   }
 }

@@ -7,6 +7,9 @@ import type { Router } from "express";
 import type { OccurrenceInvoicePaymentPort } from "./domain/ports/out/invoice-payment.port.js";
 import { createScopedQuery } from "../../infra/scoped-db/scoped-query.js";
 import type { OccurrenceFinanceReadPort } from "./domain/ports/in/finance-read.port.js";
+import type { OccurrenceBankMatchReadPort } from "./domain/ports/in/bank-match-read.port.js";
+import { OccurrenceBankMatchReadUseCase } from "./application/use-cases/occurrence-bank-match-read.use-case.js";
+import { SupabaseOccurrenceBankMatchReadAdapter } from "./adapters/out/supabase-occurrence-bank-match-read.adapter.js";
 import { OccurrenceFinanceReadUseCase } from "./application/use-cases/occurrence-finance-read.use-case.js";
 import { SupabaseOccurrenceFinanceReadAdapter } from "./adapters/out/supabase-occurrence-finance-read.adapter.js";
 
@@ -70,6 +73,8 @@ export interface PayableRecurrencesModule {
   syncOccurrencePayment: SyncOccurrencePaymentFromInvoicePort;
   /** Para o módulo cash-flow: fatura, categoria do contrato, mês e nome das ocorrências conciliadas (F6b-3). */
   occurrenceFinanceRead: OccurrenceFinanceReadPort;
+  /** Para o módulo bank-statements: ocorrências sem fatura para associar a um movimento (F6b-4). */
+  occurrenceBankMatchRead: OccurrenceBankMatchReadPort;
   /** Para o módulo bank-statements: movimento ligado a uma ocorrência → paga; desconciliado → reabre. */
   settleOccurrenceFromBank: SettleOccurrenceFromBankPort;
   reopenOccurrenceFromBank: ReopenOccurrenceFromBankPort;
@@ -166,6 +171,7 @@ export function createPayableRecurrencesModule(deps: PayableRecurrencesModuleDep
     releaseInvoiceLinks,
     syncOccurrencePayment: new SyncOccurrencePaymentFromInvoiceUseCase(occurrenceRepo),
     occurrenceFinanceRead: new OccurrenceFinanceReadUseCase(new SupabaseOccurrenceFinanceReadAdapter(createScopedQuery)),
+    occurrenceBankMatchRead: new OccurrenceBankMatchReadUseCase(new SupabaseOccurrenceBankMatchReadAdapter(createScopedQuery)),
     settleOccurrenceFromBank: new SettleOccurrenceFromBankUseCase(occurrenceRepo, bankMovementLinkRead, recurrenceRepo),
     reopenOccurrenceFromBank: new ReopenOccurrenceFromBankUseCase(occurrenceRepo, bankMovementLinkRead),
     settleRecurrenceFromBank: new SettleRecurrenceFromBankUseCase(recurrenceRepo, occurrenceRepo, bankMovementLinkRead),

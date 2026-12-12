@@ -23,8 +23,6 @@ import { createScopedQuery } from "../../infra/scoped-db/scoped-query.js";
 import { SupabaseBankStatementImportRepository } from "./adapters/out/supabase-bank-statement-import.repository.js";
 import { SupabaseBankMovementRepository } from "./adapters/out/supabase-bank-movement.repository.js";
 import { SupabaseBankReconciliationRuleRepository } from "./adapters/out/supabase-bank-reconciliation-rule.repository.js";
-import { SupabaseInvoiceMatchReadAdapter } from "./adapters/out/supabase-invoice-match-read.adapter.js";
-import { SupabasePayableEntryMatchReadAdapter } from "./adapters/out/supabase-payable-entry-match-read.adapter.js";
 import { SupabaseMovementMatchHintAdapter } from "./adapters/out/supabase-movement-match-hint.adapter.js";
 import { SupabaseBankMovementEntityLinkRepository } from "./adapters/out/supabase-bank-movement-entity-link.repository.js";
 import type { BankMovementFinanceReadPort } from "./domain/ports/in/finance-read.port.js";
@@ -64,7 +62,10 @@ import { GetMonthlySuggestionsUseCase } from "./application/use-cases/get-monthl
 import { GetGroupedSettlementSuggestionsUseCase } from "./application/use-cases/get-grouped-settlement-suggestions.use-case.js";
 import { ConfirmGroupedSettlementUseCase } from "./application/use-cases/confirm-grouped-settlement.use-case.js";
 import { SupabaseBankDocumentStorageAdapter } from "./adapters/out/supabase-bank-document-storage.adapter.js";
-import { SupabaseOccurrenceMatchReadAdapter } from "./adapters/out/supabase-occurrence-match-read.adapter.js";
+import { invoicesMatchReadAdapter, payableEntriesMatchReadAdapter, payableRecurrencesMatchReadAdapter } from "./adapters/out/owner-match-read.adapters.js";
+import type { InvoiceBankMatchReadPort } from "../invoices/domain/ports/in/bank-match-read.port.js";
+import type { PayableBankMatchReadPort } from "../payable-entries/domain/ports/in/bank-match-read.port.js";
+import type { OccurrenceBankMatchReadPort } from "../payable-recurrences/domain/ports/in/bank-match-read.port.js";
 
 // Adapter in
 import { BankStatementController } from "./adapters/in/bank-statement.controller.js";
@@ -115,6 +116,8 @@ export function createBankStatementsModule(
   invoicePayment: { settle: SettleInvoiceFromBankPort; reopen: ReopenInvoiceFromBankPort; reconciliationStatus: SetInvoiceReconciliationStatusPort },
   /** Porta do módulo bank-accounts: contas de todos os bancos, para a cobertura dos extratos (aviso de mês incompleto). */
   listBanks: ListBanksPort,
+  /** Leituras dos donos (F6b-4): faturas, contas a pagar e ocorrências para associar aos movimentos. */
+  matchReads: { invoices: InvoiceBankMatchReadPort; payables: PayableBankMatchReadPort; occurrences: OccurrenceBankMatchReadPort },
 ): { router: Router; describeMovement: DescribeMovementPort; getStatementCoverage: GetStatementCoveragePort; createReconciliationRule: CreateReconciliationRulePort; listAccountMovements: ListAccountMovementsPort; classifyMovement: ClassifyMovementPort; movementFinanceRead: BankMovementFinanceReadPort } {
   // V2 (F3): banco e conta encontrados ou criados a partir do extrato (módulo bank-accounts, D10).
   const accountResolver = resolveStatementAccount ? new BankAccountsStatementAccountAdapter(resolveStatementAccount) : undefined;
@@ -122,15 +125,15 @@ export function createBankStatementsModule(
   const statementRepo = new SupabaseBankStatementImportRepository(createScopedQuery);
   const movementRepo = new SupabaseBankMovementRepository(createScopedQuery);
   const ruleRepo = new SupabaseBankReconciliationRuleRepository(createScopedQuery);
-  const invoiceRead = new SupabaseInvoiceMatchReadAdapter(createScopedQuery);
-  const payableRead = new SupabasePayableEntryMatchReadAdapter(createScopedQuery);
+  const invoiceRead = invoicesMatchReadAdapter(matchReads.invoices);
+  const payableRead = payableEntriesMatchReadAdapter(matchReads.payables);
   const movementHint = new SupabaseMovementMatchHintAdapter(createScopedQuery);
   const entityLinkRepo = new SupabaseBankMovementEntityLinkRepository(createScopedQuery);
   // Obrigatório: conciliar uma fatura por inteiro é pagá-la, e só o módulo invoices o faz (ADR-0047).
   const invoicePaymentAdapter = new InvoicesInvoicePaymentAdapter(invoicePayment.settle, invoicePayment.reopen);
   const baseInvoiceReconciliationWrite = new InvoicesReconciliationWriteAdapter(invoicePayment.reconciliationStatus);
   const invoiceReconciliationWrite = new InvoicePaymentCascadeWrite(baseInvoiceReconciliationWrite, invoiceRead, invoicePaymentAdapter);
-  const occurrenceRead = new SupabaseOccurrenceMatchReadAdapter(createScopedQuery);
+  const occurrenceRead = payableRecurrencesMatchReadAdapter(matchReads.occurrences);
   const baseGroupedSettlementWrite = new SupabaseGroupedSettlementWriteAdapter(createScopedQuery);
   const supplierNameRead = new FinancialBaseSupplierNameReadAdapter(listSuppliers);
 

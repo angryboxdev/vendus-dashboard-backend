@@ -1,18 +1,16 @@
 import type { OrganizationId } from "../../../../kernel/organization-id.js";
 import type { ScopedQueryFactory } from "../../../../infra/scoped-db/scoped-query.js";
 import type {
-  InvoiceMatchCandidate,
-  InvoiceMatchReadPort,
-} from "../../domain/ports/out/invoice-match-read.port.js";
+  InvoiceBankMatchDto,
+  InvoiceRepairRowDto,
+} from "../../domain/ports/in/bank-match-read.port.js";
+import type { InvoiceBankMatchStorePort } from "../../domain/ports/out/invoice-bank-match-store.port.js";
 
-/**
- * Cross-module adapter: reads from the `invoices` table without importing
- * any code from the invoices module.
- */
-export class SupabaseInvoiceMatchReadAdapter implements InvoiceMatchReadPort {
+/** `invoices` (só leitura) para a conciliação bancária. SQL vindo do bank-statements (F6b-4), igual. */
+export class SupabaseInvoiceBankMatchReadAdapter implements InvoiceBankMatchStorePort {
   constructor(private readonly scopedQuery: ScopedQueryFactory) {}
 
-  private mapRow(row: Record<string, unknown>): InvoiceMatchCandidate {
+  private mapRow(row: Record<string, unknown>): InvoiceBankMatchDto {
     return {
       id: row.id as string,
       supplierId: (row.supplier_id as string | null) ?? null,
@@ -36,7 +34,7 @@ export class SupabaseInvoiceMatchReadAdapter implements InvoiceMatchReadPort {
   async findPaymentGroupDocuments(
     organizationId: OrganizationId,
     opts: { currency: string; dateFrom: string; dateTo: string },
-  ): Promise<InvoiceMatchCandidate[]> {
+  ): Promise<InvoiceBankMatchDto[]> {
     const { data, error } = await this.scopedQuery(organizationId)
       .table("invoices")
       .select("id, supplier_id, supplier_name, invoice_number, total_with_vat, invoice_date, due_date, paid_at, status, currency, document_type, payment_group_id")
@@ -53,7 +51,7 @@ export class SupabaseInvoiceMatchReadAdapter implements InvoiceMatchReadPort {
     return (data ?? []).map((row) => this.mapRow(row as unknown as Record<string, unknown>));
   }
 
-  async findByIds(organizationId: OrganizationId, ids: string[]): Promise<InvoiceMatchCandidate[]> {
+  async findByIds(organizationId: OrganizationId, ids: string[]): Promise<InvoiceBankMatchDto[]> {
     if (ids.length === 0) return [];
     const { data, error } = await this.scopedQuery(organizationId)
       .table("invoices")
@@ -66,7 +64,7 @@ export class SupabaseInvoiceMatchReadAdapter implements InvoiceMatchReadPort {
   async findBySupplier(
     organizationId: OrganizationId,
     opts: { supplierId: string; currency: string; maxDate: string }
-  ): Promise<InvoiceMatchCandidate[]> {
+  ): Promise<InvoiceBankMatchDto[]> {
     const { data, error } = await this.scopedQuery(organizationId)
       .table("invoices")
       .select("id, supplier_id, supplier_name, invoice_number, total_with_vat, invoice_date, due_date, paid_at, status, currency, document_type")
@@ -92,7 +90,7 @@ export class SupabaseInvoiceMatchReadAdapter implements InvoiceMatchReadPort {
       dateTo: string;
       toleranceCents?: number;
     }
-  ): Promise<InvoiceMatchCandidate[]> {
+  ): Promise<InvoiceBankMatchDto[]> {
     const tolerance = opts.toleranceCents ?? 0;
     const min = opts.amountCents - tolerance;
     const max = opts.amountCents + tolerance;
@@ -121,7 +119,7 @@ export class SupabaseInvoiceMatchReadAdapter implements InvoiceMatchReadPort {
     return (data ?? []).map((row) => this.mapRow(row as unknown as Record<string, unknown>));
   }
 
-  async findAwaitingBankConfirmation(organizationId: OrganizationId, paidFrom: string): Promise<InvoiceMatchCandidate[]> {
+  async findAwaitingBankConfirmation(organizationId: OrganizationId, paidFrom: string): Promise<InvoiceBankMatchDto[]> {
     const { data, error } = await this.scopedQuery(organizationId)
       .table("invoices")
       .select("id, supplier_id, supplier_name, invoice_number, total_with_vat, invoice_date, due_date, paid_at, status, currency, document_type, reconciliation_status, payment_channel, payment_method, payment_bank_account_id")
@@ -134,5 +132,19 @@ export class SupabaseInvoiceMatchReadAdapter implements InvoiceMatchReadPort {
       .limit(500);
     if (error) throw new Error(error.message);
     return (data ?? []).map((row) => this.mapRow(row as unknown as Record<string, unknown>));
+  }
+
+  async listForReconciliationRepair(organizationId: OrganizationId): Promise<InvoiceRepairRowDto[]> {
+    const PAGE = 1000;
+    const rows: InvoiceRepairRowDto[] = [];
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await this.scopedQuery(organizationId).table("invoices").select("id, status, reconciliation_status, total_with_vat")
+        .not("status", "in", "(cancelled,draft_ai)").order("id").range(from, from + PAGE - 1);
+      if (error) throw new Error(error.message);
+      const page = (data ?? []) as unknown as Array<{ id: string; status: string; reconciliation_status: string; total_with_vat: number }>;
+      rows.push(...page.map((i) => ({ id: i.id, status: i.status, reconciliationStatus: i.reconciliation_status, totalWithVatCents: i.total_with_vat })));
+      if (page.length < PAGE) break;
+    }
+    return rows;
   }
 }

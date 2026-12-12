@@ -219,7 +219,7 @@ DB2). O adapter usa o wrapper partilhado `objectStorage`
 `SupabaseClient` próprio — exigido pela regra de import do D10 (só a pasta
 do helper pode importar o cliente Supabase).
 
-**Embeds não filtrados (D16)**: `SupabaseOccurrenceMatchReadAdapter` faz um
+**Embeds não filtrados (D16)**: `SupabaseOccurrenceBankMatchReadAdapter` (desde a F6b-4 no módulo payable-recurrences) faz um
 join embutido a `recurring_contracts` que não leva o predicado de
 organização — só a tabela de topo (`recurring_occurrences`) é filtrada pelo
 helper. Isto é um gap pré-existente e aceite (D16: "B2 fecha os hazards que
@@ -328,10 +328,8 @@ dois parsers (`CsvStatementParser`/`XlsxStatementParser`, sem I/O nenhum).
 - `SupabaseBankReconciliationRuleRepository` → tabela `bank_reconciliation_rules`, via `ScopedQueryFactory`.
 - `SupabaseMovementMatchHintAdapter` → tabela `bank_movement_match_hints`, via `ScopedQueryFactory`.
 - `SupabaseBankDocumentStorageAdapter` → Supabase Storage, bucket `bank-statement-documents`, via `objectStorage` (`src/infra/scoped-db/object-storage.ts`) — não guarda `SupabaseClient`. Recebe `organizationId` e repassa-o ao wrapper (ADR-0015), que o deixa por usar para este bucket (DB4).
-- `SupabaseInvoiceMatchReadAdapter` → cross-module; acede à tabela `invoices` directamente, via `ScopedQueryFactory`. `findCandidates` exclui explicitamente `reconciliation_status = 'reconciled'` para que faturas totalmente conciliadas nunca apareçam como candidatas.
-- `SupabasePayableEntryMatchReadAdapter` → cross-module; acede à tabela `payable_entries` directamente, via `ScopedQueryFactory`.
+- **Leituras pelos donos (F6b-4, 2026-12-12)** — `owner-match-read.adapters.ts`: `InvoiceMatchReadPort`, `PayableEntryMatchReadPort` e `OccurrenceMatchReadPort` são servidas pelas portas de entrada `InvoiceBankMatchReadPort` (invoices), `PayableBankMatchReadPort` (payable-entries, `createPayableBankMatchRead()`) e `OccurrenceBankMatchReadPort` (payable-recurrences), passadas em `matchReads` a `createBankStatementsModule`. O SQL foi movido sem alterações (ex.: `findCandidates` das faturas continua a excluir `reconciliation_status = 'reconciled'`); comparação a seco antes/depois igual byte a byte (5 organizações). Este módulo já só lê as suas próprias tabelas.
 - `InvoicesReconciliationWriteAdapter` → cross-module; delega na porta `SetInvoiceReconciliationStatusPort` do módulo invoices (`invoicePayment.reconciliationStatus`, ligada em `src/server.ts`). Só o `reconciliation_status`. Desde a F6b-1 (2026-12-12) este módulo já não escreve na tabela `invoices`.
-- `SupabaseOccurrenceMatchReadAdapter` → cross-module; acede à tabela `recurring_occurrences` com join à tabela `recurring_contracts` (não a `payable_recurrences`; embed não filtrado por organização — D16), via `ScopedQueryFactory`. Implementa `OccurrenceMatchReadPort`.
 - `SupabaseGroupedSettlementWriteAdapter` → cross-module; chama o RPC `fn_reconcile_movement_grouped` via `ScopedQuery.confirmGroupedSettlement`, sem acesso directo a tabelas. Traduz `stale_document:<id>` → `StaleDocumentBalanceError` (409) e `movement_not_found` → `MovementNotFoundError` (404).
 - `BankAccountsCoverageAccountsAdapter` → cross-module; delega no `ListBanksPort` do bank-accounts (porta de entrada, ligada em `src/server.ts`).
 - `SupabaseMovementDaysReadAdapter` → tabela `bank_movements` (só `bank_account_id` e `booking_date`), paginado, via `ScopedQueryFactory`.
@@ -728,7 +726,7 @@ npx jest --testPathPattern="bank-statements|list-invoices"
 
 ### F5 — reparar o estado de conciliação (2026-12-12)
 
-- `RepairInvoiceReconciliationStatusUseCase` + `ReconciliationRepairPort` (`SupabaseReconciliationRepairAdapter`): recalcula (a escrita vai pela porta `SetInvoiceReconciliationStatusPort.setIfCurrent` do módulo invoices desde a F6b-1; as leituras ficam para a F6b-3) o `reconciliation_status` de cada fatura pelas ligações reais (da fatura e das parcelas ligadas) com `expectedReconciliationStatus` (a regra de conciliar/anular da F1). Só o estado de conciliação; nunca o pagamento.
+- `RepairInvoiceReconciliationStatusUseCase` + `ReconciliationRepairPort` (`SupabaseReconciliationRepairAdapter`): recalcula (a escrita vai pela porta `SetInvoiceReconciliationStatusPort.setIfCurrent` do módulo invoices desde a F6b-1; faturas e contas a pagar lidas por `listForReconciliationRepair` / `listInvoiceLinks` dos donos desde a F6b-4) o `reconciliation_status` de cada fatura pelas ligações reais (da fatura e das parcelas ligadas) com `expectedReconciliationStatus` (a regra de conciliar/anular da F1). Só o estado de conciliação; nunca o pagamento.
 - Comando: `ORG_ID=… npm run bank:repair-reconciliation[:dev]` — a seco por omissão; `APPLY=true BACKUP_FILE=…` grava (compara antes de escrever) depois de guardar a cópia (só ids e estados); `RESTORE_FILE=…` repõe.
 - Origem provável dos casos: faturas conciliadas cujo extrato foi apagado/reimportado antes da F1 (apagar extrato não repunha o estado). Com `reconciled` sem ligações, a fatura nunca voltava a ser candidata e o movimento real ficava «sem fatura».
 

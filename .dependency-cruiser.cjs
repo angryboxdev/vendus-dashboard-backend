@@ -81,7 +81,7 @@ module.exports = {
           "^src/modules/vendus/__tests__/integration/supabase-vendus-credentials-and-location-config\\.integration\\.test\\.ts$",
           "^src/modules/air-menu/__tests__/integration/supabase-air-menu-credentials\\.integration\\.test\\.ts$",
           "^src/modules/cash-closings/__tests__/integration/supabase-cash-closing\\.integration\\.test\\.ts$",
-          "^src/modules/bank-statements/__tests__/integration/supabase-occurrence-match-read\\.integration\\.test\\.ts$",
+          "^src/modules/payable-recurrences/__tests__/integration/supabase-occurrence-bank-match-read\\.integration\\.test\\.ts$",
           "^src/modules/crm/__tests__/integration/supabase-crm-workspace\\.integration\\.test\\.ts$",
           "^src/modules/organization/__tests__/integration/supabase-organization\\.integration\\.test\\.ts$",
           "^src/modules/locations/__tests__/integration/supabase-location\\.integration\\.test\\.ts$",

@@ -4,6 +4,9 @@ import type { ReopenInvoiceFromBankPort, SetInvoiceReconciliationStatusPort, Set
 import { SetInvoiceReconciliationStatusUseCase } from "./application/use-cases/set-invoice-reconciliation-status.use-case.js";
 import { SupabaseInvoiceReconciliationStatusAdapter } from "./adapters/out/supabase-invoice-reconciliation-status.adapter.js";
 import type { InvoiceFinanceReadPort } from "./domain/ports/in/finance-read.ports.js";
+import type { InvoiceBankMatchReadPort } from "./domain/ports/in/bank-match-read.port.js";
+import { InvoiceBankMatchReadUseCase } from "./application/use-cases/invoice-bank-match-read.use-case.js";
+import { SupabaseInvoiceBankMatchReadAdapter } from "./adapters/out/supabase-invoice-bank-match-read.adapter.js";
 import { InvoiceFinanceReadUseCase } from "./application/use-cases/invoice-finance-read.use-case.js";
 import { SupabaseInvoiceFinanceReadAdapter } from "./adapters/out/supabase-invoice-finance-read.adapter.js";
 import { ReopenInvoiceFromBankUseCase, SettleInvoiceFromBankUseCase } from "./application/use-cases/invoice-bank-payment.use-cases.js";
@@ -130,6 +133,8 @@ export interface InvoicesModule {
   setInvoiceReconciliationStatus: SetInvoiceReconciliationStatusPort;
   /** Módulo cash-flow: categoria, faturas por pagar e IVA médio para o Fluxo de caixa / DRE (F6b-3). */
   invoiceFinanceRead: InvoiceFinanceReadPort;
+  /** Módulo bank-statements: faturas candidatas, por id, por fornecedor, a confirmar no banco e para a reparação (F6b-4). */
+  invoiceBankMatchRead: InvoiceBankMatchReadPort;
   /** Módulo invoice-email-intake: PDF recebido por email → mesmo import (rascunho «Por rever» ou Compras por rever). */
   importInvoiceFromEmail: ImportInvoiceFromEmailPort;
   /** Fase 3 (cron em server.ts): lê o que ficou por ler na fila de documentos de todas as organizações. */
@@ -379,6 +384,7 @@ export function createInvoicesModule(
     reopenInvoiceFromBank: new ReopenInvoiceFromBankUseCase(invoiceRepo, payableWrite, occurrenceSync),
     setInvoiceReconciliationStatus: new SetInvoiceReconciliationStatusUseCase(new SupabaseInvoiceReconciliationStatusAdapter(createScopedQuery)),
     invoiceFinanceRead: new InvoiceFinanceReadUseCase(new SupabaseInvoiceFinanceReadAdapter(createScopedQuery)),
+    invoiceBankMatchRead: new InvoiceBankMatchReadUseCase(new SupabaseInvoiceBankMatchReadAdapter(createScopedQuery)),
     importInvoiceFromEmail,
     async retryReceivedDocuments() {
       for (const org of await listOrganizations()) await processOrg(org.organizationId);

@@ -3,47 +3,38 @@ import type { ScopedQueryFactory } from "../../../../infra/scoped-db/scoped-quer
 import type { InvoiceReconciliationStatus } from "../../domain/services/invoice-coverage.service.js";
 import type { InvoiceCoverageRow, ReconciliationRepairPort } from "../../domain/ports/out/reconciliation-repair.port.js";
 import type { SetInvoiceReconciliationStatusPort } from "../../../invoices/domain/ports/in/bank-payment.ports.js";
+import type { InvoiceBankMatchReadPort } from "../../../invoices/domain/ports/in/bank-match-read.port.js";
+import type { PayableBankMatchReadPort } from "../../../payable-entries/domain/ports/in/bank-match-read.port.js";
 
 const PAGE = 1000;
 
 /**
- * Leitura cross-module (tabelas `invoices` e `payable_entries`; passa a portas na F6b-3).
- * A escrita vai pela porta de entrada do módulo invoices (F6b-1: só o dono da tabela escreve).
+ * Ligações (tabela deste módulo) + faturas e contas a pagar pelas portas dos donos (F6b-4); a escrita
+ * vai pela porta de entrada do módulo invoices (F6b-1: só o dono da tabela escreve).
  */
 export class SupabaseReconciliationRepairAdapter implements ReconciliationRepairPort {
   constructor(
     private readonly scopedQuery: ScopedQueryFactory,
     private readonly status: SetInvoiceReconciliationStatusPort,
+    private readonly invoiceRead: InvoiceBankMatchReadPort,
+    private readonly payableRead: PayableBankMatchReadPort,
   ) {}
 
   async listInvoiceCoverage(organizationId: OrganizationId): Promise<InvoiceCoverageRow[]> {
-    const db = () => this.scopedQuery(organizationId);
-    const invoices: Array<{ id: string; status: string; reconciliation_status: string; total_with_vat: number }> = [];
     const links: Array<{ entity_type: string; entity_id: string; allocated_amount_cents: number }> = [];
-    const entries: Array<{ id: string; invoice_id: string }> = [];
     for (let from = 0; ; from += PAGE) {
-      const { data, error } = await db().table("invoices").select("id, status, reconciliation_status, total_with_vat")
-        .not("status", "in", "(cancelled,draft_ai)").order("id").range(from, from + PAGE - 1);
-      if (error) throw new Error(error.message);
-      invoices.push(...((data ?? []) as unknown as typeof invoices));
-      if ((data ?? []).length < PAGE) break;
-    }
-    for (let from = 0; ; from += PAGE) {
-      const { data, error } = await db().table("bank_movement_entity_links").select("entity_type, entity_id, allocated_amount_cents")
+      const { data, error } = await this.scopedQuery(organizationId).table("bank_movement_entity_links").select("entity_type, entity_id, allocated_amount_cents")
         .in("entity_type", ["invoice", "payable_entry"]).order("id").range(from, from + PAGE - 1);
       if (error) throw new Error(error.message);
       links.push(...((data ?? []) as unknown as typeof links));
       if ((data ?? []).length < PAGE) break;
     }
-    for (let from = 0; ; from += PAGE) {
-      const { data, error } = await db().table("payable_entries").select("id, invoice_id")
-        .not("invoice_id", "is", null).order("id").range(from, from + PAGE - 1);
-      if (error) throw new Error(error.message);
-      entries.push(...((data ?? []) as unknown as typeof entries));
-      if ((data ?? []).length < PAGE) break;
-    }
+    const [invoices, entries] = await Promise.all([
+      this.invoiceRead.listForReconciliationRepair(organizationId),
+      this.payableRead.listInvoiceLinks(organizationId),
+    ]);
 
-    const invoiceOfEntry = new Map(entries.map((e) => [e.id, e.invoice_id]));
+    const invoiceOfEntry = new Map(entries.map((e) => [e.id, e.invoiceId]));
     const covered = new Map<string, number>();
     for (const l of links) {
       const invoiceId = l.entity_type === "invoice" ? l.entity_id : invoiceOfEntry.get(l.entity_id);
@@ -52,8 +43,8 @@ export class SupabaseReconciliationRepairAdapter implements ReconciliationRepair
     return invoices.map((i) => ({
       invoiceId: i.id,
       status: i.status,
-      reconciliationStatus: i.reconciliation_status,
-      totalWithVatCents: i.total_with_vat,
+      reconciliationStatus: i.reconciliationStatus,
+      totalWithVatCents: i.totalWithVatCents,
       coveredCents: covered.get(i.id) ?? 0,
     }));
   }

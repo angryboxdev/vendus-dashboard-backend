@@ -1,7 +1,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { mintOrganizationId } from "../../../../kernel/organization-id.js";
 import type { ScopedQuery as ScopedQueryType, ScopedQueryFactory } from "../../../../infra/scoped-db/scoped-query.js";
-import type { SupabaseOccurrenceMatchReadAdapter as SupabaseOccurrenceMatchReadAdapterType } from "../../adapters/out/supabase-occurrence-match-read.adapter.js";
+import type { SupabaseOccurrenceBankMatchReadAdapter as SupabaseOccurrenceBankMatchReadAdapterType } from "../../adapters/out/supabase-occurrence-bank-match-read.adapter.js";
 
 /**
  * PGRST201 investigation ticket: `recurring_occurrences`'s embedded
@@ -33,7 +33,7 @@ jest.mock("../../../../infra/scoped-db/supabase-client.js", () => ({
 const ANGRYBOX_ORG_ID = mintOrganizationId("b6999cff-79b2-4583-b8b4-a744b3ace748");
 
 let scopedQuery: ScopedQueryFactory;
-let SupabaseOccurrenceMatchReadAdapter: typeof SupabaseOccurrenceMatchReadAdapterType;
+let SupabaseOccurrenceBankMatchReadAdapter: typeof SupabaseOccurrenceBankMatchReadAdapterType;
 let recurrenceId: string;
 const createdOccurrenceIds: string[] = [];
 let createdRecurrence = false;
@@ -72,8 +72,8 @@ beforeAll(async () => {
   };
   scopedQuery = (organizationId) => scopedQueryModule.ScopedQuery.create(organizationId, localClient);
 
-  ({ SupabaseOccurrenceMatchReadAdapter } = await import(
-    "../../adapters/out/supabase-occurrence-match-read.adapter.js"
+  ({ SupabaseOccurrenceBankMatchReadAdapter } = await import(
+    "../../adapters/out/supabase-occurrence-bank-match-read.adapter.js"
   ));
 });
 
@@ -107,11 +107,11 @@ async function seedOccurrence(dueDate: string) {
   return data.id as string;
 }
 
-describe("SupabaseOccurrenceMatchReadAdapter (integration, local Supabase stack)", () => {
+describe("SupabaseOccurrenceBankMatchReadAdapter (integration, local Supabase stack)", () => {
   it.skip("search() embeds recurring_contracts without a PGRST201 ambiguity error", async () => {
     const occurrenceId = await seedOccurrence("2026-02-10");
     createdOccurrenceIds.push(occurrenceId);
-    const adapter = new SupabaseOccurrenceMatchReadAdapter(scopedQuery);
+    const adapter = new SupabaseOccurrenceBankMatchReadAdapter(scopedQuery);
 
     const results = await adapter.search(ANGRYBOX_ORG_ID, {});
 
@@ -133,7 +133,7 @@ describe("SupabaseOccurrenceMatchReadAdapter (integration, local Supabase stack)
       createdOccurrenceIds.push(id);
     }
 
-    const adapter = new SupabaseOccurrenceMatchReadAdapter(scopedQuery);
+    const adapter = new SupabaseOccurrenceBankMatchReadAdapter(scopedQuery);
     const results = await adapter.search(ANGRYBOX_ORG_ID, { q: "IT contract" });
 
     expect(results.some((r) => r.id === targetId)).toBe(true);
@@ -142,7 +142,7 @@ describe("SupabaseOccurrenceMatchReadAdapter (integration, local Supabase stack)
   it.skip("findByIds() embeds recurring_contracts without a PGRST201 ambiguity error", async () => {
     const occurrenceId = await seedOccurrence("2026-02-11");
     createdOccurrenceIds.push(occurrenceId);
-    const adapter = new SupabaseOccurrenceMatchReadAdapter(scopedQuery);
+    const adapter = new SupabaseOccurrenceBankMatchReadAdapter(scopedQuery);
 
     const results = await adapter.findByIds(ANGRYBOX_ORG_ID, [occurrenceId]);
 

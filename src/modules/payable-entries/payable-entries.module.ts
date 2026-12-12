@@ -20,6 +20,9 @@ import { InvoicePayablesUseCase } from "./application/use-cases/invoice-payables
 import { SupabaseInvoicePayablesAdapter } from "./adapters/out/supabase-invoice-payables.adapter.js";
 
 import type { PayableFinanceReadPort } from "./domain/ports/in/finance-read.port.js";
+import type { PayableBankMatchReadPort } from "./domain/ports/in/bank-match-read.port.js";
+import { PayableBankMatchReadUseCase } from "./application/use-cases/payable-bank-match-read.use-case.js";
+import { SupabasePayableBankMatchReadAdapter } from "./adapters/out/supabase-payable-bank-match-read.adapter.js";
 import { PayableFinanceReadUseCase } from "./application/use-cases/payable-finance-read.use-case.js";
 import { SupabasePayableFinanceReadAdapter } from "./adapters/out/supabase-payable-finance-read.adapter.js";
 
@@ -46,6 +49,14 @@ export interface PayableEntriesModule {
  * Contas a pagar das faturas, para o módulo invoices (F6). À parte do módulo porque é criado antes das
  * faturas no `server.ts` (o módulo completo precisa de `markInvoicePaid`, que vem das faturas).
  */
+/**
+ * Leituras das contas a pagar para a conciliação bancária (F6b-4). À parte do módulo pelo mesmo motivo de
+ * `createInvoicePayables`: o bank-statements e os comandos precisam dela sem o módulo completo.
+ */
+export function createPayableBankMatchRead(): PayableBankMatchReadPort {
+  return new PayableBankMatchReadUseCase(new SupabasePayableBankMatchReadAdapter(createScopedQuery));
+}
+
 export function createInvoicePayables(): InvoicePayablesPort {
   return new InvoicePayablesUseCase(new SupabaseInvoicePayablesAdapter(createScopedQuery));
 }

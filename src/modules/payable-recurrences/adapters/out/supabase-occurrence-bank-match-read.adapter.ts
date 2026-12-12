@@ -1,9 +1,9 @@
 import type { OrganizationId } from "../../../../kernel/organization-id.js";
 import type { ScopedQueryFactory } from "../../../../infra/scoped-db/scoped-query.js";
 import type {
-  OccurrenceMatchCandidate,
-  OccurrenceMatchReadPort,
-} from "../../domain/ports/out/occurrence-match-read.port.js";
+  OccurrenceBankMatchDto,
+} from "../../domain/ports/in/bank-match-read.port.js";
+import type { OccurrenceBankMatchStorePort } from "../../domain/ports/out/occurrence-bank-match-store.port.js";
 
 interface OccurrenceRow {
   id: string;
@@ -26,7 +26,7 @@ interface OccurrenceRow {
   } | null;
 }
 
-function toCandidate(row: OccurrenceRow): OccurrenceMatchCandidate {
+function toCandidate(row: OccurrenceRow): OccurrenceBankMatchDto {
   const rec = row.recurring_contracts;
   const estimated = row.estimated_amount_cents;
   const real = row.real_amount_cents;
@@ -50,7 +50,7 @@ function toCandidate(row: OccurrenceRow): OccurrenceMatchCandidate {
   };
 }
 
-export class SupabaseOccurrenceMatchReadAdapter implements OccurrenceMatchReadPort {
+export class SupabaseOccurrenceBankMatchReadAdapter implements OccurrenceBankMatchStorePort {
   constructor(private readonly scopedQuery: ScopedQueryFactory) {}
 
   async search(
@@ -62,7 +62,7 @@ export class SupabaseOccurrenceMatchReadAdapter implements OccurrenceMatchReadPo
       referenceDate?: string;
       limit?: number;
     }
-  ): Promise<OccurrenceMatchCandidate[]> {
+  ): Promise<OccurrenceBankMatchDto[]> {
     // Note: the embedded recurring_contracts(...) select rides along
     // unfiltered by organization — only the top-level recurring_occurrences
     // table gets the organization predicate via .table(). This is a known,
@@ -122,7 +122,7 @@ export class SupabaseOccurrenceMatchReadAdapter implements OccurrenceMatchReadPo
     return results.slice(0, requestedLimit);
   }
 
-  async findByIds(organizationId: OrganizationId, ids: string[]): Promise<OccurrenceMatchCandidate[]> {
+  async findByIds(organizationId: OrganizationId, ids: string[]): Promise<OccurrenceBankMatchDto[]> {
     if (ids.length === 0) return [];
     const { data, error } = await this.scopedQuery(organizationId)
       .table("recurring_occurrences")

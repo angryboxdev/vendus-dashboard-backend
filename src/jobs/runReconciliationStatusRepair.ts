@@ -15,6 +15,9 @@ import { createScopedQuery } from "../infra/scoped-db/scoped-query.js";
 import { SupabaseReconciliationRepairAdapter } from "../modules/bank-statements/adapters/out/supabase-reconciliation-repair.adapter.js";
 import { SupabaseInvoiceReconciliationStatusAdapter } from "../modules/invoices/adapters/out/supabase-invoice-reconciliation-status.adapter.js";
 import { SetInvoiceReconciliationStatusUseCase } from "../modules/invoices/application/use-cases/set-invoice-reconciliation-status.use-case.js";
+import { InvoiceBankMatchReadUseCase } from "../modules/invoices/application/use-cases/invoice-bank-match-read.use-case.js";
+import { SupabaseInvoiceBankMatchReadAdapter } from "../modules/invoices/adapters/out/supabase-invoice-bank-match-read.adapter.js";
+import { createPayableBankMatchRead } from "../modules/payable-entries/payable-entries.module.js";
 import { RepairInvoiceReconciliationStatusUseCase, type ReconciliationStatusChange } from "../modules/bank-statements/application/use-cases/repair-invoice-reconciliation-status.use-case.js";
 import type { InvoiceReconciliationStatus } from "../modules/bank-statements/domain/services/invoice-coverage.service.js";
 
@@ -32,6 +35,8 @@ async function main(): Promise<void> {
   const adapter = new SupabaseReconciliationRepairAdapter(
     createScopedQuery,
     new SetInvoiceReconciliationStatusUseCase(new SupabaseInvoiceReconciliationStatusAdapter(createScopedQuery)),
+    new InvoiceBankMatchReadUseCase(new SupabaseInvoiceBankMatchReadAdapter(createScopedQuery)),
+    createPayableBankMatchRead(),
   );
 
   const restore = process.env.RESTORE_FILE?.trim();
