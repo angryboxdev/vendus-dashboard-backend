@@ -115,7 +115,7 @@ resumo aplicado a este módulo:
 - **Adapters**: recebem o `ScopedQueryFactory` (`createScopedQuery`) no
   construtor, não um `SupabaseClient`, e chamam
   `this.scopedQuery(organizationId).table(...)` por operação — ver
-  `SupabasePayableEntryRepository`/`SupabaseInvoiceReadAdapter`.
+  `SupabasePayableEntryRepository`.
 - **Domínio**: a entity `PayableEntry` não ganhou um campo `organizationId` —
   a organização é uma preocupação de acesso/query, não um invariante de
   negócio da entidade.
@@ -166,7 +166,6 @@ Em ambos, `organizationId` é sempre o primeiro parâmetro do método (D2).
 - `SupabasePayableBankMatchReadAdapter` → `payable_entries` (só leitura) para a conciliação bancária (SQL vindo do bank-statements, F6b-4).
 - `SupabasePayableFinanceReadAdapter` → `payable_entries` (só leitura) para o Fluxo de caixa / DRE (SQL vindo do cash-flow, F6b-3).
 - `SupabasePayableEntryRepository` → tabela `payable_entries`, via `ScopedQueryFactory` (D2) — não guarda um `SupabaseClient`.
-- `SupabaseInvoiceReadAdapter` → tabela `invoices` (sem importar o módulo `invoices`), via `ScopedQueryFactory`.
 - `SupabaseInvoicePayablesAdapter` → `payable_entries` para a porta `InvoicePayablesPort` (SQL movido do módulo invoices, igual).
 
 ## Rotas
@@ -188,7 +187,7 @@ Todas as rotas requerem role `manager` (via `requireMinRole` no server.ts).
 ## Decisões de design
 
 **D1 — `InvoiceReadPort` declarado neste módulo, não importado de `invoices`.**
-Os módulos hexagonais são independentes entre si. Importar `SupabaseInvoiceRepository` do módulo `invoices` criaria acoplamento entre módulos. Em vez disso, este módulo declara a interface `InvoiceReadPort` com apenas os campos que precisa, e o adapter concreto (`SupabaseInvoiceReadAdapter`) acede directamente à tabela SQL. Quando `financial-reports` precisar do mesmo padrão, repete a mesma abordagem.
+Os módulos hexagonais são independentes entre si. Importar `SupabaseInvoiceRepository` do módulo `invoices` criaria acoplamento entre módulos. Em vez disso, este módulo declara a interface `InvoiceReadPort` com apenas os campos que precisa, servida pelas portas de entrada do módulo invoices (`PayableInvoiceReadPort` para ler, `MarkInvoicePaidPort` para pagar), passadas a `createPayableEntriesModule` em `server.ts`. Desde a F6b-7 (2026-12-12) este módulo só lê e escreve `payable_entries`; antes lia a tabela `invoices` com um adapter próprio.
 
 **D2 — Deleção apenas para entradas `cancelled`.**
 Uma entrada paga não deve ser eliminada para preservar o histórico financeiro. O utilizador deve cancelar primeiro, e só então pode apagar.
@@ -203,7 +202,7 @@ O campo `recurrence` regista a intenção (mensal, trimestral, anual), mas a cri
 
 `InvoiceReadPort.markPaid` é implementado por `InvoicesInvoiceGatewayAdapter`, que chama a porta
 `MarkInvoicePaidPort` do módulo invoices (versão, auditoria, «a confirmar no banco», ocorrência ligada).
-O `SupabaseInvoiceReadAdapter` passou a ser só de leitura. Fatura anulada ou já paga → nada a fazer.
+A leitura da fatura vem da `PayableInvoiceReadPort` do módulo invoices (F6b-7). Fatura anulada ou já paga → nada a fazer.
 A composition root recebe `markInvoicePaid` (`createPayableEntriesModule(invoicesModule.markInvoicePaid)`).
 
 ## Como testar

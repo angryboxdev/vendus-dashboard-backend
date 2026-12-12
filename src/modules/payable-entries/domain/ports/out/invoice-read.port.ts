@@ -2,9 +2,9 @@ import type { OrganizationId } from "../../../../../kernel/organization-id.js";
 
 /**
  * Output port de leitura/escrita de faturas para o módulo payable-entries.
- * Declarado aqui para manter independência — o adapter concreto acede
- * directamente à tabela invoices via Supabase, sem importar código do
- * módulo invoices.
+ * Declarado aqui para manter independência — servido pelas portas de entrada
+ * do módulo invoices (`PayableInvoiceReadPort` + `MarkInvoicePaidPort`, F6b-7);
+ * este módulo nunca lê nem escreve a tabela `invoices`.
  */
 export interface InvoiceSnapshot {
   id: string;

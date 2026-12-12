@@ -1,19 +1,13 @@
 import type { OrganizationId } from "../../../../kernel/organization-id.js";
 import type { ScopedQueryFactory } from "../../../../infra/scoped-db/scoped-query.js";
-import type { InvoiceSnapshot, InvoiceReadPort } from "../../domain/ports/out/invoice-read.port.js";
+import type { PayableInvoiceDto } from "../../domain/ports/in/payable-read.port.js";
+import type { PayableInvoiceStorePort } from "../../domain/ports/out/payable-invoice-store.port.js";
 
-/**
- * Adapter de leitura de faturas para o módulo payable-entries.
- * Acede directamente à tabela `invoices` — sem importar nenhum código do
- * módulo invoices, mantendo os módulos independentes. Nunca guarda um
- * `SupabaseClient`: recebe o `ScopedQueryFactory` no construtor (D2) e
- * constrói um helper escopado por chamada.
- */
-/** Só leitura — pagar a fatura passa pelo módulo invoices (`InvoicesInvoiceGatewayAdapter`). */
-export class SupabaseInvoiceReadAdapter implements Pick<InvoiceReadPort, "findById"> {
+/** Fatura por id para as contas a pagar (SQL vindo do payable-entries, F6b-7, sem alterações). Só leitura. */
+export class SupabasePayableInvoiceReadAdapter implements PayableInvoiceStorePort {
   constructor(private readonly scopedQuery: ScopedQueryFactory) {}
 
-  async findById(organizationId: OrganizationId, id: string): Promise<InvoiceSnapshot | null> {
+  async findById(organizationId: OrganizationId, id: string): Promise<PayableInvoiceDto | null> {
     const { data, error } = await this.scopedQuery(organizationId)
       .table("invoices")
       .select("id, supplier_id, supplier_name, invoice_number, due_date, total_with_vat, status")

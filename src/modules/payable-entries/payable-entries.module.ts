@@ -3,7 +3,7 @@ import { createScopedQuery } from "../../infra/scoped-db/scoped-query.js";
 import { SupabasePayableEntryRepository } from "./adapters/out/supabase-payable-entry.repository.js";
 import { InvoicesInvoiceGatewayAdapter } from "./adapters/out/invoices-invoice-gateway.adapter.js";
 import type { MarkInvoicePaidPort } from "../invoices/domain/ports/in/invoice.ports.js";
-import { SupabaseInvoiceReadAdapter } from "./adapters/out/supabase-invoice-read.adapter.js";
+import type { PayableInvoiceReadPort } from "../invoices/domain/ports/in/payable-read.port.js";
 import { CreatePayableEntryUseCase } from "./application/use-cases/create-payable-entry.use-case.js";
 import { UpdatePayableEntryUseCase } from "./application/use-cases/update-payable-entry.use-case.js";
 import { MarkPayableAsPaidUseCase } from "./application/use-cases/mark-payable-as-paid.use-case.js";
@@ -69,17 +69,20 @@ export function createInvoicePayables(): InvoicePayablesPort {
   return new InvoicePayablesUseCase(new SupabaseInvoicePayablesAdapter(createScopedQuery));
 }
 
-export function createPayableEntriesModule(markInvoicePaid: MarkInvoicePaidPort): PayableEntriesModule {
+/**
+ * `invoiceRead`: a fatura ligada vem do módulo invoices (F6b-7) — este módulo só lê `payable_entries`.
+ */
+export function createPayableEntriesModule(markInvoicePaid: MarkInvoicePaidPort, invoiceRead: PayableInvoiceReadPort): PayableEntriesModule {
   // Adapters de saída
   const payableRepo = new SupabasePayableEntryRepository(createScopedQuery);
-  const invoiceRead = new InvoicesInvoiceGatewayAdapter(new SupabaseInvoiceReadAdapter(createScopedQuery), markInvoicePaid);
+  const invoiceGateway = new InvoicesInvoiceGatewayAdapter(invoiceRead, markInvoicePaid);
   const getPayableSummary = new GetPayableSummaryUseCase(payableRepo);
 
   // Use cases
   const router = createPayableEntryRouter({
     createPayableEntry: new CreatePayableEntryUseCase(payableRepo),
     updatePayableEntry: new UpdatePayableEntryUseCase(payableRepo),
-    markPayableAsPaid: new MarkPayableAsPaidUseCase(payableRepo, invoiceRead),
+    markPayableAsPaid: new MarkPayableAsPaidUseCase(payableRepo, invoiceGateway),
     cancelPayableEntry: new CancelPayableEntryUseCase(payableRepo),
     listPayableEntries: new ListPayableEntriesUseCase(payableRepo),
     getPayableEntry: new GetPayableEntryUseCase(payableRepo),

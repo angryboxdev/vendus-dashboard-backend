@@ -168,6 +168,7 @@ upload (ver "Decisões de design").
 ### Entrada (use cases)
 
 - `RecurrenceInvoiceReadUseCase` (`RecurrenceInvoiceReadPort`, `createRecurrenceInvoiceRead()` para o payable-recurrences) — fatura por id e faturas do mesmo documento de pagamento (F6b-5).
+- `PayableInvoiceReadUseCase` (`PayableInvoiceReadPort`, `domain/ports/in/payable-read.port.ts`; `payableInvoiceRead` para o payable-entries) — fatura ligada a uma conta a pagar, lida ao pagá-la (F6b-7).
 - `InvoiceBankMatchReadUseCase` (`InvoiceBankMatchReadPort`, `domain/ports/in/bank-match-read.port.ts`; `invoiceBankMatchRead` para o bank-statements e para o comando de reparação) — faturas candidatas a um movimento, por id, por fornecedor, documentos de pagamento, «a confirmar no banco» e a lista para a reparação do estado de conciliação (F6b-4).
 - `InvoiceFinanceReadUseCase` (`InvoiceFinanceReadPort`, `domain/ports/in/finance-read.ports.ts`; devolvido como `invoiceFinanceRead` para o cash-flow) — categoria das faturas (cabeçalho, linhas, repartições), faturas por pagar com competência no período e IVA médio por categoria. F6b-3: só este módulo lê estas tabelas.
 - `GetInvoiceAlertsPort` também é devolvido pelo composition root (`getInvoiceAlerts`, 2026-10-26) para o módulo `cash-flow` mostrar as faturas por rever (`pendingReviewCount`) no painel «Para tratar».
@@ -231,6 +232,7 @@ upload (ver "Decisões de design").
 ### Saída
 
 - **`SupabaseRecurrenceInvoiceReadAdapter`** → `invoices` (só leitura) para as Recorrências (SQL vindo do payable-recurrences, F6b-5).
+- **`SupabasePayableInvoiceReadAdapter`** → `invoices` (só leitura) para as contas a pagar (SQL vindo do payable-entries, F6b-7).
 - **`SupabaseInvoiceBankMatchReadAdapter`** → `invoices` (só leitura) para a conciliação bancária (SQL vindo do bank-statements, F6b-4).
 - **`SupabaseInvoiceFinanceReadAdapter`** → `invoices`, `invoice_allocations`, `invoice_lines` (só leitura) para o Fluxo de caixa / DRE (SQL vindo do cash-flow, F6b-3).
 Nenhum adapter guarda um `SupabaseClient`: todos (excepto os dois abaixo que
