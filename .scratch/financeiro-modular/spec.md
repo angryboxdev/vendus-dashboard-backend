@@ -1,6 +1,6 @@
 # Financeiro interligado: uma só verdade por informação
 
-Status: aprovado 2026-12-11 (grilling) — F0, F1, F2, F3a e F3b feitas (migração 20261231200000 por aplicar); próxima: F4 («a confirmar no banco»)
+Status: aprovado 2026-12-11 (grilling) — F0, F1, F2, F3a, F3b e F4 feitas (migração 20261231200000 por aplicar); próxima: F5 (dados antigos)
 Ramo: `faturas-v2` (backend; frontend no ramo de mesmo nome quando houver alterações)
 Âmbito: **funcionamento**, não visual. Faturas, Recorrências (incl. empréstimos), Bancos/Conciliação,
 Fluxo de caixa + DRE, Contabilidade/IVA. Stock e Fechos de caixa ficam fora.
@@ -96,3 +96,10 @@ Cada fase: testes verdes → relatório → autorização para a seguinte. Migra
 - **D11 — parcelas:** confirmar se se encerram (migrar para «A pagar») ou se continuam com o comportamento de D11. 14 não têm fatura.
 - **Ocorrência que exige fatura paga antes de a fatura chegar:** a adenda da ADR-0047 diz que pode
   (aviso «falta a fatura»), mas o código recusa (`OccurrenceInvoiceRequiredError`). Qual vale?
+
+## F4 — decisões de implementação (2026-12-12)
+
+- «No topo após importar» (D3): painel nas páginas de Bancos e da conta (o separador «A pagar» só existe no protótipo); atualiza depois de cada importação. «Confirmar» = conciliar, 1 clique; nível 3 (só o valor) nunca se confirma daqui.
+- D4: o extrato tem de cobrir o dia do pagamento e os **5 dias seguintes** (tempo da transferência) em todas as contas possíveis (a indicada ao pagar ou todas as ativas). Não há prazo fixo.
+- D5: aviso no painel de classificação; um segundo clique classifica mesmo assim.
+

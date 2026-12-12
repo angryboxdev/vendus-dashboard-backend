@@ -99,7 +99,7 @@ import type { LinkStatementToAccountPort } from "../../domain/ports/in/bank-stat
 import type { GetAccountCalendarPort } from "../../domain/ports/in/bank-statement.ports.js";
 import type { GetAccountMonthDetailPort } from "../../domain/ports/in/bank-statement.ports.js";
 import type { GetMovementsLinkedToInvoicePort } from "../../domain/ports/in/bank-statement.ports.js";
-import type { GetInvoiceOpenBalancesPort, SuggestInvoicePaymentsPort } from "../../domain/ports/in/bank-statement.ports.js";
+import type { GetInvoiceOpenBalancesPort, ListPendingBankConfirmationsPort, SuggestInvoicePaymentsPort } from "../../domain/ports/in/bank-statement.ports.js";
 import type { UnreconcileMovementPort } from "../../domain/ports/in/bank-statement.ports.js";
 import type { SearchOccurrenceCandidatesPort } from "../../domain/ports/in/bank-statement.ports.js";
 import type { GetMonthlySuggestionsPort } from "../../domain/ports/in/bank-statement.ports.js";
@@ -150,6 +150,8 @@ export class BankStatementController {
     private readonly suggestInvoicePayments?: SuggestInvoicePaymentsPort,
     /** Extrato parcial sem saldos: saldos a partir do que a conta já tem (pedido de 2026-12-10). */
     private readonly resolvePartialBalances?: ResolvePartialStatementBalancesPort,
+    /** F4 do Financeiro interligado: faturas pagas à mão que esperam pelo extrato. */
+    private readonly listPendingBankConfirmations?: ListPendingBankConfirmationsPort,
   ) {
     this.router = Router();
     this.registerRoutes();
@@ -1033,6 +1035,22 @@ export class BankStatementController {
         const t = req.query["today"];
         const today = typeof t === "string" && /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Lisbon" }).format(new Date());
         res.json(await this.suggestInvoicePayments.execute({ organizationId: req.auth!.orgId, invoiceIds: ids, today }));
+      } catch (e) {
+        res.status(500).json({ error: e instanceof Error ? e.message : "Internal error" });
+      }
+    });
+
+    /**
+     * GET /bank-statements/invoices/pending-bank-confirmations[?today=YYYY-MM-DD]
+     * Faturas «Paga · a confirmar no banco» e o que o extrato diz de cada uma (movimento encontrado,
+     * extrato sem movimento, ou à espera do extrato). Só leitura; confirmar = conciliar.
+     */
+    this.router.get("/bank-statements/invoices/pending-bank-confirmations", async (req, res) => {
+      try {
+        if (!this.listPendingBankConfirmations) return void res.json([]);
+        const t = req.query["today"];
+        const today = typeof t === "string" && /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Lisbon" }).format(new Date());
+        res.json(await this.listPendingBankConfirmations.execute({ organizationId: req.auth!.orgId, today }));
       } catch (e) {
         res.status(500).json({ error: e instanceof Error ? e.message : "Internal error" });
       }

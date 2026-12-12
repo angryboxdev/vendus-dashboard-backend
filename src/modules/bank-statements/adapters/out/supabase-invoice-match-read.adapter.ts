@@ -27,6 +27,9 @@ export class SupabaseInvoiceMatchReadAdapter implements InvoiceMatchReadPort {
       documentType: (row.document_type as "invoice" | "credit_note" | null) ?? "invoice",
       paymentGroupId: (row.payment_group_id as string | null | undefined) ?? null,
       ...(typeof row.reconciliation_status === "string" && { reconciliationStatus: row.reconciliation_status }),
+      ...("payment_channel" in row && { paymentChannel: (row.payment_channel as string | null) ?? null }),
+      ...("payment_method" in row && { paymentMethod: (row.payment_method as string | null) ?? null }),
+      ...("payment_bank_account_id" in row && { paymentBankAccountId: (row.payment_bank_account_id as string | null) ?? null }),
     };
   }
 
@@ -54,7 +57,7 @@ export class SupabaseInvoiceMatchReadAdapter implements InvoiceMatchReadPort {
     if (ids.length === 0) return [];
     const { data, error } = await this.scopedQuery(organizationId)
       .table("invoices")
-      .select("id, supplier_id, supplier_name, invoice_number, total_with_vat, invoice_date, due_date, paid_at, status, currency, document_type, reconciliation_status")
+      .select("id, supplier_id, supplier_name, invoice_number, total_with_vat, invoice_date, due_date, paid_at, status, currency, document_type, reconciliation_status, payment_channel, payment_method, payment_bank_account_id")
       .in("id", ids);
     if (error) throw new Error(error.message);
     return (data ?? []).map((row) => this.mapRow(row as unknown as Record<string, unknown>));
@@ -96,7 +99,7 @@ export class SupabaseInvoiceMatchReadAdapter implements InvoiceMatchReadPort {
 
     const { data, error } = await this.scopedQuery(organizationId)
       .table("invoices")
-      .select("id, supplier_id, supplier_name, invoice_number, total_with_vat, invoice_date, due_date, paid_at, status, currency, document_type")
+      .select("id, supplier_id, supplier_name, invoice_number, total_with_vat, invoice_date, due_date, paid_at, status, currency, document_type, payment_channel, payment_method")
       // Notas de crédito nunca são sugeridas neste caminho de candidato único
       // — o caminho de liquidação agrupada (`findBySupplier`) é que as inclui
       // deliberadamente. Mantido tal como estava (ver README): o total
@@ -115,6 +118,21 @@ export class SupabaseInvoiceMatchReadAdapter implements InvoiceMatchReadPort {
 
     if (error) throw new Error(error.message);
 
+    return (data ?? []).map((row) => this.mapRow(row as unknown as Record<string, unknown>));
+  }
+
+  async findAwaitingBankConfirmation(organizationId: OrganizationId, paidFrom: string): Promise<InvoiceMatchCandidate[]> {
+    const { data, error } = await this.scopedQuery(organizationId)
+      .table("invoices")
+      .select("id, supplier_id, supplier_name, invoice_number, total_with_vat, invoice_date, due_date, paid_at, status, currency, document_type, reconciliation_status, payment_channel, payment_method, payment_bank_account_id")
+      .eq("status", "paid")
+      .eq("document_type", "invoice")
+      .neq("reconciliation_status", "reconciled")
+      // Sem data de pagamento conta a da fatura (a mesma regra do estado de pagamento).
+      .or(`paid_at.gte.${paidFrom},and(paid_at.is.null,invoice_date.gte.${paidFrom})`)
+      .order("paid_at", { ascending: true })
+      .limit(500);
+    if (error) throw new Error(error.message);
     return (data ?? []).map((row) => this.mapRow(row as unknown as Record<string, unknown>));
   }
 }

@@ -425,7 +425,10 @@ O módulo exporta `markInvoicePaid` (a mesma instância do router) para o `payab
 pagar / Em atraso / Paga parcialmente / Paga · a confirmar no banco / Paga / Paga fora do banco / Paga
 por compensação), a mesma regra do protótipo `finance-v2` do frontend. Dados antigos: uma fatura
 `paid` é um pagamento registado à mão (`legacyManualPayment`; numerário = fora do banco, o resto =
-conta da empresa, a confirmar pelo extrato).
+conta da empresa, a confirmar pelo extrato). A data de corte do histórico (`HISTORICAL_CUTOFF`) e a
+inferência do meio pelo texto livre vivem em `src/kernel/money/bank-confirmation.ts` desde a F4 do
+Financeiro interligado (2026-12-12): o bank-statements usa a mesma regra (`awaitsBankConfirmation`) para
+procurar o movimento que confirma o pagamento — uma só verdade.
 
 **Fase 1 (exposto pela API).**
 - `GET /api/invoices` traz `paymentState` (`kind` + `label` + `remainingCents`/`paidOn`) em cada fatura (não nas notas de crédito). Calcula-se com `invoicePaymentState`, sobre o mesmo razão do «Total a pagar» (`buildLedgerDocuments`: alocações do banco da fatura e das contas a pagar ligadas).

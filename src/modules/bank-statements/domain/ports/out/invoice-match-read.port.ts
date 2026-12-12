@@ -21,6 +21,12 @@ export interface InvoiceMatchCandidate {
   paymentGroupId?: string | null;
   /** Só preenchido por `findByIds` («reconciled», «partially_reconciled», «pending_reconciliation»…). */
   reconciliationStatus?: string;
+  /** Canal do pagamento à mão (`company_account` | `off_bank`); null nos dados antigos. Preenchido por `findByIds`/`findCandidates`. */
+  paymentChannel?: string | null;
+  /** Texto livre do meio de pagamento (dados antigos). Preenchido por `findByIds`/`findCandidates`. */
+  paymentMethod?: string | null;
+  /** Conta da empresa por onde foi paga à mão (se indicada). Preenchido por `findByIds`/`findAwaitingBankConfirmation`. */
+  paymentBankAccountId?: string | null;
 }
 
 export interface InvoiceMatchReadPort {
@@ -76,4 +82,11 @@ export interface InvoiceMatchReadPort {
       maxDate: string; // YYYY-MM-DD
     }
   ): Promise<InvoiceMatchCandidate[]>;
+
+  /**
+   * Faturas marcadas pagas à mão (`status = paid`) que o banco ainda não confirmou por inteiro
+   * (`reconciliation_status` ≠ `reconciled`), pagas a partir de `paidFrom` (a data de corte do histórico).
+   * O chamador aplica a regra completa (`awaitsBankConfirmation`): canal, notas de crédito, valor em aberto.
+   */
+  findAwaitingBankConfirmation(organizationId: OrganizationId, paidFrom: string): Promise<InvoiceMatchCandidate[]>;
 }

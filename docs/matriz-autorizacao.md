@@ -1,10 +1,10 @@
 # Matriz de autorização (perfil × endpoint)
 
-> Gerado por `npm run authz:matrix` em 2026-12-08. Não editar à mão.
+> Gerado por `npm run authz:matrix` em 2026-12-12. Não editar à mão.
 > Perfis de sistema com as permissões por defeito; exceções individuais não entram.
 > ✔ permitido · ✖ negado (403) · — montada antes da autenticação (quiosque, dispositivos, públicas, cron), fora do guarda.
 
-Endpoints: 763 · pré-autenticação: 20 · não classificados: 0
+Endpoints: 764 · pré-autenticação: 20 · não classificados: 0
 
 | Método | Endpoint | Regra | admin | manager | rh | financeiro | colaborador |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -68,6 +68,7 @@ Endpoints: 763 · pré-autenticação: 20 · não classificados: 0
 | GET | `/api/bank-statements/invoices/:invoiceId/movements` | permission:finance.banking:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/bank-statements/invoices/open-balances` | permission:finance.banking:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/bank-statements/invoices/payment-suggestions` | permission:finance.banking:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
+| GET | `/api/bank-statements/invoices/pending-bank-confirmations` | permission:finance.banking:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | GET | `/api/bank-statements/movements/:movId/candidates` | permission:finance.banking:READ | ✔ | ✖ | ✖ | ✔ | ✖ |
 | PATCH | `/api/bank-statements/movements/:movId/classify` | permission:finance.banking:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |
 | POST | `/api/bank-statements/movements/:movId/document` | permission:finance.banking:MANAGE | ✔ | ✖ | ✖ | ✔ | ✖ |

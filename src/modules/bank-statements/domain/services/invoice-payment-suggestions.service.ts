@@ -9,7 +9,8 @@ import { isStrongSuggestion, scoreCandidate } from "./candidate-scoring.service.
  *   2 — valor e data próxima (≤ 30 dias de uma data da fatura);
  *   3 — só o valor (fraco: confirmar com cuidado).
  * Um movimento só é proposto a UMA fatura (a do melhor par). Só faturas com mais de 30 dias de atraso
- * (decisão do utilizador: na fatura, para não haver informação a mais). Nunca concilia sozinho:
+ * (decisão do utilizador: na fatura, para não haver informação a mais) e, desde a F4 do Financeiro
+ * interligado (D3), as «Paga · a confirmar no banco» — com a data do pagamento como a mais provável. Nunca concilia sozinho:
  * confirmar = conciliar pelo caminho normal, e a fatura fica paga (ADR-0047).
  */
 
@@ -27,6 +28,8 @@ export interface SuggestionInvoice {
   /** YYYY-MM-DD */
   invoiceDate: string;
   dueDate: string | null;
+  /** YYYY-MM-DD: data do pagamento à mão (só nas «a confirmar no banco»). */
+  paidAt?: string | null;
   totalCents: number;
   openCents: number;
   currency: string;
@@ -69,7 +72,7 @@ export function suggestInvoicePayments(
   type Pair = { inv: SuggestionInvoice; mov: SuggestionMovement; tier: SuggestionTier; confidence: number; daysApart: number };
   const pairs: Pair[] = [];
   for (const inv of invoices) {
-    const dates = [inv.dueDate, inv.invoiceDate].filter((d): d is string => !!d);
+    const dates = [inv.paidAt ?? null, inv.dueDate, inv.invoiceDate].filter((d): d is string => !!d);
     for (const mov of movements) {
       if (mov.currency !== inv.currency) continue;
       if (mov.bookingDate.getTime() < day(inv.invoiceDate) - MAX_DAYS_BEFORE_INVOICE * DAY) continue;

@@ -53,6 +53,7 @@ import { GetAccountCalendarUseCase } from "./application/use-cases/get-account-c
 import { GetAccountMonthDetailUseCase } from "./application/use-cases/get-account-month-detail.use-case.js";
 import { GetMovementsLinkedToInvoiceUseCase } from "./application/use-cases/get-movements-linked-to-invoice.use-case.js";
 import { GetInvoiceOpenBalancesUseCase } from "./application/use-cases/get-invoice-open-balances.use-case.js";
+import { ListPendingBankConfirmationsUseCase } from "./application/use-cases/list-pending-bank-confirmations.use-case.js";
 import { SuggestInvoicePaymentsUseCase } from "./application/use-cases/suggest-invoice-payments.use-case.js";
 import { UnreconcileMovementUseCase } from "./application/use-cases/unreconcile-movement.use-case.js";
 import { SearchOccurrenceCandidatesUseCase } from "./application/use-cases/search-occurrence-candidates.use-case.js";
@@ -181,6 +182,9 @@ export function createBankStatementsModule(
   const confirmGroupedSettlement = new ConfirmGroupedSettlementUseCase(groupedSettlementWrite);
 
   // Adapter in
+  const suggestInvoicePayments = new SuggestInvoicePaymentsUseCase(invoiceRead, entityLinkRepo, movementRepo, movementHint);
+  const coverageAccounts = new BankAccountsCoverageAccountsAdapter(listBanks);
+  const movementDays = new SupabaseMovementDaysReadAdapter(createScopedQuery);
   const controller = new BankStatementController(
     importStatement,
     listStatements,
@@ -210,17 +214,14 @@ export function createBankStatementsModule(
     new ReadStatementPdfUseCase(new PdfjsStatementTextAdapter()),
     accountResolver ? new PreviewStatementAccountUseCase(accountResolver) : undefined,
     updateRule,
-    new SuggestInvoicePaymentsUseCase(invoiceRead, entityLinkRepo, movementRepo, movementHint),
+    suggestInvoicePayments,
     new ResolvePartialStatementBalancesUseCase(statementRepo, movementRepo),
+    new ListPendingBankConfirmationsUseCase(invoiceRead, entityLinkRepo, suggestInvoicePayments, statementRepo, coverageAccounts, movementDays),
   );
 
   // Para o módulo cash-flow (ligado em server.ts): tipo genérico de um movimento.
   // Cobertura dos extratos por conta, para o cash-flow avisar de um mês incompleto (sem rota HTTP).
-  const getStatementCoverage = new GetStatementCoverageUseCase(
-    statementRepo,
-    new BankAccountsCoverageAccountsAdapter(listBanks),
-    new SupabaseMovementDaysReadAdapter(createScopedQuery),
-  );
+  const getStatementCoverage = new GetStatementCoverageUseCase(statementRepo, coverageAccounts, movementDays);
 
   // Para o módulo loans (ligado em server.ts): movimento recorrente da prestação e movimentos da conta.
   return {

@@ -1,3 +1,4 @@
+import { awaitsBankConfirmation } from "../../../../kernel/money/bank-confirmation.js";
 import { normalizeBankDescription } from "../../domain/utils/bank-description.js";
 import {
   isEligibleForPaymentSuggestions,
@@ -15,7 +16,8 @@ const DAY = 86_400_000;
 const MAX_INVOICES = 200;
 
 /**
- * «Possíveis pagamentos no banco» para as faturas pedidas (só as com mais de 30 dias de atraso).
+ * «Possíveis pagamentos no banco» para as faturas pedidas: as com mais de 30 dias de atraso e as
+ * «Paga · a confirmar no banco» (pagas à mão pela conta da empresa, à espera do extrato — D3).
  * Só leitura: confirmar uma sugestão = conciliar o movimento pelo caminho normal (reconcile).
  */
 export class SuggestInvoicePaymentsUseCase implements SuggestInvoicePaymentsPort {
@@ -40,9 +42,19 @@ export class SuggestInvoicePaymentsUseCase implements SuggestInvoicePaymentsPort
 
     const eligible: SuggestionInvoice[] = [];
     for (const inv of invoices) {
-      if (inv.status === "paid") continue; // marcada paga à mão: não é «em atraso»
       const totalCents = Math.abs(inv.totalWithVat);
       const openCents = Math.max(0, totalCents - Math.abs(allocated.get(inv.id) ?? 0));
+      const paidAt = inv.paidAt ? inv.paidAt.slice(0, 10) : null;
+      if (inv.status === "paid") {
+        // Paga à mão: só interessa se ainda espera pelo extrato (nunca as pagas fora do banco nem o histórico).
+        const awaiting = awaitsBankConfirmation({
+          status: inv.status, documentType: inv.documentType, paidAt, invoiceDate: inv.invoiceDate,
+          paymentChannel: inv.paymentChannel ?? null, paymentMethod: inv.paymentMethod ?? null, openCents,
+        });
+        if (!awaiting) continue;
+        eligible.push({ id: inv.id, supplierId: inv.supplierId, supplierName: inv.supplierName, invoiceDate: inv.invoiceDate, dueDate: inv.dueDate, paidAt: paidAt ?? inv.invoiceDate, totalCents, openCents, currency: inv.currency });
+        continue;
+      }
       if (!isEligibleForPaymentSuggestions({ dueDate: inv.dueDate, openCents, documentType: inv.documentType }, today)) continue;
       eligible.push({ id: inv.id, supplierId: inv.supplierId, supplierName: inv.supplierName, invoiceDate: inv.invoiceDate, dueDate: inv.dueDate, totalCents, openCents, currency: inv.currency });
     }
