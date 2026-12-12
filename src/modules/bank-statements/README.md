@@ -509,7 +509,7 @@ Decisões do utilizador:
 estado «paga» vem sempre de `InvoicePaymentCascadeWrite` → `SettleInvoiceFromBank` (antes o adapter
 também gravava `status`/`paid_at` diretamente). Por isso as portas `invoicePayment` são **obrigatórias**
 em `createBankStatementsModule`. Notas de crédito passam também pelo módulo invoices (que não paga
-contas ligadas). A função SQL da liquidação agrupada continua a gravar o pagamento na mesma transação.
+contas ligadas). Desde a F6b-2 (migração `20261231210000`) também a função SQL da liquidação agrupada deixou de gravar o pagamento e o estado de conciliação nas faturas — ver «Liquidação agrupada sem escrever nas faturas».
 
 ### Cobertura dos extratos pelo período do extrato, com os dias de movimentos como recurso (2026-12-07)
 
@@ -693,6 +693,14 @@ npx jest --testPathPattern="bank-statements|list-invoices"
 - Créditos (entradas) ficam automaticamente como `conciliado_sem_fatura` ao importar. No drawer de classificação, ao clicar num crédito já conciliado, é exibido um cartão informativo a explicar que foi auto-resolvido — o gestor pode sempre usar "Alterar classificação" para reclassificar manualmente se necessário.
 - **Liquidação agrupada — rollback transacional real não é testável sem BD viva**: `fn_reconcile_movement_grouped` conta com o Postgres reverter automaticamente todas as escritas de uma função ao dar `raise exception` (garantia da própria linguagem `plpgsql`/transação), incluindo uma falha a meio do loop de inserts (ex: 6º de 7 documentos). Os testes unitários deste ticket cobrem a rejeição-antes-de-escrever (validação falha → nada é escrito, via `FakeGroupedSettlementWrite`) mas não conseguem simular uma falha a meio da escrita em si sem uma BD real — essa parte fica coberta pela garantia da própria transação Postgres, não por um teste automatizado deste repositório. Nenhuma migração foi corrida contra uma BD viva como parte deste ticket (pedido explícito).
 - **Liquidação agrupada — `payable_entries` fora do filtro de moeda**: essa tabela não tem coluna `currency` (implicitamente EUR); o filtro de moeda introduzido este ticket só se aplica a `invoices` por não haver dado do outro lado para comparar.
+
+### Liquidação agrupada sem escrever nas faturas — F6b-2 (2026-12-12)
+
+- Migração `20261231210000_grouped_settlement_no_invoice_writes` (rollback em `docs/migrations/rollback/`, repõe a função de `20260930130000`): `fn_reconcile_movement_grouped` continua atómica para as ligações e o estado do movimento, e continua a bloquear e validar as faturas (`for update`, saldo em aberto, fornecedor, moeda), mas já não grava `reconciliation_status`, `status` nem `paid_at` em `invoices`.
+- `GroupedSettlementPaymentCascadeWrite` calcula a cobertura de cada documento afetado (novos ∪ anteriores) pelas ligações reais (`invoiceCoverage`, a mesma regra de conciliar/anular) e grava pelo módulo invoices: coberta → `markReconciled` + `settle`; em parte → `markPartiallyReconciled` + `reopen`; sem movimento → `reopen` + `markUnreconciled`. `reconciliationWrite` passou a obrigatório.
+- **Notas de crédito** seguem o mesmo caminho da conciliação simples (antes a função SQL pagava-as sem a marca do banco).
+- Compatível com a função antiga (não usa o que ela deixava na fatura), por isso o código pode ser publicado antes ou com a migração. O estado das faturas deixa de estar na mesma transação que as ligações; se a gravação falhar a meio, `npm run bank:repair-reconciliation` repõe-no pelas ligações.
+- Simulação a seco (2026-12-12, só leitura): 2 liquidações agrupadas, 4 documentos, todos com o estado de acordo com as ligações. A migração não altera dados.
 
 ### Um só modelo de ligação — F3a (2026-12-11, ADR-0051)
 

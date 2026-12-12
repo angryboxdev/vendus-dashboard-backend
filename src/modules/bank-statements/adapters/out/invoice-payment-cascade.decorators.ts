@@ -10,6 +10,7 @@ import type { InvoicePaymentPort } from "../../domain/ports/out/invoice-payment.
 import type { OccurrencePaymentPort } from "../../domain/ports/out/occurrence-payment.port.js";
 import type { BankMovementRepositoryPort } from "../../domain/ports/out/bank-movement-repository.port.js";
 import type { BankMovementEntityLinkRepositoryPort } from "../../domain/ports/out/bank-movement-entity-link-repository.port.js";
+import { invoiceCoverage } from "../../domain/services/invoice-coverage.service.js";
 
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
 
@@ -51,8 +52,9 @@ export class InvoicePaymentCascadeWrite implements InvoiceReconciliationWritePor
 }
 
 /**
- * O mesmo para a liquidação agrupada (função SQL atómica): compara as faturas novas e as que o movimento
- * já tinha, antes e depois — as que ficam conciliadas pagam em cadeia, as que deixam de o estar reabrem.
+ * O mesmo para a liquidação agrupada (função SQL atómica, que desde a F6b-2 só grava ligações e o movimento):
+ * para as faturas novas e as que o movimento já tinha, grava o estado de conciliação e o pagamento pelo
+ * módulo invoices — as que ficam cobertas pagam em cadeia, as que deixam de o estar reabrem.
  */
 export class GroupedSettlementPaymentCascadeWrite implements GroupedSettlementWritePort {
   constructor(
@@ -61,8 +63,11 @@ export class GroupedSettlementPaymentCascadeWrite implements GroupedSettlementWr
     private readonly movementRepo: BankMovementRepositoryPort,
     private readonly linkRepo: BankMovementEntityLinkRepositoryPort,
     private readonly payment: InvoicePaymentPort,
-    /** Normaliza o estado de conciliação das que ficaram sem movimento (a função SQL deixa-as sempre «pendentes»). */
-    private readonly reconciliationWrite?: InvoiceReconciliationWritePort,
+    /**
+     * Estado de conciliação de cada fatura afetada, pelo módulo invoices (F6b-2: a função SQL já não escreve
+     * na tabela `invoices`; antes deixava as que ficavam sem movimento sempre «pendentes»).
+     */
+    private readonly reconciliationWrite: InvoiceReconciliationWritePort,
     /** O movimento pagava uma ocorrência e passa a liquidar faturas: a ocorrência reabre e a ligação sai. */
     private readonly occurrencePayment?: OccurrencePaymentPort,
   ) {}
@@ -80,25 +85,32 @@ export class GroupedSettlementPaymentCascadeWrite implements GroupedSettlementWr
       await this.occurrencePayment?.reopen(organizationId, { occurrenceId: previousOccurrence, movementId });
     }
 
+    // Cobertura pelas ligações reais (as mesmas regras de conciliar/anular um movimento), nunca pelo que a
+    // função SQL deixou na fatura: funciona com a função antiga e com a da F6b-2.
     const movement = await this.movementRepo.findById(organizationId, movementId);
-    for (const after of await this.invoiceRead.findByIds(organizationId, ids)) {
-      if (after.documentType !== "invoice") {
-        if (after.reconciliationStatus === "pending_reconciliation") await this.reconciliationWrite?.markUnreconciled(organizationId, after.id);
-        continue;
-      }
-      if (after.reconciliationStatus === "pending_reconciliation") {
-        // Sem nenhum movimento: desfaz o pagamento do banco e só depois decide entre «sem banco» e «a confirmar».
-        await this.payment.reopen(organizationId, after.id);
-        await this.reconciliationWrite?.markUnreconciled(organizationId, after.id);
-      } else if (after.reconciliationStatus === "reconciled") {
+    const movementDate = movement?.bookingDate ?? new Date();
+    const allocated = new Map<string, number>();
+    for (const link of await this.linkRepo.findByEntityIds(organizationId, "invoice", ids)) {
+      allocated.set(link.entityId, (allocated.get(link.entityId) ?? 0) + link.allocatedAmountCents);
+    }
+    for (const invoice of await this.invoiceRead.findByIds(organizationId, ids)) {
+      const coverage = invoiceCoverage(allocated.get(invoice.id) ?? 0, invoice.totalWithVat);
+      if (coverage === "full") {
+        await this.reconciliationWrite.markReconciled(organizationId, invoice.id, movementDate, movement?.bankAccountId ?? null);
+        // Faturas e notas de crédito: o pagamento é sempre feito pelo módulo invoices (ADR-0047).
         await this.payment.settle(organizationId, {
-          invoiceId: after.id,
-          paidAt: after.paidAt ?? (movement ? ymd(movement.bookingDate) : ymd(new Date())),
+          invoiceId: invoice.id,
+          paidAt: invoice.status === "paid" && invoice.paidAt ? invoice.paidAt : ymd(movementDate),
           bankAccountId: movement?.bankAccountId ?? null,
-          paidByThisReconciliation: before.get(after.id)?.status !== "paid",
+          paidByThisReconciliation: before.get(invoice.id)?.status !== "paid",
         });
+      } else if (coverage === "partial") {
+        await this.reconciliationWrite.markPartiallyReconciled(organizationId, invoice.id);
+        await this.payment.reopen(organizationId, invoice.id);
       } else {
-        await this.payment.reopen(organizationId, after.id);
+        // Sem nenhum movimento: desfaz o pagamento do banco e só depois decide entre «sem banco» e «a confirmar».
+        await this.payment.reopen(organizationId, invoice.id);
+        await this.reconciliationWrite.markUnreconciled(organizationId, invoice.id);
       }
     }
     return result;

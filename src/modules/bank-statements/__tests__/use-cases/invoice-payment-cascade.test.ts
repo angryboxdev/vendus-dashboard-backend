@@ -84,11 +84,24 @@ describe("Conciliação → fatura paga em cadeia", () => {
   });
 });
 
-describe("Liquidação agrupada → faturas pagas em cadeia", () => {
-  it("as que ficam conciliadas pagam; as que saem do movimento reabrem", async () => {
+describe("Liquidação agrupada → estado e pagamento pelo módulo de faturas (F6b-2)", () => {
+  const link = (movementId: string, entityId: string, cents: number) =>
+    ({ id: `l-${movementId}-${entityId}`, movementId, entityType: "invoice" as const, entityId, amountCents: cents, allocatedAmountCents: cents, entityLabel: entityId });
+
+  /** Simula a função SQL da F6b-2: só substitui as ligações do movimento; nunca escreve nas faturas. */
+  const sqlLinksOnly = (linkRepo: FakeBankMovementEntityLinkRepository): GroupedSettlementWritePort => ({
+    async confirm(org, movementId, links: GroupedSettlementLinkInput[]) {
+      await linkRepo.deleteByMovementId(org, movementId);
+      await linkRepo.saveAll(org, links.map((l) => link(movementId, l.entityId, l.allocatedAmountCents)));
+      return { reconciliationStatus: "conciliado_com_fatura" };
+    },
+  });
+
+  async function setup() {
     const invoiceRead = new FakeInvoiceMatchRead();
     const movementRepo = new FakeBankMovementRepository();
     const linkRepo = new FakeBankMovementEntityLinkRepository();
+    const reconciliation = new FakeInvoiceReconciliationWrite();
     const payment = new RecordingInvoicePayment();
     const movement = BankMovement.create({
       bankAccountId: "acc-1",
@@ -102,60 +115,78 @@ describe("Liquidação agrupada → faturas pagas em cadeia", () => {
       deduplicationHash: "h-1",
     });
     await movementRepo.saveBulk(organizationId, [movement]);
-    // O movimento já liquidava a inv-old; a nova seleção troca-a pela inv-a e pela inv-b.
-    await linkRepo.saveAll(organizationId, [
-      { id: "l-0", movementId: movement.id, entityType: "invoice", entityId: "inv-old", amountCents: 20_000, allocatedAmountCents: 20_000, entityLabel: "FT-old" },
-    ]);
-    invoiceRead.setcandidates(organizationId, [
-      invoice({ id: "inv-old", status: "paid", paidAt: "2026-09-12", reconciliationStatus: "reconciled" }),
-      invoice({ id: "inv-a" }),
-      invoice({ id: "inv-b", status: "paid", paidAt: "2026-09-01" }),
-    ]);
-    // Simula a função SQL: inv-a e inv-b ficam conciliadas (inv-a passa a paga), inv-old deixa de o estar.
-    const base: GroupedSettlementWritePort = {
-      async confirm(_org, _movementId, _links: GroupedSettlementLinkInput[]) {
-        invoiceRead.setcandidates(organizationId, [
-          invoice({ id: "inv-old", status: "paid", paidAt: "2026-09-12", reconciliationStatus: "pending_reconciliation" }),
-          invoice({ id: "inv-a", status: "paid", paidAt: "2026-09-12", reconciliationStatus: "reconciled" }),
-          invoice({ id: "inv-b", status: "paid", paidAt: "2026-09-01", reconciliationStatus: "reconciled" }),
-        ]);
-        return { reconciliationStatus: "conciliado_com_fatura" };
-      },
-    };
+    const write = new GroupedSettlementPaymentCascadeWrite(sqlLinksOnly(linkRepo), invoiceRead, movementRepo, linkRepo, payment, reconciliation);
+    return { invoiceRead, linkRepo, reconciliation, payment, movement, write };
+  }
 
-    const write = new GroupedSettlementPaymentCascadeWrite(base, invoiceRead, movementRepo, linkRepo, payment);
+  it("as que ficam cobertas pagam (data do movimento ou a do pagamento à mão); as que saem reabrem", async () => {
+    const { invoiceRead, linkRepo, reconciliation, payment, movement, write } = await setup();
+    // O movimento já liquidava a inv-old (paga pela conciliação); a nova seleção troca-a pela inv-a e pela inv-b.
+    await linkRepo.saveAll(organizationId, [link(movement.id, "inv-old", 20_000)]);
+    invoiceRead.setcandidates(organizationId, [
+      invoice({ id: "inv-old", totalWithVat: 20_000, status: "paid", paidAt: "2026-09-12", reconciliationStatus: "reconciled" }),
+      invoice({ id: "inv-a" }),
+      invoice({ id: "inv-b", totalWithVat: 7_700, status: "paid", paidAt: "2026-09-01" }),
+    ]);
+
     await write.confirm(organizationId, movement.id, [
       { entityId: "inv-a", documentType: "invoice", allocatedAmountCents: 12_300, expectedOpenBalanceCents: 12_300 },
       { entityId: "inv-b", documentType: "invoice", allocatedAmountCents: 7_700, expectedOpenBalanceCents: 7_700 },
     ]);
 
-    expect(payment.settled).toEqual([
+    expect(reconciliation.reconciledCalls.map((c) => c.invoiceId).sort()).toEqual(["inv-a", "inv-b"]);
+    expect(payment.settled).toEqual(expect.arrayContaining([
       { invoiceId: "inv-a", paidAt: "2026-09-12", bankAccountId: "acc-1", paidByThisReconciliation: true },
       { invoiceId: "inv-b", paidAt: "2026-09-01", bankAccountId: "acc-1", paidByThisReconciliation: false },
-    ]);
-    expect(payment.reopened).toEqual(["inv-old"]);
-  });
-
-  it("fatura que fica sem movimento: reabre o pagamento do banco e só depois normaliza o estado de conciliação", async () => {
-    const movementRepo = new FakeBankMovementRepository();
-    const linkRepo = new FakeBankMovementEntityLinkRepository();
-    const reconciliation = new FakeInvoiceReconciliationWrite();
-    const invoiceRead = new FakeInvoiceMatchRead();
-    const payment = new RecordingInvoicePayment();
-    await linkRepo.saveAll(organizationId, [
-      { id: "l-1", movementId: "mov-x", entityType: "invoice", entityId: "inv-old", amountCents: 12_300, allocatedAmountCents: 12_300, entityLabel: "FT-old" },
-    ]);
-    invoiceRead.setcandidates(organizationId, [invoice({ id: "inv-old", status: "paid", reconciliationStatus: "reconciled" })]);
-    const base: GroupedSettlementWritePort = {
-      async confirm() {
-        invoiceRead.setcandidates(organizationId, [invoice({ id: "inv-old", status: "paid", reconciliationStatus: "pending_reconciliation" })]);
-        return { reconciliationStatus: "saida_nao_justificada" };
-      },
-    };
-    const write = new GroupedSettlementPaymentCascadeWrite(base, invoiceRead, movementRepo, linkRepo, payment, reconciliation);
-    await write.confirm(organizationId, "mov-x", []);
+    ]));
+    expect(payment.settled).toHaveLength(2);
     expect(payment.reopened).toEqual(["inv-old"]);
     expect(reconciliation.unreconciledCalls).toEqual(["inv-old"]);
+  });
+
+  it("coberta em parte → conciliada em parte e o pagamento do banco desfeito", async () => {
+    const { invoiceRead, reconciliation, payment, movement, write } = await setup();
+    invoiceRead.setcandidates(organizationId, [invoice({ id: "inv-a", totalWithVat: 30_000 })]);
+    await write.confirm(organizationId, movement.id, [
+      { entityId: "inv-a", documentType: "invoice", allocatedAmountCents: 20_000, expectedOpenBalanceCents: 30_000 },
+    ]);
+    expect(reconciliation.partialCalls).toEqual(["inv-a"]);
+    expect(payment.reopened).toEqual(["inv-a"]);
+    expect(payment.settled).toEqual([]);
+  });
+
+  it("nota de crédito coberta passa pelo módulo de faturas (valor absoluto), como na conciliação simples", async () => {
+    const { invoiceRead, reconciliation, payment, movement, write } = await setup();
+    invoiceRead.setcandidates(organizationId, [
+      invoice({ id: "inv-a", totalWithVat: 25_000 }),
+      invoice({ id: "nc-1", documentType: "credit_note", totalWithVat: -5_000 }),
+    ]);
+    await write.confirm(organizationId, movement.id, [
+      { entityId: "inv-a", documentType: "invoice", allocatedAmountCents: 25_000, expectedOpenBalanceCents: 25_000 },
+      { entityId: "nc-1", documentType: "credit_note", allocatedAmountCents: -5_000, expectedOpenBalanceCents: -5_000 },
+    ]);
+    expect(reconciliation.reconciledCalls.map((c) => c.invoiceId).sort()).toEqual(["inv-a", "nc-1"]);
+    expect(payment.settled.map((s) => s.invoiceId).sort()).toEqual(["inv-a", "nc-1"]);
+  });
+
+  it("com a função SQL antiga (que ainda escrevia nas faturas) o resultado é o mesmo — o código pode ir antes da migração", async () => {
+    const { invoiceRead, linkRepo, reconciliation, payment, movement } = await setup();
+    invoiceRead.setcandidates(organizationId, [invoice({ id: "inv-a" })]);
+    const oldSql: GroupedSettlementWritePort = {
+      async confirm(org, movementId, links) {
+        const result = await sqlLinksOnly(linkRepo).confirm(org, movementId, links);
+        invoiceRead.setcandidates(organizationId, [invoice({ id: "inv-a", status: "paid", paidAt: "2026-09-12", reconciliationStatus: "reconciled" })]);
+        return result;
+      },
+    };
+    const write = new GroupedSettlementPaymentCascadeWrite(oldSql, invoiceRead, new FakeBankMovementRepository(), linkRepo, payment, reconciliation);
+    await write.confirm(organizationId, movement.id, [
+      { entityId: "inv-a", documentType: "invoice", allocatedAmountCents: 12_300, expectedOpenBalanceCents: 12_300 },
+    ]);
+    expect(reconciliation.reconciledCalls.map((c) => c.invoiceId)).toEqual(["inv-a"]);
+    expect(payment.settled).toEqual([
+      expect.objectContaining({ invoiceId: "inv-a", paidAt: "2026-09-12", paidByThisReconciliation: true }),
+    ]);
   });
 });
 
