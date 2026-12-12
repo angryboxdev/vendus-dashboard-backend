@@ -1,6 +1,6 @@
 # Financeiro interligado: uma só verdade por informação
 
-Status: aprovado 2026-12-11 (grilling) — F0, F1, F2, F3a, F3b e F4 feitas, F5 preparada a seco (por aplicar, com aprovação); migração 20261231200000 por aplicar
+Status: aprovado 2026-12-11 (grilling) — F0, F1, F2, F3a, F3b e F4 feitas, F5 aplicada em produção 2026-12-12 (15 faturas); migração 20261231200000 por aplicar
 Ramo: `faturas-v2` (backend; frontend no ramo de mesmo nome quando houver alterações)
 Âmbito: **funcionamento**, não visual. Faturas, Recorrências (incl. empréstimos), Bancos/Conciliação,
 Fluxo de caixa + DRE, Contabilidade/IVA. Stock e Fechos de caixa ficam fora.
