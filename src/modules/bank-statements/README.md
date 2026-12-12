@@ -716,3 +716,9 @@ npx jest --testPathPattern="bank-statements|list-invoices"
 - **D5:** `MovementCandidate.awaitingBankConfirmation` marca, nos candidatos do movimento, a fatura que espera por ele; o painel avisa antes de classificar «sem fatura».
 - Simulação a seco (só leitura, 2026-12-12): 2 faturas «a confirmar no banco», 1 com movimento compatível.
 
+### F5 — reparar o estado de conciliação (2026-12-12)
+
+- `RepairInvoiceReconciliationStatusUseCase` + `ReconciliationRepairPort` (`SupabaseReconciliationRepairAdapter`): recalcula o `reconciliation_status` de cada fatura pelas ligações reais (da fatura e das parcelas ligadas) com `expectedReconciliationStatus` (a regra de conciliar/anular da F1). Só o estado de conciliação; nunca o pagamento.
+- Comando: `ORG_ID=… npm run bank:repair-reconciliation[:dev]` — a seco por omissão; `APPLY=true BACKUP_FILE=…` grava (compara antes de escrever) depois de guardar a cópia (só ids e estados); `RESTORE_FILE=…` repõe.
+- Origem provável dos casos: faturas conciliadas cujo extrato foi apagado/reimportado antes da F1 (apagar extrato não repunha o estado). Com `reconciled` sem ligações, a fatura nunca voltava a ser candidata e o movimento real ficava «sem fatura».
+

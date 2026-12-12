@@ -1,6 +1,6 @@
 # Financeiro interligado: uma só verdade por informação
 
-Status: aprovado 2026-12-11 (grilling) — F0, F1, F2, F3a, F3b e F4 feitas (migração 20261231200000 por aplicar); próxima: F5 (dados antigos)
+Status: aprovado 2026-12-11 (grilling) — F0, F1, F2, F3a, F3b e F4 feitas, F5 preparada a seco (por aplicar, com aprovação); migração 20261231200000 por aplicar
 Ramo: `faturas-v2` (backend; frontend no ramo de mesmo nome quando houver alterações)
 Âmbito: **funcionamento**, não visual. Faturas, Recorrências (incl. empréstimos), Bancos/Conciliação,
 Fluxo de caixa + DRE, Contabilidade/IVA. Stock e Fechos de caixa ficam fora.
@@ -102,4 +102,12 @@ Cada fase: testes verdes → relatório → autorização para a seguinte. Migra
 - «No topo após importar» (D3): painel nas páginas de Bancos e da conta (o separador «A pagar» só existe no protótipo); atualiza depois de cada importação. «Confirmar» = conciliar, 1 clique; nível 3 (só o valor) nunca se confirma daqui.
 - D4: o extrato tem de cobrir o dia do pagamento e os **5 dias seguintes** (tempo da transferência) em todas as contas possíveis (a indicada ao pagar ou todas as ativas). Não há prazo fixo.
 - D5: aviso no painel de classificação; um segundo clique classifica mesmo assim.
+
+## F5 — simulação a seco (2026-12-12, só leitura)
+
+Regra: o estado de conciliação segue as ligações reais (fatura + parcelas ligadas): coberta → `reconciled`; parte → `partially_reconciled`; nada → `pending_reconciliation` (paga à mão) ou `none`.
+- 10 `reconciled` → `pending_reconciliation`: pagas à mão antes do corte, sem movimento (provável extrato apagado/reimportado antes da F1). 10 têm débito livre compatível → voltam a ser sugeridas na conciliação (nada se liga sozinho). O estado visível não muda («Paga (histórico)»).
+- 4 `none` → `pending_reconciliation` (pagas à mão; só coerência).
+- 1 `pending_reconciliation` → `none` (por pagar, A1).
+- 1 `reconciled` coberta pela parcela ligada: fica.
 
