@@ -9,9 +9,19 @@ import type { GetSummaryPort as VendusGetSummaryPort } from "../vendus/domain/po
 import type { GetStoredMonthTotalsPort } from "../sales-analysis/domain/ports/in/sales-analysis.ports.js";
 import type { GetPlatformMarginReportPort } from "../delivery-platforms/domain/ports/in/platform-margin-report.port.js";
 
-import { SupabaseBankMovementReadAdapter } from "./adapters/out/supabase-bank-movement-read.adapter.js";
-import { SupabaseExpenseSourceReadAdapter } from "./adapters/out/supabase-expense-source-read.adapter.js";
-import { SupabaseCostCenterCatalogReadAdapter } from "./adapters/out/supabase-cost-center-catalog-read.adapter.js";
+import {
+  BankStatementsMovementReadAdapter,
+  FinancialBaseCostCenterCatalogAdapter,
+  InvoicesCategoryVatRatioAdapter,
+  OwnersBankBalanceReadAdapter,
+  OwnersExpenseSourceReadAdapter,
+} from "./adapters/out/owner-reads.adapters.js";
+import type { BankMovementFinanceReadPort } from "../bank-statements/domain/ports/in/finance-read.port.js";
+import type { InvoiceFinanceReadPort } from "../invoices/domain/ports/in/finance-read.ports.js";
+import type { PayableFinanceReadPort } from "../payable-entries/domain/ports/in/finance-read.port.js";
+import type { OccurrenceFinanceReadPort } from "../payable-recurrences/domain/ports/in/finance-read.port.js";
+import type { ListAccountsForBalancesPort } from "../bank-accounts/domain/ports/in/finance-read.port.js";
+import type { GetCostCenterCatalogPort } from "../financial-base/domain/ports/in/cost-center-catalog.port.js";
 import { BankStatementsMovementKindAdapter } from "./adapters/out/bank-statements-movement-kind.adapter.js";
 import { PayableEntriesSummaryAdapter } from "./adapters/out/payable-entries-summary.adapter.js";
 import { InvoiceAlertsToReviewAdapter } from "./adapters/out/invoice-alerts-to-review.adapter.js";
@@ -20,10 +30,8 @@ import { VendusDailyPaymentsAdapter } from "./adapters/out/vendus-daily-payments
 import { DeliveryPlatformsStatementsAdapter } from "./adapters/out/delivery-platforms-statements.adapter.js";
 import { SalesAnalysisPlatformSalesAdapter } from "./adapters/out/sales-analysis-platform-sales.adapter.js";
 import { SupabaseDreParametersRepository } from "./adapters/out/supabase-dre-parameters.repository.js";
-import { SupabaseCategoryVatRatioReadAdapter } from "./adapters/out/supabase-category-vat-ratio-read.adapter.js";
 import { GetCashFlowUseCase } from "./application/use-cases/get-cash-flow.use-case.js";
 import { BankStatementsCoverageAdapter } from "./adapters/out/bank-statements-coverage.adapter.js";
-import { SupabaseBankBalanceReadAdapter } from "./adapters/out/supabase-bank-balance-read.adapter.js";
 import { BankStatementsMovementJustifyAdapter, FinancialBasePassThroughCategoryAdapter } from "./adapters/out/pass-through.adapters.js";
 import { ConfirmPassThroughUseCase } from "./application/use-cases/confirm-pass-through.use-case.js";
 import type { ClassifyMovementPort } from "../bank-statements/domain/ports/in/bank-statement.ports.js";
@@ -41,6 +49,17 @@ export interface CashFlowModule {
 }
 
 export interface CashFlowModuleDeps {
+  /**
+   * Leituras dos outros módulos pelas portas dos donos (F6b-3): este módulo já não lê tabelas alheias.
+   */
+  reads: {
+    bankMovements: BankMovementFinanceReadPort;
+    invoices: InvoiceFinanceReadPort;
+    payables: PayableFinanceReadPort;
+    occurrences: OccurrenceFinanceReadPort;
+    bankAccounts: ListAccountsForBalancesPort;
+    costCenterCatalog: GetCostCenterCatalogPort;
+  };
   describeMovement: DescribeMovementPort;
   getPayableSummary: GetPayableSummaryPort;
   getInvoiceAlerts: GetInvoiceAlertsPort;
@@ -61,16 +80,23 @@ export interface CashFlowModuleDeps {
  * Composition root do módulo cash-flow — «Fluxo de caixa», «DRE» e «Conferência de vendas» do Mapa de
  * rentabilidade, a partir da conciliação bancária. Instanciado em `server.ts` DEPOIS de
  * `bank-statements`, `payable-entries`, `invoices` e `vendus`, para receber as suas portas de entrada
- * (D10). As tabelas do banco, das faturas, dos centros de custo e dos ajustes manuais são só lidas;
- * escreve só os parâmetros mensais da DRE (`dre_monthly_parameters`).
+ * (D10). Os dados do banco, das faturas, das contas a pagar, das recorrências e dos centros de custo são
+ * lidos pelas portas de entrada desses módulos (F6b-3); só lê e escreve as suas próprias tabelas
+ * (parâmetros mensais da DRE, `dre_monthly_parameters`).
  */
 export function createCashFlowModule(deps: CashFlowModuleDeps): CashFlowModule {
-  const bankMovements = new SupabaseBankMovementReadAdapter(createScopedQuery);
-  const expenseSources = new SupabaseExpenseSourceReadAdapter(createScopedQuery);
-  const catalog = new SupabaseCostCenterCatalogReadAdapter(createScopedQuery);
+  const { reads } = deps;
+  const bankMovements = new BankStatementsMovementReadAdapter(reads.bankMovements);
+  const expenseSources = new OwnersExpenseSourceReadAdapter({
+    invoices: reads.invoices,
+    movements: reads.bankMovements,
+    payables: reads.payables,
+    occurrences: reads.occurrences,
+  });
+  const catalog = new FinancialBaseCostCenterCatalogAdapter(reads.costCenterCatalog);
   const movementKind = new BankStatementsMovementKindAdapter(deps.describeMovement);
   const parameters = new SupabaseDreParametersRepository(createScopedQuery);
-  const categoryVatRatios = new SupabaseCategoryVatRatioReadAdapter(createScopedQuery);
+  const categoryVatRatios = new InvoicesCategoryVatRatioAdapter(reads.invoices);
   // Empréstimos: prestações repartidas (fluxo de caixa e DRE) e encargos da contratação (só DRE).
   const loanRead = deps.loanSplits ? new LoansSplitReadAdapter(deps.loanSplits) : null;
   const sourcesWithLoans = loanRead ? new LoanAwareExpenseSourceRead(expenseSources, loanRead) : expenseSources;
@@ -78,7 +104,7 @@ export function createCashFlowModule(deps: CashFlowModuleDeps): CashFlowModule {
 
   // Aviso de mês incompleto: cobertura dos extratos pelo bank-statements (sem a porta → `coverage: null`).
   const statementCoverage = deps.getStatementCoverage ? new BankStatementsCoverageAdapter(deps.getStatementCoverage) : null;
-  const getCashFlow = new GetCashFlowUseCase(bankMovements, sourcesWithLoans, catalog, movementKind, undefined, statementCoverage, new SupabaseBankBalanceReadAdapter(createScopedQuery));
+  const getCashFlow = new GetCashFlowUseCase(bankMovements, sourcesWithLoans, catalog, movementKind, undefined, statementCoverage, new OwnersBankBalanceReadAdapter(reads.bankAccounts, reads.bankMovements));
   const getToHandle = new GetCashFlowToHandleUseCase(
     new PayableEntriesSummaryAdapter(deps.getPayableSummary),
     new InvoiceAlertsToReviewAdapter(deps.getInvoiceAlerts),

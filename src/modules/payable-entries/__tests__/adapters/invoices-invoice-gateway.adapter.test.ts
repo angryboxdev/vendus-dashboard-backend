@@ -1,6 +1,7 @@
 import { InvoicesInvoiceGatewayAdapter } from "../../adapters/out/invoices-invoice-gateway.adapter.js";
 import type { InvoiceSnapshot } from "../../domain/ports/out/invoice-read.port.js";
 import type { MarkInvoicePaidCommand } from "../../../invoices/domain/ports/in/invoice.ports.js";
+import type { PayableInvoiceReadPort } from "../../../invoices/domain/ports/in/payable-read.port.js";
 import { mintOrganizationId } from "../../../../kernel/organization-id.js";
 
 // Dados fictícios.
@@ -36,5 +37,15 @@ describe("InvoicesInvoiceGatewayAdapter (ADR-0047: pagar a fatura só pelo módu
     const { adapter, calls } = build(null);
     await adapter.markPaid(ORG_ID, "inv-1", new Date());
     expect(calls).toEqual([]);
+  });
+
+  it("a fatura é lida pela porta do módulo invoices (F6b-7) e chega tal como o dono a devolve", async () => {
+    const asked: string[] = [];
+    const invoices: PayableInvoiceReadPort = {
+      async findById(o, id) { asked.push(`${o}:${id}`); return snapshot("pending"); },
+    };
+    const adapter = new InvoicesInvoiceGatewayAdapter(invoices, { execute: async () => ({}) as never });
+    expect(await adapter.findById(ORG_ID, "inv-1")).toEqual(snapshot("pending"));
+    expect(asked).toEqual([`${ORG_ID}:inv-1`]);
   });
 });

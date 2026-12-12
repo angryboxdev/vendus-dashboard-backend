@@ -569,6 +569,35 @@ export class Invoice {
       paidAt: null,
       paymentMethod: null,
       paymentNotes: null,
+      // A conta veio do movimento que deixou de estar associado.
+      paymentBankAccountId: null,
+      updatedAt: new Date(),
+    });
+  }
+
+  /** Há movimentos do banco associados (no todo ou em parte) — o pagamento só se desfaz na conciliação. */
+  get hasBankCoverage(): boolean {
+    return this.isPaidByBank || this.reconciliationStatus === "reconciled" || this.reconciliationStatus === "partially_reconciled";
+  }
+
+  /**
+   * Desfaz um pagamento registado à mão: volta a «por pagar» (ou «vencida») sem banco. Um pagamento provado
+   * pelo extrato nunca se desfaz aqui — anula-se a associação na conciliação (ADR-0047).
+   */
+  undoManualPayment(today: Date = new Date()): Invoice {
+    if (this.status !== "paid") throw new Error(`Invoice ${this.id} is not paid`);
+    if (this.hasBankCoverage) throw new Error(`Invoice ${this.id} is paid by the bank`);
+    const overdue = this.dueDate !== null && this.dueDate.getTime() < Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+    return new Invoice({
+      ...this.toProps(),
+      status: overdue ? "overdue" : "pending",
+      reconciliationStatus: "none",
+      paidAt: null,
+      paymentMethod: null,
+      paymentNotes: null,
+      paymentChannel: null,
+      paymentBankAccountId: null,
+      manualPaidCents: null,
       updatedAt: new Date(),
     });
   }

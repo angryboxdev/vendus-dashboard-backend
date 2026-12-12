@@ -25,6 +25,7 @@ import type {
 } from "../../domain/ports/in/invoice.ports.js";
 import type { InvoiceStatus, InvoiceLineType, LineDetailMode } from "../../domain/entities/invoice.js";
 import { CannotReadLinesError, ReceivedDocumentNotRetryableError, InvalidInvoiceSettingsError, InvalidManualPaymentError,
+  PaidStatusRequiresPaymentError, InvoicePaidByBankError,
   InvoiceNotFoundError,
   InvoiceLineNotFoundError,
   InvoiceAlreadyCancelledError,
@@ -128,6 +129,14 @@ function handleError(res: import("express").Response, err: unknown): void {
   }
   if (err instanceof InvalidManualPaymentError) {
     res.status(400).json({ error: err.message, code: "invalid_manual_payment" });
+    return;
+  }
+  if (err instanceof PaidStatusRequiresPaymentError) {
+    res.status(400).json({ error: err.message, code: "paid_requires_payment" });
+    return;
+  }
+  if (err instanceof InvoicePaidByBankError) {
+    res.status(409).json({ error: err.message, code: "paid_by_bank" });
     return;
   }
   if (err instanceof InvoiceNotFoundError || err instanceof InvoiceLineNotFoundError) {

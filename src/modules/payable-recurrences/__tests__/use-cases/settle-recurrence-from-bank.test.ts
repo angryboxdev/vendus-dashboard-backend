@@ -75,8 +75,8 @@ describe("Movimento recorrente ligado a uma recorrência → paga a ocorrência 
     expect(await pay("2026-08-09", "mov-2")).toEqual({ result: "not_applicable", reason: "not_open" });
   });
 
-  it("recorrência que exige fatura, ou mês antes do início: não liga", async () => {
-    expect(await (await setup({ requireInvoice: true })).pay("2026-09-09")).toEqual({ result: "not_applicable", reason: "invoice_required" });
+  it("recorrência que exige fatura paga a ocorrência do mês (com «falta a fatura»); mês antes do início não liga", async () => {
+    expect(await (await setup({ requireInvoice: true })).pay("2026-09-09")).toMatchObject({ result: "paid" });
     expect(await (await setup()).pay("2025-12-09")).toEqual({ result: "not_applicable", reason: "no_occurrence" });
   });
 

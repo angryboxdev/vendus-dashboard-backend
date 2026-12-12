@@ -318,3 +318,19 @@ export class CannotReadLinesError extends Error {
     this.name = "CannotReadLinesError";
   }
 }
+
+/** «Paga» só se regista com o meio (Registar pagamento) — nunca pelo seletor de estado (ADR-0047). */
+export class PaidStatusRequiresPaymentError extends Error {
+  constructor() {
+    super("Para marcar a fatura como paga use «Registar pagamento», com o meio de pagamento.");
+    this.name = "PaidStatusRequiresPaymentError";
+  }
+}
+
+/** O pagamento está provado por movimentos do banco: desfaz-se anulando a associação na conciliação. */
+export class InvoicePaidByBankError extends Error {
+  constructor(id: string) {
+    super(`A fatura ${id} tem movimentos do banco associados. Para desfazer o pagamento, anule a associação na Conciliação bancária.`);
+    this.name = "InvoicePaidByBankError";
+  }
+}

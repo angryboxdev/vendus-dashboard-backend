@@ -14,6 +14,19 @@ import type {
   RuleUsage,
 } from "../../domain/ports/out/bank-movement-repository.port.js";
 import { DuplicateMovementError } from "../../domain/errors.js";
+import { syncOccurrenceLinks } from "./supabase-bank-movement-entity-link.repository.js";
+import { randomUUID } from "node:crypto";
+
+/** Associação a uma ocorrência → a ligação correspondente (o movimento paga-a pelo valor inteiro). */
+function occurrenceLinksOf(m: BankMovement) {
+  const occurrenceId = m.associatedOccurrenceId;
+  return {
+    movementId: m.id,
+    links: occurrenceId
+      ? [{ id: randomUUID(), movementId: m.id, entityType: "recurrence_occurrence" as const, entityId: occurrenceId, amountCents: Math.abs(m.amount), allocatedAmountCents: Math.abs(m.amount), entityLabel: "Ocorrência de recorrência" }]
+      : [],
+  };
+}
 
 /** True for a Postgres unique_violation (SQLSTATE 23505), matched defensively
  * on the error code first and falling back to the message since supabase-js's
@@ -105,6 +118,8 @@ export class SupabaseBankMovementRepository implements BankMovementRepositoryPor
       if (isUniqueViolation(error)) throw new DuplicateMovementError();
       throw new Error(error.message);
     }
+    // Já classificados na importação por uma regra com recorrência: a ligação nasce com o movimento (ADR-0051).
+    await syncOccurrenceLinks(this.scopedQuery, organizationId, movements.filter((m) => m.associatedOccurrenceId).map(occurrenceLinksOf));
   }
 
   async findByStatementId(
@@ -175,6 +190,8 @@ export class SupabaseBankMovementRepository implements BankMovementRepositoryPor
       })
       .eq("id", movement.id);
     if (error) throw new Error(error.message);
+    // Escrita nos dois modelos (ADR-0051): a ligação de ocorrência acompanha a associação do movimento.
+    await syncOccurrenceLinks(this.scopedQuery, organizationId, [occurrenceLinksOf(movement)]);
   }
 
   async findByAccountAndPeriod(

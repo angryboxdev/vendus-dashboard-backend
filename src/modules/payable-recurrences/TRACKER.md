@@ -33,7 +33,7 @@ payable-recurrences
 | Recorrência / Contrato | `Recurrence` | Regra permanente — aluguel, energia, etc. |
 | Ocorrência mensal | `RecurrenceOccurrence` | Instância de um mês específico |
 | Fatura / documento real | via `InvoiceReadPort` | Referência cruzada (módulo invoices) |
-| Conta a pagar | via `PayableEntryWritePort` | Referência cruzada (módulo payable-entries) |
+| Conta a pagar | (porta removida na F6b-1, nunca usada) | Referência cruzada (módulo payable-entries) |
 
 ### Tipos de recorrência (`RecurrenceType`)
 - `fixed_contract` — aluguel, prestação fixa
@@ -122,7 +122,7 @@ payable-recurrences
 **Adapters Supabase (`adapters/out/`):**
 - [x] `supabase-recurrence.repository.ts`
 - [x] `supabase-occurrence.repository.ts`
-- [x] `supabase-payable-entry-write.adapter.ts` — cross-módulo, insere na tabela payable_entries com recurrence="none"
+- [x] ~~`supabase-payable-entry-write.adapter.ts`~~ — removido na F6b-1 (2026-12-12): nunca foi ligado
 - [x] `supabase-invoice-read.adapter.ts` — cross-módulo, lê apenas os campos necessários de invoices
 
 ---
@@ -181,7 +181,7 @@ POST   /api/payable-recurrences/:id/occurrences/generate     gerar para mês (bo
 
 | Módulo | Relação | Mecanismo |
 |---|---|---|
-| `payable-entries` | Criar conta a pagar a partir de ocorrência | `PayableEntryWritePort` (declarado aqui, implementado por adapter Supabase direto à tabela) |
+| `payable-entries` | Criar conta a pagar a partir de ocorrência | Nenhuma (o `PayableEntryWritePort` nunca usado foi removido na F6b-1) |
 | `invoices` | Ler dados da fatura para vincular | `InvoiceReadPort` (declarado aqui, igual padrão D1 do payable-entries) |
 | `financial-base` | Fornecedores e centros de custo | Leitura directa à tabela (sem import de módulo) |
 

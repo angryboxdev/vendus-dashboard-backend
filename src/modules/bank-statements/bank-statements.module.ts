@@ -4,7 +4,7 @@ import type { ListAccountMovementsPort } from "./domain/ports/in/account-movemen
 import type { ClassifyMovementPort, CreateReconciliationRulePort } from "./domain/ports/in/bank-statement.ports.js";
 import { PayableRecurrencesOccurrencePaymentAdapter } from "./adapters/out/payable-recurrences-occurrence-payment.adapter.js";
 import type { ReopenOccurrenceFromBankPort, SettleOccurrenceFromBankPort } from "../payable-recurrences/domain/ports/in/bank-payment.ports.js";
-import type { ReopenInvoiceFromBankPort, SettleInvoiceFromBankPort } from "../invoices/domain/ports/in/bank-payment.ports.js";
+import type { ReopenInvoiceFromBankPort, SetInvoiceReconciliationStatusPort, SettleInvoiceFromBankPort } from "../invoices/domain/ports/in/bank-payment.ports.js";
 import type { GetRecurrenceForBankRulePort, ListPayeeRecurrencesForBankPort, SettleRecurrenceFromBankPort } from "../payable-recurrences/domain/ports/in/bank-payment.ports.js";
 import { PayableRecurrencesRuleTargetAdapter } from "./adapters/out/payable-recurrences-rule-target.adapter.js";
 import { InvoicesInvoicePaymentAdapter } from "./adapters/out/invoices-invoice-payment.adapter.js";
@@ -23,11 +23,21 @@ import { createScopedQuery } from "../../infra/scoped-db/scoped-query.js";
 import { SupabaseBankStatementImportRepository } from "./adapters/out/supabase-bank-statement-import.repository.js";
 import { SupabaseBankMovementRepository } from "./adapters/out/supabase-bank-movement.repository.js";
 import { SupabaseBankReconciliationRuleRepository } from "./adapters/out/supabase-bank-reconciliation-rule.repository.js";
-import { SupabaseInvoiceMatchReadAdapter } from "./adapters/out/supabase-invoice-match-read.adapter.js";
-import { SupabasePayableEntryMatchReadAdapter } from "./adapters/out/supabase-payable-entry-match-read.adapter.js";
 import { SupabaseMovementMatchHintAdapter } from "./adapters/out/supabase-movement-match-hint.adapter.js";
 import { SupabaseBankMovementEntityLinkRepository } from "./adapters/out/supabase-bank-movement-entity-link.repository.js";
-import { SupabaseInvoiceReconciliationWriteAdapter } from "./adapters/out/supabase-invoice-reconciliation-write.adapter.js";
+import type { BankMovementFinanceReadPort } from "./domain/ports/in/finance-read.port.js";
+import type { RecurrenceBankReadPort } from "./domain/ports/in/recurrence-read.port.js";
+import type { InvoiceBankAccessPort } from "./domain/ports/in/invoice-bank-access.port.js";
+import { InvoiceBankAccessUseCase } from "./application/use-cases/invoice-bank-access.use-case.js";
+import { SupabaseInvoiceBankAccessAdapter } from "./adapters/out/supabase-invoice-bank-access.adapter.js";
+import type { AccountStatementsCountPort, InvoicePaymentLinksPort } from "./domain/ports/in/supplier-statement-read.ports.js";
+import { AccountStatementsCountUseCase, InvoicePaymentLinksUseCase } from "./application/use-cases/supplier-statement-read.use-cases.js";
+import { SupabaseAccountStatementsCountAdapter, SupabaseInvoicePaymentLinksAdapter } from "./adapters/out/supabase-supplier-statement-read.adapters.js";
+import { RecurrenceBankReadUseCase } from "./application/use-cases/recurrence-bank-read.use-case.js";
+import { SupabaseRecurrenceBankReadAdapter } from "./adapters/out/supabase-recurrence-bank-read.adapter.js";
+import { MovementFinanceReadUseCase } from "./application/use-cases/movement-finance-read.use-case.js";
+import { SupabaseMovementFinanceReadAdapter } from "./adapters/out/supabase-movement-finance-read.adapter.js";
+import { InvoicesReconciliationWriteAdapter } from "./adapters/out/invoices-reconciliation-write.adapter.js";
 import { SupabaseGroupedSettlementWriteAdapter } from "./adapters/out/supabase-grouped-settlement-write.adapter.js";
 import { FinancialBaseSupplierNameReadAdapter } from "./adapters/out/financial-base-supplier-name-read.adapter.js";
 
@@ -53,6 +63,7 @@ import { GetAccountCalendarUseCase } from "./application/use-cases/get-account-c
 import { GetAccountMonthDetailUseCase } from "./application/use-cases/get-account-month-detail.use-case.js";
 import { GetMovementsLinkedToInvoiceUseCase } from "./application/use-cases/get-movements-linked-to-invoice.use-case.js";
 import { GetInvoiceOpenBalancesUseCase } from "./application/use-cases/get-invoice-open-balances.use-case.js";
+import { ListPendingBankConfirmationsUseCase } from "./application/use-cases/list-pending-bank-confirmations.use-case.js";
 import { SuggestInvoicePaymentsUseCase } from "./application/use-cases/suggest-invoice-payments.use-case.js";
 import { UnreconcileMovementUseCase } from "./application/use-cases/unreconcile-movement.use-case.js";
 import { SearchOccurrenceCandidatesUseCase } from "./application/use-cases/search-occurrence-candidates.use-case.js";
@@ -60,7 +71,10 @@ import { GetMonthlySuggestionsUseCase } from "./application/use-cases/get-monthl
 import { GetGroupedSettlementSuggestionsUseCase } from "./application/use-cases/get-grouped-settlement-suggestions.use-case.js";
 import { ConfirmGroupedSettlementUseCase } from "./application/use-cases/confirm-grouped-settlement.use-case.js";
 import { SupabaseBankDocumentStorageAdapter } from "./adapters/out/supabase-bank-document-storage.adapter.js";
-import { SupabaseOccurrenceMatchReadAdapter } from "./adapters/out/supabase-occurrence-match-read.adapter.js";
+import { invoicesMatchReadAdapter, payableEntriesMatchReadAdapter, payableRecurrencesMatchReadAdapter } from "./adapters/out/owner-match-read.adapters.js";
+import type { InvoiceBankMatchReadPort } from "../invoices/domain/ports/in/bank-match-read.port.js";
+import type { PayableBankMatchReadPort } from "../payable-entries/domain/ports/in/bank-match-read.port.js";
+import type { OccurrenceBankMatchReadPort } from "../payable-recurrences/domain/ports/in/bank-match-read.port.js";
 
 // Adapter in
 import { BankStatementController } from "./adapters/in/bank-statement.controller.js";
@@ -72,6 +86,35 @@ import { GetStatementCoverageUseCase } from "./application/use-cases/get-stateme
 import { BankAccountsCoverageAccountsAdapter } from "./adapters/out/bank-accounts-coverage-accounts.adapter.js";
 import { SupabaseMovementDaysReadAdapter } from "./adapters/out/supabase-movement-days-read.adapter.js";
 import type { ListSuppliersPort } from "../financial-base/domain/ports/in/supplier.ports.js";
+
+/**
+ * Pagamentos das faturas para o extrato do fornecedor da financial-base (F6b-8). À parte do módulo porque a
+ * financial-base é criada antes deste no `server.ts`.
+ */
+export function createInvoicePaymentLinks(): InvoicePaymentLinksPort {
+  return new InvoicePaymentLinksUseCase(new SupabaseInvoicePaymentLinksAdapter(createScopedQuery));
+}
+
+/** Extratos de uma conta, para o bank-accounts não apagar contas com extratos (F6b-8; criado antes deste). */
+export function createAccountStatementsCount(): AccountStatementsCountPort {
+  return new AccountStatementsCountUseCase(new SupabaseAccountStatementsCountAdapter(createScopedQuery));
+}
+
+/**
+ * Ligações e movimentos para o módulo invoices (F6b-6): histórico da fatura, limpeza ao apagar,
+ * renumeração e valores ligados do razão. À parte do módulo porque as faturas são criadas antes deste.
+ */
+export function createInvoiceBankAccess(): InvoiceBankAccessPort {
+  return new InvoiceBankAccessUseCase(new SupabaseInvoiceBankAccessAdapter(createScopedQuery));
+}
+
+/**
+ * Movimentos e valores ligados para o módulo payable-recurrences (F6b-5). À parte do módulo porque as
+ * Recorrências são criadas antes deste no `server.ts` (este módulo recebe portas delas).
+ */
+export function createRecurrenceBankRead(): RecurrenceBankReadPort {
+  return new RecurrenceBankReadUseCase(new SupabaseRecurrenceBankReadAdapter(createScopedQuery));
+}
 
 /**
  * Composition root for the bank-statements module (spec B2 ticket 09).
@@ -104,33 +147,37 @@ export function createBankStatementsModule(
     /** Recorrências pelo nome de quem recebe: regras sem recorrência também pagam o salário/renda. */
     listPayeeRecurrences?: ListPayeeRecurrencesForBankPort;
   } | undefined,
-  /** Portas do módulo invoices: fatura conciliada por inteiro → paga em cadeia; anulada → reabre. */
-  invoicePayment: { settle: SettleInvoiceFromBankPort; reopen: ReopenInvoiceFromBankPort },
+  /**
+   * Portas do módulo invoices: fatura conciliada por inteiro → paga em cadeia; anulada → reabre;
+   * `reconciliationStatus` grava o estado de conciliação (só o módulo invoices escreve na tabela, F6b).
+   */
+  invoicePayment: { settle: SettleInvoiceFromBankPort; reopen: ReopenInvoiceFromBankPort; reconciliationStatus: SetInvoiceReconciliationStatusPort },
   /** Porta do módulo bank-accounts: contas de todos os bancos, para a cobertura dos extratos (aviso de mês incompleto). */
   listBanks: ListBanksPort,
-): { router: Router; describeMovement: DescribeMovementPort; getStatementCoverage: GetStatementCoveragePort; createReconciliationRule: CreateReconciliationRulePort; listAccountMovements: ListAccountMovementsPort; classifyMovement: ClassifyMovementPort } {
+  /** Leituras dos donos (F6b-4): faturas, contas a pagar e ocorrências para associar aos movimentos. */
+  matchReads: { invoices: InvoiceBankMatchReadPort; payables: PayableBankMatchReadPort; occurrences: OccurrenceBankMatchReadPort },
+): { router: Router; describeMovement: DescribeMovementPort; getStatementCoverage: GetStatementCoveragePort; createReconciliationRule: CreateReconciliationRulePort; listAccountMovements: ListAccountMovementsPort; classifyMovement: ClassifyMovementPort; movementFinanceRead: BankMovementFinanceReadPort } {
   // V2 (F3): banco e conta encontrados ou criados a partir do extrato (módulo bank-accounts, D10).
   const accountResolver = resolveStatementAccount ? new BankAccountsStatementAccountAdapter(resolveStatementAccount) : undefined;
   // Adapters out
   const statementRepo = new SupabaseBankStatementImportRepository(createScopedQuery);
   const movementRepo = new SupabaseBankMovementRepository(createScopedQuery);
   const ruleRepo = new SupabaseBankReconciliationRuleRepository(createScopedQuery);
-  const invoiceRead = new SupabaseInvoiceMatchReadAdapter(createScopedQuery);
-  const payableRead = new SupabasePayableEntryMatchReadAdapter(createScopedQuery);
+  const invoiceRead = invoicesMatchReadAdapter(matchReads.invoices);
+  const payableRead = payableEntriesMatchReadAdapter(matchReads.payables);
   const movementHint = new SupabaseMovementMatchHintAdapter(createScopedQuery);
   const entityLinkRepo = new SupabaseBankMovementEntityLinkRepository(createScopedQuery);
   // Obrigatório: conciliar uma fatura por inteiro é pagá-la, e só o módulo invoices o faz (ADR-0047).
   const invoicePaymentAdapter = new InvoicesInvoicePaymentAdapter(invoicePayment.settle, invoicePayment.reopen);
-  const baseInvoiceReconciliationWrite = new SupabaseInvoiceReconciliationWriteAdapter(createScopedQuery);
+  const baseInvoiceReconciliationWrite = new InvoicesReconciliationWriteAdapter(invoicePayment.reconciliationStatus);
   const invoiceReconciliationWrite = new InvoicePaymentCascadeWrite(baseInvoiceReconciliationWrite, invoiceRead, invoicePaymentAdapter);
-  const occurrenceRead = new SupabaseOccurrenceMatchReadAdapter(createScopedQuery);
+  const occurrenceRead = payableRecurrencesMatchReadAdapter(matchReads.occurrences);
   const baseGroupedSettlementWrite = new SupabaseGroupedSettlementWriteAdapter(createScopedQuery);
   const supplierNameRead = new FinancialBaseSupplierNameReadAdapter(listSuppliers);
 
   // Use cases
   const listStatements = new ListBankStatementsUseCase(statementRepo);
   const getStatement = new GetBankStatementUseCase(statementRepo, movementRepo, entityLinkRepo);
-  const reconcileMovement = new ReconcileMovementUseCase(movementRepo, movementHint, invoiceRead, payableRead, entityLinkRepo, invoiceReconciliationWrite);
   // Recorrências (payable-recurrences, ligado em server.ts): movimento ligado a uma ocorrência → paga.
   const occurrencePayment = recurrencePayment
     ? new PayableRecurrencesOccurrencePaymentAdapter(recurrencePayment.settle, recurrencePayment.reopen)
@@ -140,6 +187,7 @@ export function createBankStatementsModule(
     occurrencePayment && recurrencePayment?.settleRecurrence && recurrencePayment.getRecurrence
       ? { target: new PayableRecurrencesRuleTargetAdapter(recurrencePayment.getRecurrence, recurrencePayment.settleRecurrence, recurrencePayment.listPayeeRecurrences), occurrencePayment }
       : undefined;
+  const reconcileMovement = new ReconcileMovementUseCase(movementRepo, movementHint, invoiceRead, payableRead, entityLinkRepo, invoiceReconciliationWrite, occurrencePayment);
   const unreconcileMovement = new UnreconcileMovementUseCase(movementRepo, entityLinkRepo, invoiceRead, invoiceReconciliationWrite, occurrencePayment);
   const classifyMovement = new ClassifyMovementUseCase(movementRepo, occurrencePayment, { linkRepo: entityLinkRepo, unreconcile: unreconcileMovement });
   const importStatement = new ImportBankStatementUseCase(statementRepo, movementRepo, bankAccountRead, accountResolver, ruleRepo, recurrenceLinking);
@@ -177,10 +225,13 @@ export function createBankStatementsModule(
     entityLinkRepo,
     supplierNameRead,
   );
-  const groupedSettlementWrite = new GroupedSettlementPaymentCascadeWrite(baseGroupedSettlementWrite, invoiceRead, movementRepo, entityLinkRepo, invoicePaymentAdapter);
+  const groupedSettlementWrite = new GroupedSettlementPaymentCascadeWrite(baseGroupedSettlementWrite, invoiceRead, movementRepo, entityLinkRepo, invoicePaymentAdapter, baseInvoiceReconciliationWrite, occurrencePayment);
   const confirmGroupedSettlement = new ConfirmGroupedSettlementUseCase(groupedSettlementWrite);
 
   // Adapter in
+  const suggestInvoicePayments = new SuggestInvoicePaymentsUseCase(invoiceRead, entityLinkRepo, movementRepo, movementHint);
+  const coverageAccounts = new BankAccountsCoverageAccountsAdapter(listBanks);
+  const movementDays = new SupabaseMovementDaysReadAdapter(createScopedQuery);
   const controller = new BankStatementController(
     importStatement,
     listStatements,
@@ -210,17 +261,14 @@ export function createBankStatementsModule(
     new ReadStatementPdfUseCase(new PdfjsStatementTextAdapter()),
     accountResolver ? new PreviewStatementAccountUseCase(accountResolver) : undefined,
     updateRule,
-    new SuggestInvoicePaymentsUseCase(invoiceRead, entityLinkRepo, movementRepo, movementHint),
+    suggestInvoicePayments,
     new ResolvePartialStatementBalancesUseCase(statementRepo, movementRepo),
+    new ListPendingBankConfirmationsUseCase(invoiceRead, entityLinkRepo, suggestInvoicePayments, statementRepo, coverageAccounts, movementDays),
   );
 
   // Para o módulo cash-flow (ligado em server.ts): tipo genérico de um movimento.
   // Cobertura dos extratos por conta, para o cash-flow avisar de um mês incompleto (sem rota HTTP).
-  const getStatementCoverage = new GetStatementCoverageUseCase(
-    statementRepo,
-    new BankAccountsCoverageAccountsAdapter(listBanks),
-    new SupabaseMovementDaysReadAdapter(createScopedQuery),
-  );
+  const getStatementCoverage = new GetStatementCoverageUseCase(statementRepo, coverageAccounts, movementDays);
 
   // Para o módulo loans (ligado em server.ts): movimento recorrente da prestação e movimentos da conta.
   return {
@@ -231,5 +279,7 @@ export function createBankStatementsModule(
     listAccountMovements: new ListAccountMovementsUseCase(movementRepo),
     // Para o cash-flow: confirmar uma passagem justifica os dois movimentos como no painel.
     classifyMovement,
+    // Para o cash-flow: movimentos, ligações e saldos do Fluxo de caixa / DRE (F6b-3).
+    movementFinanceRead: new MovementFinanceReadUseCase(new SupabaseMovementFinanceReadAdapter(createScopedQuery)),
   };
 }

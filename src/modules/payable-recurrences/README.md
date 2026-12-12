@@ -162,7 +162,7 @@ Instância mensal (ou trimestral/anual) de uma recorrência. Identificada por
 
 **`OccurrenceStatus`:** `forecast | awaiting_invoice | invoice_linked | paid | cancelled`
 
-Transições válidas: `forecast → paid` (pagamento directo), `forecast → awaiting_invoice` (quando `requireInvoice=true`), `awaiting_invoice → invoice_linked` (ao vincular fatura), `invoice_linked → paid`, qualquer estado não-pago → `cancelled`.
+Transições válidas: `forecast → paid` (pagamento directo), `forecast → awaiting_invoice` (quando `requireInvoice=true`), `awaiting_invoice → invoice_linked` (ao vincular fatura), `invoice_linked → paid`, `awaiting_invoice → paid` (exige fatura mas foi paga antes de ela chegar: `missingInvoice` = «falta a fatura», desde 2026-12-11), `paid` sem fatura `→ paid` com fatura (a fatura chega depois e fica paga na mesma data, pela porta das faturas), qualquer estado não-pago → `cancelled`.
 
 ### `OccurrenceGeneratorService`
 
@@ -205,9 +205,8 @@ Resumo aplicado aqui:
 - **Adapters**: recebem o `ScopedQueryFactory` (`createScopedQuery`) no
   construtor, não um `SupabaseClient`, e chamam
   `this.scopedQuery(organizationId).table(...)` por operação — ver
-  `SupabaseRecurrenceRepository`/`SupabaseOccurrenceRepository` e os dois
-  adapters cross-módulo (`SupabaseInvoiceReadAdapter`,
-  `SupabaseBankMovementLinkReadAdapter`).
+  `SupabaseRecurrenceRepository`/`SupabaseOccurrenceRepository` (as leituras de
+  outros módulos passaram para as portas dos donos na F6b-5 — ver Adapters).
 - **Geração em lote** (`GenerateBatchOccurrencesUseCase`): chama
   `occurrenceRepo.save(organizationId, …)` uma vez por ocorrência gerada; cada
   chamada passa pelo mesmo helper escopado, que stampa `org_id`, pelo que
@@ -233,6 +232,9 @@ Resumo aplicado aqui:
 
 ### Entrada (use cases)
 
+- `SupplierCategoryHintUseCase` (`SupplierCategoryHintPort`, `supplierCategoryHint` para o módulo invoices) — subcategoria sugerida pela recorrência ativa do fornecedor (F6b-6).
+- `OccurrenceBankMatchReadUseCase` (`OccurrenceBankMatchReadPort`, `occurrenceBankMatchRead` para o bank-statements) — ocorrências sem fatura para associar a um movimento (pesquisa e por id). F6b-4.
+- `OccurrenceFinanceReadUseCase` (`OccurrenceFinanceReadPort`, `occurrenceFinanceRead` para o cash-flow) — fatura, categoria do contrato, mês e nome das ocorrências conciliadas (F6b-3).
 **Recorrências:**
 - `CreateRecurrencePort` — cria nova recorrência. `CreateRecurrenceCommand` inclui `organizationId`.
 - `UpdateRecurrencePort` — edita campos (não altera ocorrências existentes). `UpdateRecurrenceCommand = { organizationId, id, ... }`.
@@ -249,7 +251,7 @@ Resumo aplicado aqui:
 - `ListOccurrencesPort` — lista com filtros (recurrenceId, period, status). Cada DTO inclui `linkedBankMovements[]` (fluxo B, pode ter mais de um — pagamentos parciais), `paidAmountCents`, `differenceCents` e `displayState`, todos calculados ao vivo (ver `enrichOccurrencesWithPayments` em `application/use-cases/shared.ts`). `ListOccurrencesQuery = { organizationId, recurrenceId?, period?, status?, invoiceId? }`.
 - `GetOccurrencePort` — detalhe de uma ocorrência. Mesmo enriquecimento que `ListOccurrencesPort`. `GetOccurrenceQuery = { organizationId, id }`.
 - `LinkInvoiceToOccurrencePort` — vincula fatura à ocorrência e regista valor real. `LinkInvoiceCommand` inclui `organizationId`.
-- `MarkOccurrenceAsPaidPort` — marca ocorrência como paga (directamente ou após fatura vinculada). `MarkOccurrenceAsPaidCommand` inclui `organizationId`.
+- `MarkOccurrenceAsPaidPort` — marca ocorrência como paga. **Com fatura associada ainda por pagar, paga a fatura** pela porta de saída `OccurrenceInvoicePaymentPort` (ligada em `server.ts` ao «Registar pagamento» do módulo invoices; numerário → «fora do banco», outros meios → «a confirmar no banco») e a ocorrência acompanha pela sincronização das faturas — a fatura manda (CONTEXT.md «Estado de pagamento»). Sem fatura, ou com a fatura já paga, paga só a ocorrência. `MarkOccurrenceAsPaidCommand` inclui `organizationId`.
 - `CancelOccurrencePort` — cancela ocorrência (não permite cancelar `paid`). `CancelOccurrenceCommand = { organizationId, id }`.
 - `GenerateBatchOccurrencesPort` — gera ocorrências para todas as recorrências activas num mês; silencia duplicados (`skippedAlreadyExists`) e fora de scope (`skippedOutOfScope`). `GenerateBatchCommand` inclui `organizationId`.
 - `GetRecurrenceSummaryPort` — retorna contagem de ocorrências por estado relevante (ex: `awaitingInvoiceCount`). `GetRecurrenceSummaryQuery = { organizationId }`.
@@ -276,7 +278,6 @@ excepto `DocumentStoragePort.store`, onde é o último (ver secção acima).
 
 - `RecurrenceRepositoryPort` — `save(organizationId, recurrence)`, `update(organizationId, recurrence)`, `findById(organizationId, id)`, `findAll(organizationId, filter?)`.
 - `OccurrenceRepositoryPort` — `save`, `update`, `delete`, `findById`, `findAll`, `findByRecurrenceAndPeriod`, `countByStatus`, `findLinkedInvoiceIds` — todos com `organizationId` como primeiro parâmetro. Inclui `findByRecurrenceAndPeriod` para o check de duplicados.
-- `PayableEntryWritePort` — cross-módulo: `create(organizationId, data)`, cria conta a pagar em `payable_entries`.
 - `InvoiceReadPort` — cross-módulo: `findById(organizationId, id)`, ler dados mínimos de uma fatura para vincular.
 - `DocumentStoragePort` — `store(buffer, filename, mimeType, organizationId)`, `delete(url)` — armazenamento de ficheiros (contrato base, faturas mensais). `store` recebe `organizationId` como último parâmetro (ADR-0015); `recurrence-documents` não optou por prefixação (DB4), pelo que o wrapper recebe-a sem alterar o caminho.
 - `InvoiceReadPort` ganhou data de emissão, categoria/sub-categoria, tipo de documento e `paymentGroupId`, mais `findPaymentGroupMembers` (batch) e `findByPaymentGroup` — o documento de pagamento de cada fatura.
@@ -294,6 +295,9 @@ excepto `DocumentStoragePort.store`, onde é o último (ver secção acima).
 
 ### Saída
 
+- `SupabaseSupplierCategoryHintAdapter` → `recurring_contracts` (só leitura) para as Faturas (SQL vindo do invoices, F6b-6).
+- `SupabaseOccurrenceBankMatchReadAdapter` → `recurring_occurrences` + `recurring_contracts` (só leitura; embed sem filtro de organização — D16 do bank-statements) para a conciliação bancária (SQL vindo do bank-statements, F6b-4; teste de integração em `__tests__/integration/`).
+- `SupabaseOccurrenceFinanceReadAdapter` → `recurring_occurrences` + `recurring_contracts` (só leitura) para o Fluxo de caixa / DRE (SQL vindo do cash-flow, F6b-3).
 Todos os adapters de tabela recebem o `ScopedQueryFactory` (`createScopedQuery`)
 no construtor — nenhum guarda um `SupabaseClient` — e chamam
 `this.scopedQuery(organizationId).table(...)` por operação (D2, spec B2
@@ -301,12 +305,8 @@ ticket 06).
 
 - `SupabaseRecurrenceRepository` → implementa `RecurrenceRepositoryPort` na tabela `recurring_contracts`, via `ScopedQueryFactory`.
 - `SupabaseOccurrenceRepository` → implementa `OccurrenceRepositoryPort` na tabela `recurring_occurrences`, via `ScopedQueryFactory`.
-- `SupabasePayableEntryWriteAdapter` → cross-módulo, acede directamente à tabela `payable_entries`, via `ScopedQueryFactory`.
-- `SupabaseInvoiceReadAdapter` → cross-módulo, acede directamente à tabela `invoices`, via `ScopedQueryFactory`.
+- **Leituras pelos donos (F6b-5, 2026-12-12)** — `owner-reads.adapters.ts`: `InvoiceReadPort` ← `RecurrenceInvoiceReadPort` (invoices, `createRecurrenceInvoiceRead()`); `BankMovementLinkReadPort` e `InvoiceAllocatedAmountReadPort` ← `RecurrenceBankReadPort` (bank-statements, `createRecurrenceBankRead()`; ligações `recurrence_occurrence` → movimentos, e soma com sinal do valor ligado às faturas); `EmployeeDirectoryReadPort` ← `EmployeeDirectoryPort` (people, `createEmployeeDirectory()`). Fábricas à parte porque este módulo é criado antes desses no `server.ts`; passadas em `deps.reads`. O SQL foi movido sem alterações; comparação a seco antes/depois igual byte a byte (5 organizações; as ligações de ocorrências só existem depois da migração `20261231200000`, por isso essa leitura tem ainda teste unitário). Este módulo já só lê as suas próprias tabelas.
 - `SupabaseRecurrenceDocumentStorageAdapter` → implementa `DocumentStoragePort` no bucket Supabase Storage `recurrence-documents`. Não recebe `SupabaseClient` nem `ScopedQueryFactory` no construtor: delega para o wrapper `objectStorage` de `src/infra/scoped-db/` (spec B2 ticket 01/D10) — esse folder é o único lugar em `src/**` autorizado a importar `@supabase/supabase-js`. `store()` passa `organizationId` ao wrapper (ADR-0015), mas este bucket não optou por prefixação (DB4) — o caminho fica igual.
-- `SupabaseEmployeeDirectoryReadAdapter` → cross-módulo; lê `hr_employees` (`id, full_name, status`, paginado) via `ScopedQueryFactory`, sem importar código do RH. Implementa `EmployeeDirectoryReadPort`.
-- `SupabaseBankMovementLinkReadAdapter` → cross-módulo; lê `bank_movements WHERE matched_entity_type = 'recurrence_occurrence' AND matched_entity_id IN (...)` via `ScopedQueryFactory`, sem importar código de `bank-statements`. Implementa `BankMovementLinkReadPort`.
-- `SupabaseInvoiceAllocatedAmountReadAdapter` → cross-módulo; lê `bank_movement_entity_links WHERE entity_type = 'invoice' AND entity_id IN (...)` via `ScopedQueryFactory`, sem importar código de `bank-statements`. Implementa `InvoiceAllocatedAmountReadPort`.
 
 ---
 
@@ -359,7 +359,12 @@ que transita automaticamente a ocorrência para `paid`.
 
 O port `OccurrenceSyncPort` é **declarado em `payable-entries`** e implementado por
 `SupabaseOccurrenceSyncAdapter`, que acede directamente à tabela `recurring_occurrences`
-sem importar código deste módulo. Este padrão assegura que `payable-entries` não
+sem importar código deste módulo.
+
+As faturas pagam/reabrem a ocorrência pela porta `SyncOccurrencePaymentFromInvoicePort`
+(`syncOccurrencePayment`, `SyncOccurrencePaymentFromInvoiceUseCase`): pela entidade, só as
+ocorrências ainda por pagar ficam pagas e só as pagas reabrem (F6b-1, 2026-12-12). Ao reabrir, a
+entidade limpa também método, notas e conta de pagamento (o SQL antigo só mudava estado e data). Este padrão assegura que `payable-entries` não
 depende de `payable-recurrences`.
 
 ---
@@ -374,8 +379,8 @@ fatura. O que se converte/vincula é a ocorrência mensal. Assim o histórico co
 fica intacto e cada mês tem o seu próprio documento, valor real e conta a pagar.
 
 **D2 — Ports cross-módulo sem import de código externo.**
-Seguindo o padrão D1 do módulo `payable-entries`: `PayableEntryWritePort` e
-`InvoiceReadPort` são declarados neste módulo. Os adapters concretos acedem
+Seguindo o padrão D1 do módulo `payable-entries`: `InvoiceReadPort` é declarado neste módulo
+(o `PayableEntryWritePort`, nunca usado, foi removido na F6b-1). Os adapters concretos acedem
 directamente às tabelas SQL sem importar código de outros módulos.
 
 **D3 — Unique constraint `(recurrence_id, period)` na DB.**
@@ -459,7 +464,7 @@ do previsto) — eliminando a ambiguidade sem inventar um novo limiar arbitrári
 em cêntimos). Se for "parcial", só a ligação do movimento é criada, e o estado computado
 (`partially_paid`) reflecte isso normalmente até chegar outro movimento.
 
-**D14 — Pagamento pela conciliação bancária (2026-10-27).** `SettleOccurrenceFromBankPort` / `ReopenOccurrenceFromBankPort` (para o bank-statements): um movimento ligado a uma ocorrência deixa-a `paid` (data do movimento, `transfer`, conta do movimento) mesmo com valor diferente do previsto — decisão do utilizador; a diferença continua visível pelos movimentos ligados (`paidAmountCents`/`differenceCents`). A nota do pagamento guarda o id do movimento e só esse movimento a pode reabrir (`reopenPayment`: volta a fatura ligada / à espera de fatura / previsão); pagamentos marcados à mão nunca são desfeitos. Resultado explícito (`paid` / `already_paid` / `skipped` / `invoice_required`). **Ocorrência com fatura associada ou que exige fatura → `invoice_required`** (correção 2026-10-27): o movimento concilia-se com a fatura, que paga a ocorrência em cadeia; pagar só a ocorrência deixava a fatura e a conta a pagar em aberto (risco de pagamento duplicado). O bank-statements recusa a classificação (409) sem gravar nada.
+**D14 — Pagamento pela conciliação bancária (2026-10-27).** `SettleOccurrenceFromBankPort` / `ReopenOccurrenceFromBankPort` (para o bank-statements): um movimento ligado a uma ocorrência deixa-a `paid` (data do movimento, `transfer`, conta do movimento) mesmo com valor diferente do previsto — decisão do utilizador; a diferença continua visível pelos movimentos ligados (`paidAmountCents`/`differenceCents`). A nota do pagamento guarda o id do movimento e só esse movimento a pode reabrir (`reopenPayment`: volta a fatura ligada / à espera de fatura / previsão); pagamentos marcados à mão nunca são desfeitos. Resultado explícito (`paid` / `already_paid` / `skipped` / `invoice_required`). **Ocorrência com fatura associada → `invoice_required`** (correção 2026-10-27; desde 2026-12-11 «exige fatura» sem fatura já não bloqueia: fica paga com «falta a fatura», ADR-0047 adenda — o mesmo nas regras de movimentos recorrentes): o movimento concilia-se com a fatura, que paga a ocorrência em cadeia; pagar só a ocorrência deixava a fatura e a conta a pagar em aberto (risco de pagamento duplicado). O bank-statements recusa a classificação (409) sem gravar nada.
 
 **D13 — Recorrência de salários: colaborador por `employee_id`, nome em `supplier_name`.**
 Uma recorrência de salários é uma por colaborador. Guarda-se `employee_id` (FK composta
@@ -536,9 +541,11 @@ sem fatura pelo nome de quem recebe, para o bank-statements ligar pagamentos de 
 - **Bucket único para dois níveis:** `recurrence-documents` armazena tanto documentos
   base de recorrências como documentos de ocorrências. Se no futuro for necessário
   controlo de acesso diferenciado, poderá ser necessário separar em dois buckets.
-- **`PayableEntryWritePort`/`SupabasePayableEntryWriteAdapter` não estão ligados a
-  nenhum use case** — dívida pré-existente ao ticket 06 (a criação automática de
-  conta a pagar descrita em D4/`autoCreatePayable` não está implementada em
-  `GenerateOccurrenceUseCase`, apesar do que a Fase 2 do `TRACKER.md` regista). O
-  ticket 06 deu-lhe `organizationId` como a qualquer outro output port, por
-  consistência, mas não o ligou nem alterou o seu comportamento.
+- **Criação automática de conta a pagar (D4/`autoCreatePayable`) não está implementada** em
+  `GenerateOccurrenceUseCase`. O `PayableEntryWritePort`/`SupabasePayableEntryWriteAdapter`, que
+  nunca chegaram a ser ligados, foram removidos na F6b-1 (2026-12-12); se for preciso, usar a porta
+  de entrada do módulo payable-entries.
+
+### Movimentos ligados pela tabela de ligações (2026-12-11, ADR-0051)
+
+A leitura dos movimentos das ocorrências (desde a F6b-5 `SupabaseRecurrenceBankReadAdapter` do bank-statements) lê `bank_movement_entity_links` (`entity_type = recurrence_occurrence`) e depois os movimentos, em vez de `bank_movements.matched_entity_*`. Precisa da migração `20261231200000_bank_links_recurrence_occurrence` (que reconstrói as ligações antigas).

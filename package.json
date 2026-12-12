@@ -22,6 +22,8 @@
     "invoices:new-screen:dev": "tsx src/jobs/runInvoiceNewScreen.ts",
     "invoices:read-timings": "node dist/jobs/runInvoiceReadTimings.js",
     "invoices:read-timings:dev": "tsx src/jobs/runInvoiceReadTimings.ts",
+    "bank:repair-reconciliation": "node dist/jobs/runReconciliationStatusRepair.js",
+    "bank:repair-reconciliation:dev": "tsx src/jobs/runReconciliationStatusRepair.ts",
     "vendus:credentials-cutover": "node dist/jobs/runVendusCredentialsCutover.js",
     "vendus:credentials-cutover:dev": "tsx src/jobs/runVendusCredentialsCutover.ts",
     "airmenu:cutover-credentials": "node dist/jobs/runAirMenuCredentialsCutover.js",

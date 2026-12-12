@@ -167,14 +167,20 @@ upload (ver "Decisões de design").
 
 ### Entrada (use cases)
 
+- `RecurrenceInvoiceReadUseCase` (`RecurrenceInvoiceReadPort`, `createRecurrenceInvoiceRead()` para o payable-recurrences) — fatura por id e faturas do mesmo documento de pagamento (F6b-5).
+- `SupplierInvoicesReadUseCase` (`SupplierInvoicesReadPort`, `domain/ports/in/supplier-read.port.ts`; `createSupplierInvoicesRead()` para a financial-base) — totais, lista, linhas compradas e faturas/linhas do planeamento de um fornecedor (F6b-8).
+- `PayableInvoiceReadUseCase` (`PayableInvoiceReadPort`, `domain/ports/in/payable-read.port.ts`; `payableInvoiceRead` para o payable-entries) — fatura ligada a uma conta a pagar, lida ao pagá-la (F6b-7).
+- `InvoiceBankMatchReadUseCase` (`InvoiceBankMatchReadPort`, `domain/ports/in/bank-match-read.port.ts`; `invoiceBankMatchRead` para o bank-statements e para o comando de reparação) — faturas candidatas a um movimento, por id, por fornecedor, documentos de pagamento, «a confirmar no banco» e a lista para a reparação do estado de conciliação (F6b-4).
+- `InvoiceFinanceReadUseCase` (`InvoiceFinanceReadPort`, `domain/ports/in/finance-read.ports.ts`; devolvido como `invoiceFinanceRead` para o cash-flow) — categoria das faturas (cabeçalho, linhas, repartições), faturas por pagar com competência no período e IVA médio por categoria. F6b-3: só este módulo lê estas tabelas.
 - `GetInvoiceAlertsPort` também é devolvido pelo composition root (`getInvoiceAlerts`, 2026-10-26) para o módulo `cash-flow` mostrar as faturas por rever (`pendingReviewCount`) no painel «Para tratar».
 - `CreateInvoiceUseCase` — criação manual com linhas opcionais; cria payable entry se dueDate presente.
 - `UpdateInvoiceUseCase` — actualiza campos do cabeçalho (inclui novos campos de classificação financeira, incluindo `stockReviewOverride`/`stockReviewOverrideReason`). Quando `invoiceNumber` muda: (1) valida duplicado por NIF (se disponível) ou por `supplierId`; (2) propaga o novo número ao payable entry (`renumberByInvoiceId`) e aos links de conciliação bancária (`renumberLinksForInvoice`). Quando `stockReviewOverride` muda, corre primeiro o guard partilhado contra revisão de stock órfã (ver "Decisões de design").
 - `ImportInvoiceFromEmailUseCase` (`domain/ports/in/email-import.ports.ts`, devolvido pelo composition root para o módulo `invoice-email-intake`) — Faturas por email: um PDF recebido entra pelo mesmo import do lote (`ImportInvoiceKeepingLinesUseCase`, ator «email») ou, com destino Stock, pelo `import-for-stock`; documento de cobrança AT/SS → recusado (como no ecrã); duplicados do pipeline (mesmo ficheiro / identidade fiscal / já no Stock) → `duplicate`; orçamento da IA esgotado → `retry_later`. Marca as faturas criadas com `invoices.intake_source = 'email'` (`InvoiceRepositoryPort.setIntakeSource`, migração `20261203100000`; DTO `intakeSource`). Nunca confirma, paga nem mexe no stock.
 - `SettleInvoiceFromBankUseCase` / `ReopenInvoiceFromBankUseCase` (`domain/ports/in/bank-payment.ports.ts`, devolvidos pelo composition root para o bank-statements) — fatura conciliada por inteiro → paga pela conciliação, com conta a pagar e ocorrência ligadas; conciliação anulada → reabre (só o que a conciliação pagou). Ver «Decisões de design».
+- `SetInvoiceReconciliationStatusUseCase` (`SetInvoiceReconciliationStatusPort`, em `bank-payment.ports.ts`; devolvido como `setInvoiceReconciliationStatus` para o bank-statements e para o comando de reparação) — grava o `reconciliation_status` (conciliada / em parte / sem banco: paga → `pending_reconciliation`, por pagar → `none`; e compare-and-set para a reparação). Só este módulo escreve na tabela (F6b-1, 2026-12-12). Nunca muda o pagamento.
 - `MarkInvoicePaidUseCase` — transita para `paid` + `reconciliationStatus=pending_reconciliation`; aceita `bankAccountId`, `paymentMethod` e `paymentNotes` opcionais; sincroniza payable entry.
 - `MarkInvoiceReconciledUseCase` — transita `reconciliationStatus` de `pending_reconciliation` para `reconciled`. Requer fatura já paga.
-- `SetInvoiceStatusUseCase` — força estado arbitrário; cancela payable entry se `cancelled`.
+- `SetInvoiceStatusUseCase` — seletor de estado do ecrã antigo. **Recusa `paid`** (`PaidStatusRequiresPaymentError`: só «Registar pagamento», com o meio — ADR-0047). Sair de `paid` desfaz o pagamento à mão (`Invoice.undoManualPayment`: sem data, meio, conta nem pagamento parcial; `reconciliation_status = none`) e reabre a conta a pagar e a ocorrência ligadas; com movimentos do banco associados recusa (`InvoicePaidByBankError`, 409 — anula-se na conciliação). Cancela a conta a pagar se `cancelled`.
 - `SetLineDetailModeUseCase` — alterna entre `simple` e `detailed`. Na transição `detailed → simple`, apaga todas as linhas da fatura (`deleteByInvoiceId`) — em modo simples a linha automática é derivada dos totais do cabeçalho, e linhas armazenadas ficariam ambíguas para analytics. A transição nunca é bloqueada por divergência de totais. Antes de apagar, corre o guard partilhado contra revisão de stock órfã (ver "Decisões de design") — só quando há mesmo linhas a apagar.
 - `AddInvoiceLineUseCase` — adiciona linha a fatura existente (requer `lineDetailMode=detailed`). Valida que a soma das linhas não excede `totalWithVat` da fatura (tolerância: 1 cêntimo). Aceita `locationId` opcional (D4) — ver "Alocação de linha a uma loja" abaixo.
 - `UpdateInvoiceLineUseCase` — actualiza valores de uma linha existente (descrição, quantidade, unidade, preço unitário, IVA, total, `locationId`). Requer `lineDetailMode=detailed`. Valida que a soma das linhas não excede `totalWithVat` da fatura (tolerância: 1 cêntimo).
@@ -182,7 +188,7 @@ upload (ver "Decisões de design").
 - `ClassifyInvoiceLineUseCase` — classifica linha; quando `costCenterCategoryId` presente, herda automaticamente os campos da subcategoria via `CostCenterCategoryReaderPort`. Opcionalmente grava/actualiza `ClassificationRule` com `descriptionPattern` e `channelId`.
 - `SuggestLineClassificationUseCase` — sugestão de classificação por `supplierId` + `description?`; retorna `channelId` quando presente na regra.
 - `ListInvoicesUseCase` — filtra por fornecedor, CC, estado, intervalo de datas, `isDirectDebit`. Injeta `CostCenterCategoryReaderPort`; recolhe os `costCenterCategoryId` únicos de todas as faturas devolvidas, chama `findManyByIds` uma única vez e constrói o `categoryMap` passado a `toInvoiceDTO` — garante que `classificationSummary` tem `code` e `name` corretos mesmo na listagem. Faturas «Por artigo» (`detailed`): carrega as linhas de todas de uma vez (`findByInvoiceIds`, em lotes de 200 ids e páginas de 1000) e a classificação vem das linhas, como no detalhe — única / mista / pendente. Antes ia sem linhas e caía na categoria do cabeçalho, vazia nestas faturas → «Classificação pendente» com as linhas classificadas (FT 61707, 2026-10-25).
-- **`ProcessDirectDebitsUseCase`** — busca faturas de DD com `directDebitDate ≤ hoje` e status não pago/cancelado; marca-as como pagas na `directDebitDate` e sincroniza payable entries.
+- **`ProcessDirectDebitsUseCase`** — busca faturas de DD com `directDebitDate ≤ hoje` e status não pago/cancelado; marca-as como pagas na `directDebitDate` e sincroniza a conta a pagar e a ocorrência ligadas (a ocorrência desde 2026-12-11).
 - `ListInvoiceLinesUseCase` — todas as linhas (para analytics por CC).
 - `GetInvoiceUseCase` — detalhe com linhas. Inclui sempre `classificationSummary` (ver abaixo). Quando `lineDetailMode=detailed`, o DTO inclui também `linesSummary = { subtotalWithoutVat, totalVat, totalWithVat, totalsMismatch }` com tolerância de 1 cêntimo.
 - `DeleteInvoiceUseCase` — remove fatura, linhas e ficheiro em storage (se tiver `attachmentUrl`). Antes de apagar as linhas, corre o guard partilhado contra revisão de stock órfã (ver "Decisões de design") — mesmo risco de violação da FK `stock_review_lines_invoice_line_id_fkey` já tratado em `UpdateInvoiceUseCase`/`SetLineDetailModeUseCase`. Depois: cancela o payable entry associado (`cancelByInvoiceId`) e remove os links de conciliação bancária (`removeLinksForInvoice`), actualizando os movimentos bancários afectados.
@@ -208,7 +214,8 @@ upload (ver "Decisões de design").
 - **`OrganizationIdentityReadPort`** *(cross-module)* — `getNif(organizationId)`. Usado só por `ImportInvoiceUseCase` para nunca aceitar o NIF da própria organização como fornecedor de uma fatura importada (ver "Decisões de design").
 - **`RecurrenceLinkPort`** *(cross-module, payable-recurrences)* — `autoLinkInvoice(org, invoiceId)` depois de criar/confirmar; `releaseInvoice(org, invoiceId, paymentGroupId)` depois de apagar. Implementado por `PayableRecurrencesLinkAdapter` (delega nos input ports do outro módulo, ligados em `src/server.ts`). Usado por decoradores (`application/use-cases/recurrence-link.decorators.ts`) à volta de criar, confirmar e apagar — uma falha nunca falha o caso de uso.
 - `InvoiceRepositoryPort` ganhou `setPaymentGroup(org, ids, groupId)` e `findByPaymentGroup(org, groupId)` (documento de pagamento).
-- **`OccurrenceSyncPort`** — `markPaidByInvoiceId(organizationId, invoiceId, paidAt)`.
+- **`OccurrenceSyncPort`** — `markPaidByInvoiceId(organizationId, invoiceId, paidAt)` / `reopenByInvoiceId`. Implementado por `PayableRecurrencesOccurrenceSyncAdapter`, que delega na porta `SyncOccurrencePaymentFromInvoicePort` do payable-recurrences (a ocorrência muda pela entidade, F6b-1).
+- **`InvoiceReconciliationStatusStorePort`** — gravação do `reconciliation_status` (`SupabaseInvoiceReconciliationStatusAdapter`).
 - **`InvoiceStockReviewStatusReadPort`** *(D10)* — `findForInvoice(organizationId, invoiceId)`: existe uma revisão de stock (módulo `stock-purchase-review`) para esta fatura, e em que estado. Usado só pelo guard de edição (ver "Decisões de design").
 - **`InvoiceStockReviewDraftDeletePort`** *(D10)* — `deleteDraft(organizationId, invoiceId, actor)`: pede ao módulo `stock-purchase-review` para apagar (hard delete) uma revisão ainda não aplicada, quando o utilizador confirma explicitamente. Nunca chamado sem confirmação explícita (ver guard).
 - **`FiscalIdentityPort`** *(F1 v1.2, cross-module)* — `check`/`claim`/`release` da identidade fiscal partilhada Financeiro/Stock; implementado por `FiscalDocumentsIdentityAdapter` sobre o módulo `fiscal-documents` (ADR-0039).
@@ -225,6 +232,11 @@ upload (ver "Decisões de design").
 
 ### Saída
 
+- **`SupabaseRecurrenceInvoiceReadAdapter`** → `invoices` (só leitura) para as Recorrências (SQL vindo do payable-recurrences, F6b-5).
+- **`SupabaseSupplierInvoicesReadAdapter`** → `invoices` + `invoice_lines` (só leitura) para a ficha do fornecedor (SQL vindo da financial-base, F6b-8).
+- **`SupabasePayableInvoiceReadAdapter`** → `invoices` (só leitura) para as contas a pagar (SQL vindo do payable-entries, F6b-7).
+- **`SupabaseInvoiceBankMatchReadAdapter`** → `invoices` (só leitura) para a conciliação bancária (SQL vindo do bank-statements, F6b-4).
+- **`SupabaseInvoiceFinanceReadAdapter`** → `invoices`, `invoice_allocations`, `invoice_lines` (só leitura) para o Fluxo de caixa / DRE (SQL vindo do cash-flow, F6b-3).
 Nenhum adapter guarda um `SupabaseClient`: todos (excepto os dois abaixo que
 não tocam a base de dados) recebem o factory `createScopedQuery`
 (`ScopedQueryFactory`, `src/infra/scoped-db/scoped-query.ts`) injectado pelo
@@ -234,22 +246,26 @@ módulo não importa `@supabase/supabase-js` em lado nenhum — só o folder
 
 - `SupabaseInvoiceRepository` → tabela `invoices` (actualizado com novos campos).
 - `SupabaseInvoiceLineRepository` → tabela `invoice_lines`; inclui `updateCostCenterCategoryForInvoice`, `deleteLineById` e o mapeamento de `location_id` (nullable).
-- `SupabaseInvoiceReconciliationCleanupAdapter` → acede directamente às tabelas `bank_movement_entity_links` e `bank_movements` sem importar código do módulo `bank-statements`. Implementa `removeLinksForInvoice` (apaga links + recalcula status dos movimentos) e `renumberLinksForInvoice` (actualiza `entity_label`).
+- **Dados de outros módulos pelos donos (F6b-6, 2026-12-12)** — `owner-lookups.adapters.ts`, com as portas passadas no último parâmetro (`owners`) de `createInvoicesModule`:
+  - `FinancialBaseCategoryReaderAdapter`, `FinancialBaseCategoryCatalogAdapter`, `FinancialBaseSupplierLookupAdapter`, `FinancialBaseOrganizationIdentityAdapter` ← `InvoiceLookupsPort` do financial-base (`createInvoiceLookups()`): subcategorias e regras, catálogo, fornecedores, NIF e fuso da organização. O `SupabaseSupplierHintAdapter` também lê o fornecedor por esta porta (`supplierForHint`).
+  - `BankStatementsInvoiceLinksAdapter` e `BankStatementsReconciliationCleanupAdapter` ← `InvoiceBankAccessPort` do bank-statements (`createInvoiceBankAccess()`): movimentos ligados à fatura e, ao apagar/renumerar a fatura, a **escrita** nas ligações (apagar + recalcular o estado dos movimentos; mudar o rótulo) feita pelo dono.
+  - `OwnersPayablesLedgerAdapter` ← `PayableInvoiceSupportPort` do payable-entries (`createPayableInvoiceSupport()`, contas ativas) + `InvoiceBankAccessPort` (valores ligados). O `SupabaseObligationCandidatesAdapter` lê as contas a pagar candidatas por `findObligationCandidates`.
+  - `PayableRecurrencesCategoryHintAdapter` ← `SupplierCategoryHintPort` do payable-recurrences (`supplierCategoryHint`).
+  O SQL foi movido sem alterações; comparação a seco antes/depois igual byte a byte (5 organizações). Este módulo já só lê e escreve as suas próprias tabelas (a `ai_usage_daily` é partilhada e fica de fora).
 - **`FinancialBaseSupplierCreateAdapter`** → delega criação de fornecedor ao financial-base, passando adiante o `organizationId` recebido (já não usa o `UNATTENDED_SCOPE`, que era o stopgap antes desta conversão).
 - **`StockPurchaseReviewStatusReadAdapter`/`StockPurchaseReviewDraftDeleteAdapter`** *(D10)* → delegam diretamente para os input ports `GetStockPurchaseReviewStatusPort`/`DeleteDraftStockPurchaseReviewPort` do módulo `stock-purchase-review`, sem tradução (mesmo padrão de `StockPurchaseReviewDecisionAdapter`).
 - `SupabaseClassificationRuleRepository` → tabela `classification_rules`.
-- `SupabasePayableEntryWriteAdapter` → tabela `payable_entries`.
+- `payableEntriesWriteAdapter` → `PayableEntryWritePort` pela porta `InvoicePayablesPort` do módulo payable-entries (`createInvoicePayables()`, ligado em `server.ts`; F6b-1 — o SQL passou para o dono da tabela).
+- **`SupabaseInvoiceReconciliationStatusAdapter`** → `invoices.reconciliation_status` (antes escrito pelo bank-statements).
 - **`SupabaseDocumentStorageAdapter`** → bucket Supabase Storage `invoice-documents`. Não recebe `SupabaseClient` no construtor: delega para o wrapper `objectStorage` de `src/infra/scoped-db/` (spec B2 ticket 01/D10; organização em ADR-0015, ticket 03) — esse folder é o único lugar em `src/**` autorizado a importar `@supabase/supabase-js`. `store()` recebe `organizationId` do use case e devolve o path efectivo (prefixado, ver Ports acima) que `getPublicUrl` usa para montar o URL.
-- **`SupabaseSupplierLookupAdapter`** → tabela `suppliers` (NIF + defaults).
-- **`SupabaseSupplierHintAdapter`** → tabelas `supplier_import_hints` + `suppliers`.
-- **`SupabaseOrganizationIdentityReadAdapter`** → cross-module; lê só a coluna `nif` da tabela `organizations` directamente, sem importar código do módulo `financial-base`.
+- **`SupabaseSupplierHintAdapter`** → tabela `supplier_import_hints`; o fornecedor vem do financial-base (`InvoiceLookupsPort.supplierForHint`, F6b-6).
 - **`PayableRecurrencesLinkAdapter`** → delega em `AutoLinkInvoicePort`/`ReleaseInvoiceLinksPort` do módulo `payable-recurrences`.
-- **`SupabaseOccurrenceSyncAdapter`** → tabela `recurring_occurrences`, sem importar código do módulo `payable-recurrences`.
+- **`PayableRecurrencesOccurrenceSyncAdapter`** → delega em `SyncOccurrencePaymentFromInvoicePort` do payable-recurrences (antes `SupabaseOccurrenceSyncAdapter` escrevia na tabela `recurring_occurrences` sem passar pela entidade).
 - **`OpenAiExtractionAdapter`** → GPT-4o Vision, devolve JSON estruturado. Sem organização — não toca a base de dados. Desde F1 pede também os textos originais de quantidade/preço, descontos por linha, desconto global/rodapé e o quadro de IVA por taxa (taxa ausente = null, nunca 0).
 - **`SupabaseInvoiceReadingWriteAdapter`** → `invoices.fiscal_qr` / `reading_source` (migração `20261106100000`).
-- **`SupabaseCategoryCatalogAdapter` / `SupabaseConfirmedLineHistoryAdapter`** → catálogo `cost_center_groups`/`cost_center_categories` e linhas de faturas confirmadas do fornecedor (`invoice_lines.supplier_item_code`, descrição, subcategoria). Só leitura.
+- **`SupabaseConfirmedLineHistoryAdapter`** → linhas de faturas confirmadas do fornecedor (`invoice_lines.supplier_item_code`, descrição, subcategoria). Só leitura.
 - **`OpenAiLineCategoryAdapter`** → `OPENAI_MODEL_TEXT` (por omissão `gpt-4o-mini`), resposta com esquema JSON estrito cujo enum são os ids do catálogo; só descrições das linhas por resolver.
-- **`SupabaseObligationCandidatesAdapter`** → lê `invoices` e `payable_entries` (mesmo valor ou número com o mesmo prefixo) para a procura de obrigações já registadas. Só leitura.
+- **`SupabaseObligationCandidatesAdapter`** → lê `invoices`, e `payable_entries` pelo payable-entries (F6b-6) (mesmo valor ou número com o mesmo prefixo) para a procura de obrigações já registadas. Só leitura.
 - **`IsolatedPdfContentReaderAdapter`** → corre o `PdfjsContentReaderAdapter` num **processo filho por operação** (`pdf-reader.worker.js`, lançado com `fork`; heap limitado a 384 MB, SIGKILL ao fim de 25 s). Um `Promise.race` não interrompe trabalho que prende o processador nem um esgotamento de memória: um PDF assim derrubava o servidor inteiro (e o estado em memória do KDS) — num incidente de out/2026 um anexo reiniciou o servidor de 20 em 20 min durante dias. Agora só morre o filho: `read` rejeita (a leitura local segue pela IA), `readBarcode` devolve `absent` e `extractLogo` `null`.
 - **`PdfjsContentReaderAdapter`** (corre dentro do worker) → `pdfjs-dist` (vem com o `pdf-parse`; versão fixada em `overrides`) para o texto com posições e `jsqr` para os QR: primeiro nas imagens incorporadas, só sem QR fiscal assim rasteriza a 1.ª página (`pdf-to-img`). Nada sai do servidor. Sem QR fiscal nas imagens, rasteriza até 4 páginas e procura por janelas sobrepostas (½ × ⅓ da página) a 2× e depois 4× — QR em vetor, noutra página que não a 1.ª, ou vários na mesma página (documentos de pagamento das águas). Imagens partilhadas entre páginas («g_…») são lidas de `commonObjs` e cada imagem só uma vez — procurá-las em `objs` esperava 1,5 s por cada (documento das águas: 22 s → 2,4 s). A leitura local tem 20 s (`LOCAL_READ_TIMEOUT_MS`; o Render starter é lento); excedida, segue pela IA com o aviso `local_read_timeout` na revisão e um `console.warn` no log; falhas da rasterização também vão para o log. Máx. 30 páginas; espera por cada imagem limitada a 1,5 s (havia PDFs em que o pdfjs nunca a devolvia e a leitura ficava pendurada). `readBarcode` rasteriza só quando pedido (2×, 3×; 4× se ilegível).
 - **`FiscalDocumentsIdentityAdapter`** → delega no input port do módulo `fiscal-documents`.
@@ -279,7 +295,7 @@ módulo não importa `@supabase/supabase-js` em lado nenhum — só o folder
 | PATCH | `/api/invoices/:id/paid` | Registar pagamento à mão — body: `{ paidAt?, bankAccountId?, paymentMethod?, paymentNotes?, amountCents?, channel? }`; valor menor do que falta = parcial (fase 1, ADR-0047); 400 `invalid_manual_payment` |
 | PATCH | `/api/invoices/:id/reconcile` | **Novo** — marcar como conciliada (requer `status=paid`) |
 | PATCH | `/api/invoices/:id/line-detail-mode` | **Novo** — alternar modo de linhas — body: `{ mode: "simple"\|"detailed", confirmRemoveStockReview?: boolean }` |
-| PATCH | `/api/invoices/:id/status` | Forçar estado |
+| PATCH | `/api/invoices/:id/status` | Mudar estado (nunca para `paid`; sair de `paid` desfaz o pagamento à mão) |
 | DELETE | `/api/invoices/:id` | Eliminar fatura e linhas |
 | POST | `/api/invoices/:invoiceId/lines` | Adicionar linha a fatura existente |
 | PATCH | `/api/invoices/:invoiceId/lines/:lineId` | Editar valores de uma linha (requer `lineDetailMode=detailed`) |
@@ -425,7 +441,10 @@ O módulo exporta `markInvoicePaid` (a mesma instância do router) para o `payab
 pagar / Em atraso / Paga parcialmente / Paga · a confirmar no banco / Paga / Paga fora do banco / Paga
 por compensação), a mesma regra do protótipo `finance-v2` do frontend. Dados antigos: uma fatura
 `paid` é um pagamento registado à mão (`legacyManualPayment`; numerário = fora do banco, o resto =
-conta da empresa, a confirmar pelo extrato).
+conta da empresa, a confirmar pelo extrato). A data de corte do histórico (`HISTORICAL_CUTOFF`) e a
+inferência do meio pelo texto livre vivem em `src/kernel/money/bank-confirmation.ts` desde a F4 do
+Financeiro interligado (2026-12-12): o bank-statements usa a mesma regra (`awaitsBankConfirmation`) para
+procurar o movimento que confirma o pagamento — uma só verdade.
 
 **Fase 1 (exposto pela API).**
 - `GET /api/invoices` traz `paymentState` (`kind` + `label` + `remainingCents`/`paidOn`) em cada fatura (não nas notas de crédito). Calcula-se com `invoicePaymentState`, sobre o mesmo razão do «Total a pagar» (`buildLedgerDocuments`: alocações do banco da fatura e das contas a pagar ligadas).

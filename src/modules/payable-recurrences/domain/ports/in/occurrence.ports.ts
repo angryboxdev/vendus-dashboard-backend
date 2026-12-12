@@ -15,6 +15,8 @@ export interface OccurrenceDTO {
   dueDate: string;                // YYYY-MM-DD
   status: OccurrenceStatus;
   requireInvoice: boolean;
+  /** Paga sem a fatura que o contrato exige — aviso «falta a fatura». */
+  missingInvoice: boolean;
   invoiceId: string | null;
   paidAt: string | null;          // ISO string
   paymentMethod: OccurrencePaymentMethod | null;

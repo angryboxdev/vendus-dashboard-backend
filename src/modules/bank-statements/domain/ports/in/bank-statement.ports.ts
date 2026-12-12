@@ -1,4 +1,5 @@
 import type { InvoicePaymentSuggestion } from "../../services/invoice-payment-suggestions.service.js";
+import type { BankConfirmationState } from "../../services/bank-confirmation-status.service.js";
 import type { OrganizationId } from "../../../../../kernel/organization-id.js";
 import type {
   JustificationType,
@@ -599,6 +600,11 @@ export interface MovementCandidate {
   issuedLate: boolean;
   dueOnDay: boolean;
   nearestDays: number;
+  /**
+   * Fatura «Paga · a confirmar no banco» (paga à mão pela conta da empresa, à espera do extrato): este
+   * movimento é provavelmente esse pagamento. O painel avisa antes de classificar «sem fatura» (D5).
+   */
+  awaitingBankConfirmation?: boolean;
 }
 
 export interface FindMovementCandidatesQuery {
@@ -691,6 +697,33 @@ export interface SuggestInvoicePaymentsQuery {
  */
 export interface SuggestInvoicePaymentsPort {
   execute(query: SuggestInvoicePaymentsQuery): Promise<Record<string, InvoicePaymentSuggestion[]>>;
+}
+
+export interface ListPendingBankConfirmationsQuery {
+  organizationId: OrganizationId;
+  /** YYYY-MM-DD (data civil da organização). */
+  today: string;
+}
+
+/** Uma fatura «Paga · a confirmar no banco» e o que o extrato diz dela (F4, D3/D4). */
+export interface PendingBankConfirmationDto {
+  invoiceId: string;
+  /** Para a pista aprendida (fornecedor ↔ descrição) ao confirmar, como no painel do movimento. */
+  supplierId: string | null;
+  supplierName: string;
+  invoiceNumber: string;
+  /** YYYY-MM-DD: data do pagamento à mão (ou da fatura, sem data guardada). */
+  paidAt: string;
+  /** O que o banco ainda não cobriu (cêntimos). */
+  openCents: number;
+  state: BankConfirmationState;
+  /** Movimentos compatíveis (os mesmos de «Possíveis pagamentos no banco»). Vazio fora de `movement_found`. */
+  suggestions: InvoicePaymentSuggestion[];
+}
+
+/** Faturas pagas à mão pela conta da empresa que esperam pelo extrato. Só leitura; confirmar = conciliar. */
+export interface ListPendingBankConfirmationsPort {
+  execute(query: ListPendingBankConfirmationsQuery): Promise<PendingBankConfirmationDto[]>;
 }
 
 // ─── Grouped settlement ("Liquidação agrupada") ───────────────────────────────

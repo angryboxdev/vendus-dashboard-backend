@@ -5,7 +5,7 @@ import type { InvoiceReadPort, InvoiceSnapshot } from "../../domain/ports/out/in
 /**
  * Pagar uma conta a pagar ligada a uma fatura paga a fatura **pela porta do módulo invoices**
  * (ADR-0047: um só caminho muda o estado de pagamento — versão, auditoria e «a confirmar no banco»),
- * nunca escrevendo a tabela `invoices`. A leitura continua no adapter de leitura deste módulo.
+ * nunca escrevendo a tabela `invoices`. A leitura também é do módulo invoices (`PayableInvoiceReadPort`, F6b-7).
  */
 export class InvoicesInvoiceGatewayAdapter implements InvoiceReadPort {
   constructor(

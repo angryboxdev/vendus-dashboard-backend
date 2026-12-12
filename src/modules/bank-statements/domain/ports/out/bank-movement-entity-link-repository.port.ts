@@ -1,9 +1,12 @@
 import type { OrganizationId } from "../../../../../kernel/organization-id.js";
 
+/** Tipos de documento que um movimento pode provar (ADR-0051: um só modelo de ligação). */
+export type LinkEntityType = "invoice" | "payable_entry" | "recurrence_occurrence";
+
 export interface BankMovementEntityLink {
   id: string;
   movementId: string;
-  entityType: "invoice" | "payable_entry";
+  entityType: LinkEntityType;
   entityId: string;
   amountCents: number;           // entity's total at time of reconciliation (historical reference)
   allocatedAmountCents: number;  // portion of the movement's amount allocated to this entity
@@ -17,7 +20,7 @@ export interface BankMovementEntityLinkRepositoryPort {
   /** Returns all links where entity_type matches and entity_id is in the given list. */
   findByEntityIds(
     organizationId: OrganizationId,
-    entityType: "invoice" | "payable_entry",
+    entityType: LinkEntityType,
     entityIds: string[]
   ): Promise<BankMovementEntityLink[]>;
   /** Deletes all entity links for a movement (used when re-reconciling). */
@@ -28,6 +31,8 @@ export interface BankMovementEntityLinkRepositoryPort {
    */
   findAllByEntityType(
     organizationId: OrganizationId,
-    entityType: "invoice" | "payable_entry"
+    entityType: LinkEntityType
   ): Promise<BankMovementEntityLink[]>;
+  /** Ligações de ocorrência de um movimento: substitui-as pelas dadas (escrita nos dois modelos, ADR-0051). */
+  replaceOccurrenceLinks(organizationId: OrganizationId, movementId: string, links: BankMovementEntityLink[]): Promise<void>;
 }

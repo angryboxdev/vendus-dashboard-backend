@@ -1,7 +1,4 @@
-import {
-  OccurrenceInvalidTransitionError,
-  OccurrenceInvoiceRequiredError,
-} from "../errors.js";
+import { OccurrenceInvalidTransitionError } from "../errors.js";
 
 // ── Value types ────────────────────────────────────────────────────────────────
 
@@ -147,11 +144,20 @@ export class RecurrenceOccurrence {
     return new RecurrenceOccurrence({ ...this.toProps(), estimatedAmountCents, updatedAt: new Date() });
   }
 
+  /** Paga sem a fatura que o contrato exige (ex.: débito direto antes de a fatura chegar) — aviso «falta a fatura». */
+  get missingInvoice(): boolean {
+    return this.status === "paid" && this.requireInvoice && this.invoiceId === null;
+  }
+
   linkInvoice(invoiceId: string, realAmountCents: number): RecurrenceOccurrence {
+    if (realAmountCents <= 0) throw new Error("realAmountCents must be greater than zero");
+    // A fatura chega depois do pagamento: a ocorrência continua paga e passa a ter a fatura (o real é o dela).
+    if (this.status === "paid" && this.invoiceId === null) {
+      return new RecurrenceOccurrence({ ...this.toProps(), invoiceId, realAmountCents, updatedAt: new Date() });
+    }
     if (this.status !== "forecast" && this.status !== "awaiting_invoice") {
       throw new OccurrenceInvalidTransitionError(this.id, this.status, "invoice_linked");
     }
-    if (realAmountCents <= 0) throw new Error("realAmountCents must be greater than zero");
     return new RecurrenceOccurrence({
       ...this.toProps(),
       invoiceId,
@@ -163,8 +169,8 @@ export class RecurrenceOccurrence {
 
   /**
    * Marks occurrence as paid directly (no payable entry required).
-   * Valid from: forecast (requireInvoice=false), invoice_linked
-   * If requireInvoice=true, must be in invoice_linked first.
+   * Valid from: forecast, awaiting_invoice, invoice_linked. Exigir fatura não impede o pagamento
+   * (ADR-0047, adenda): paga sem fatura fica com o aviso «falta a fatura» (`missingInvoice`).
    * Result: paid
    */
   markPaid(
@@ -175,9 +181,6 @@ export class RecurrenceOccurrence {
     /** Pago pelo banco sem fatura: o valor pago passa a ser o real (Gabriel: 1 400 € pagos, 1 350 € previstos). */
     paidAmountCents?: number,
   ): RecurrenceOccurrence {
-    if (this.requireInvoice && this.status !== "invoice_linked") {
-      throw new OccurrenceInvoiceRequiredError(this.id);
-    }
     const validFrom: OccurrenceStatus[] = ["forecast", "awaiting_invoice", "invoice_linked"];
     if (!validFrom.includes(this.status)) {
       throw new OccurrenceInvalidTransitionError(this.id, this.status, "paid");

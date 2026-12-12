@@ -1,6 +1,12 @@
 import type { CreateCostCenterCategoryPort } from "./domain/ports/in/cost-center-category.ports.js";
 import type { Router } from "express";
 import { createScopedQuery } from "../../infra/scoped-db/scoped-query.js";
+import type { GetCostCenterCatalogPort } from "./domain/ports/in/cost-center-catalog.port.js";
+import type { InvoiceLookupsPort } from "./domain/ports/in/invoice-lookups.port.js";
+import { InvoiceLookupsUseCase } from "./application/use-cases/invoice-lookups.use-case.js";
+import { SupabaseInvoiceLookupsAdapter } from "./adapters/out/supabase-invoice-lookups.adapter.js";
+import { GetCostCenterCatalogUseCase } from "./application/use-cases/get-cost-center-catalog.use-case.js";
+import { SupabaseCostCenterCatalogAdapter } from "./adapters/out/supabase-cost-center-catalog.adapter.js";
 import type { CreateSupplierPort, GetSupplierPort, ListSuppliersPort, UpdateSupplierPort } from "./domain/ports/in/supplier.ports.js";
 import type { ListCostCenterCategoriesPort } from "./domain/ports/in/cost-center-category.ports.js";
 
@@ -11,10 +17,15 @@ import { SupplierLocationRulesUseCases } from "./application/use-cases/supplier-
 import type { SupplierLocationRulesPort } from "./domain/ports/in/supplier-location-rules.ports.js";
 import { SupabaseCostCenterCategoryRepository } from "./adapters/out/supabase-cost-center-category.repository.js";
 import { SupabaseSupplierRepository } from "./adapters/out/supabase-supplier.repository.js";
-import { SupabaseSupplierPlanningReadAdapter } from "./adapters/out/supabase-supplier-planning-read.adapter.js";
 import { GetSupplierPlanningSummaryUseCase } from "./application/use-cases/get-supplier-planning-summary.use-case.js";
-import { SupabaseSupplierInvoiceStatsAdapter } from "./adapters/out/supabase-supplier-invoice-stats.adapter.js";
-import { SupabaseInvoicePaymentReadAdapter } from "./adapters/out/supabase-invoice-payment-read.adapter.js";
+import {
+  BankStatementsInvoicePaymentReadAdapter,
+  OwnersSupplierInvoiceStatsAdapter,
+  OwnersSupplierPlanningReadAdapter,
+} from "./adapters/out/owner-reads.adapters.js";
+import { SupabaseSupplierStockReadAdapter } from "./adapters/out/supabase-supplier-stock-read.adapter.js";
+import type { SupplierInvoicesReadPort } from "../invoices/domain/ports/in/supplier-read.port.js";
+import type { InvoicePaymentLinksPort } from "../bank-statements/domain/ports/in/supplier-statement-read.ports.js";
 import { SupabaseChannelRepository } from "./adapters/out/supabase-channel.repository.js";
 import { SupabaseOrganizationIdentityRepository } from "./adapters/out/supabase-organization-identity.repository.js";
 import { SupabaseSupplierDeliveryScheduleRepository } from "./adapters/out/supabase-supplier-delivery-schedule.repository.js";
@@ -50,6 +61,14 @@ import { FinancialBaseController } from "./adapters/in/financial-base.controller
 import type { ListSupplierDeliverySchedulesPort } from "./domain/ports/in/supplier-delivery-schedule.ports.js";
 
 /**
+ * Subcategorias, fornecedores e identidade da organização para o módulo invoices (F6b-6). Fábrica à parte
+ * para os comandos (ex.: conferência das faturas) a poderem usar sem o módulo completo.
+ */
+export function createInvoiceLookups(): InvoiceLookupsPort {
+  return new InvoiceLookupsUseCase(new SupabaseInvoiceLookupsAdapter(createScopedQuery));
+}
+
+/**
  * Composition root do módulo financial-base.
  *
  * Único lugar que conhece as implementações concretas dos adapters.
@@ -64,7 +83,14 @@ import type { ListSupplierDeliverySchedulesPort } from "./domain/ports/in/suppli
  * (`src/infra/scoped-db/unattended-scope.ts`, D6) em qualquer caminho sem
  * utilizador.
  */
-export function createFinancialBaseModule(): {
+/**
+ * `owners`: faturas (invoices) e pagamentos (bank-statements) do fornecedor pelas portas dos donos (F6b-8),
+ * pelas fábricas `createSupplierInvoicesRead()`/`createInvoicePaymentLinks()` — este módulo é criado antes deles.
+ */
+export function createFinancialBaseModule(owners: {
+  supplierInvoices: SupplierInvoicesReadPort;
+  invoicePayments: InvoicePaymentLinksPort;
+}): {
   router: Router;
   createSupplier: CreateSupplierPort;
   listCostCenterCategories: ListCostCenterCategoriesPort;
@@ -80,13 +106,17 @@ export function createFinancialBaseModule(): {
   supplierLocationRules: SupplierLocationRulesPort;
   /** Módulo invoices (D10): logótipo do fornecedor tirado das faturas. */
   updateSupplier: UpdateSupplierPort;
+  /** Módulo cash-flow: catálogo de centros de custo do Fluxo de caixa / DRE (F6b-3). */
+  getCostCenterCatalog: GetCostCenterCatalogPort;
 } {
   // Adapters de saída
   const groupRepository = new SupabaseCostCenterGroupRepository(createScopedQuery);
   const categoryRepository = new SupabaseCostCenterCategoryRepository(createScopedQuery);
   const supplierRepository = new SupabaseSupplierRepository(createScopedQuery);
-  const supplierInvoiceStats = new SupabaseSupplierInvoiceStatsAdapter(createScopedQuery);
-  const invoicePaymentRead = new SupabaseInvoicePaymentReadAdapter(createScopedQuery);
+  // Stock: «porta aberta» — ainda lê as tabelas do Stock; trocar o adapter quando se tratar desse módulo.
+  const supplierStock = new SupabaseSupplierStockReadAdapter(createScopedQuery);
+  const supplierInvoiceStats = new OwnersSupplierInvoiceStatsAdapter(owners.supplierInvoices, supplierStock);
+  const invoicePaymentRead = new BankStatementsInvoicePaymentReadAdapter(owners.invoicePayments);
   const channelRepository = new SupabaseChannelRepository(createScopedQuery);
   const organizationIdentityRepository = new SupabaseOrganizationIdentityRepository(createScopedQuery);
   const supplierDeliveryScheduleRepository = new SupabaseSupplierDeliveryScheduleRepository(createScopedQuery);
@@ -172,7 +202,7 @@ export function createFinancialBaseModule(): {
     listSupplierDeliverySchedules,
     upsertSupplierDeliverySchedule,
     supplierLocationRules,
-    new GetSupplierPlanningSummaryUseCase(supplierRepository, new SupabaseSupplierPlanningReadAdapter(createScopedQuery)),
+    new GetSupplierPlanningSummaryUseCase(supplierRepository, new OwnersSupplierPlanningReadAdapter(createScopedQuery, owners.supplierInvoices, supplierStock)),
   );
 
   return {
@@ -185,5 +215,6 @@ export function createFinancialBaseModule(): {
     listSuppliers,
     supplierLocationRules,
     updateSupplier,
+    getCostCenterCatalog: new GetCostCenterCatalogUseCase(new SupabaseCostCenterCatalogAdapter(createScopedQuery)),
   };
 }

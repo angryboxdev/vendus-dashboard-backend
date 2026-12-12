@@ -23,7 +23,7 @@ export interface InvoicePayment {
 /**
  * Cross-module: lê `bank_movement_entity_links` + `bank_movements` do módulo
  * `bank-statements` diretamente, sem importar código de lá (D10) — mesmo
- * padrão do `SupabaseOccurrenceMatchReadAdapter` noutro módulo.
+ * padrão antigo das leituras cruzadas (a F6b do Financeiro interligado passa-as a portas dos donos).
  */
 export interface InvoicePaymentReadPort {
   findByInvoiceIds(organizationId: OrganizationId, invoiceIds: string[]): Promise<InvoicePayment[]>;

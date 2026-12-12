@@ -9,7 +9,6 @@ import { FakeOccurrenceRepository } from "../fakes/fake-occurrence-repository.js
 import { FakeInvoiceRead } from "../fakes/fake-invoice-read.js";
 import {
   OccurrenceNotFoundError,
-  OccurrenceInvoiceRequiredError,
   OccurrenceInvalidTransitionError,
 } from "../../domain/errors.js";
 
@@ -97,16 +96,74 @@ describe("MarkOccurrenceAsPaidUseCase", () => {
     expect(result.invoiceId).toBe("inv-1");
   });
 
-  it("lança OccurrenceInvoiceRequiredError se requireInvoice=true e fatura não vinculada", async () => {
+  it("com fatura por pagar: paga a fatura pela porta das faturas e a ocorrência acompanha (a fatura manda)", async () => {
+    const { create, generate, link, occurrenceRepo, invoiceRead } = make();
+    const rec = await create.execute(VARIABLE_CMD);
+    const occ = await generate.execute({ organizationId, recurrenceId: rec.id, year: 2026, month: 9 });
+    invoiceRead.seed(organizationId, { id: "inv-1", supplierId: null, supplierName: "Gold Energy", totalWithVatCents: 31050, dueDate: "2026-09-25", status: "pending", paidAt: null });
+    await link.execute({ organizationId, occurrenceId: occ.id, invoiceId: "inv-1" });
+
+    const calls: { invoiceId: string; paidAt: string; channel: string }[] = [];
+    const invoicePayment = {
+      async payInvoice(org: typeof organizationId, input: { invoiceId: string; paidAt: string; channel: "company_account" | "off_bank" }) {
+        calls.push({ invoiceId: input.invoiceId, paidAt: input.paidAt, channel: input.channel });
+        // Simula o módulo das faturas: a sincronização põe a ocorrência ligada como paga.
+        const linked = (await occurrenceRepo.findById(org, occ.id))!;
+        await occurrenceRepo.update(org, linked.markPaid(new Date(`${input.paidAt}T00:00:00Z`), null, null, null));
+      },
+    };
+    const markPaid = new MarkOccurrenceAsPaidUseCase(occurrenceRepo, invoiceRead, invoicePayment);
+
+    const result = await markPaid.execute({ organizationId, occurrenceId: occ.id, paidAt: "2026-09-20", paymentMethod: "cash" });
+
+    expect(calls).toEqual([{ invoiceId: "inv-1", paidAt: "2026-09-20", channel: "off_bank" }]);
+    expect(result.status).toBe("paid");
+  });
+
+  it("com fatura já paga: só a ocorrência fica paga (não volta a pagar a fatura)", async () => {
+    const { create, generate, link, occurrenceRepo, invoiceRead } = make();
+    const rec = await create.execute(VARIABLE_CMD);
+    const occ = await generate.execute({ organizationId, recurrenceId: rec.id, year: 2026, month: 9 });
+    invoiceRead.seed(organizationId, { id: "inv-1", supplierId: null, supplierName: "Gold Energy", totalWithVatCents: 31050, dueDate: "2026-09-25", status: "pending", paidAt: null });
+    await link.execute({ organizationId, occurrenceId: occ.id, invoiceId: "inv-1" });
+    invoiceRead.seed(organizationId, { id: "inv-1", supplierId: null, supplierName: "Gold Energy", totalWithVatCents: 31050, dueDate: "2026-09-25", status: "paid", paidAt: "2026-09-18" });
+
+    let called = 0;
+    const markPaid = new MarkOccurrenceAsPaidUseCase(occurrenceRepo, invoiceRead, { async payInvoice() { called++; } });
+    const result = await markPaid.execute({ organizationId, occurrenceId: occ.id });
+
+    expect(called).toBe(0);
+    expect(result.status).toBe("paid");
+  });
+
+  it("a fatura chega depois do pagamento: a ocorrência continua paga e a fatura fica paga na mesma data", async () => {
+    const { create, generate, markPaid, occurrenceRepo, invoiceRead } = make();
+    const rec = await create.execute(VARIABLE_CMD);
+    const occ = await generate.execute({ organizationId, recurrenceId: rec.id, year: 2026, month: 9 });
+    await markPaid.execute({ organizationId, occurrenceId: occ.id, paidAt: "2026-09-20", paymentMethod: "direct_debit" });
+
+    invoiceRead.seed(organizationId, { id: "inv-9", supplierId: null, supplierName: "Gold Energy", totalWithVatCents: 31050, dueDate: "2026-09-25", status: "pending", paidAt: null });
+    const paidInvoices: { invoiceId: string; paidAt: string; channel: string }[] = [];
+    const link = new LinkInvoiceToOccurrenceUseCase(occurrenceRepo, invoiceRead, {
+      async payInvoice(_org, input) { paidInvoices.push({ invoiceId: input.invoiceId, paidAt: input.paidAt, channel: input.channel }); },
+    });
+    const result = await link.execute({ organizationId, occurrenceId: occ.id, invoiceId: "inv-9" });
+
+    expect(result.status).toBe("paid");
+    expect(result.missingInvoice).toBe(false);
+    expect(paidInvoices).toEqual([{ invoiceId: "inv-9", paidAt: "2026-09-20", channel: "company_account" }]);
+  });
+
+  it("exige fatura e ainda não a tem: fica paga com «falta a fatura»", async () => {
     const { create, generate, markPaid } = make();
 
     const rec = await create.execute(VARIABLE_CMD);
     const occ = await generate.execute({ organizationId, recurrenceId: rec.id, year: 2026, month: 9 });
     expect(occ.status).toBe("awaiting_invoice");
 
-    await expect(markPaid.execute({ organizationId, occurrenceId: occ.id })).rejects.toThrow(
-      OccurrenceInvoiceRequiredError,
-    );
+    const result = await markPaid.execute({ organizationId, occurrenceId: occ.id });
+    expect(result.status).toBe("paid");
+    expect(result.missingInvoice).toBe(true);
   });
 
   it("lança OccurrenceInvalidTransitionError se já está paid", async () => {

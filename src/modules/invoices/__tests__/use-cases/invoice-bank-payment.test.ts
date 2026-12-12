@@ -74,12 +74,13 @@ describe("Pagamento de faturas pela conciliação bancária", () => {
   it("anular a conciliação → volta a por pagar, com a conta a pagar e a ocorrência", async () => {
     const inv = makeInvoice();
     await invoiceRepo.save(ORG_ID, inv);
-    await settle.execute({ organizationId: ORG_ID, invoiceId: inv.id, paidAt: "2026-09-10", bankAccountId: null, paidByThisReconciliation: true });
+    await settle.execute({ organizationId: ORG_ID, invoiceId: inv.id, paidAt: "2026-09-10", bankAccountId: "acc-1", paidByThisReconciliation: true });
 
     expect(await reopen.execute({ organizationId: ORG_ID, invoiceId: inv.id })).toBe(true);
     const saved = (await invoiceRepo.findById(ORG_ID, inv.id))!;
     expect(saved.status).not.toBe("paid");
     expect(saved.paidAt).toBeNull();
+    expect(saved.paymentBankAccountId).toBeNull(); // a conta vinha do movimento que deixou de estar associado
     expect(payableWrite.reopened).toEqual([inv.id]);
     expect(occurrenceSync.reopened).toEqual([inv.id]);
   });

@@ -1,3 +1,4 @@
+import { awaitsBankConfirmation } from "../../../../kernel/money/bank-confirmation.js";
 import { MovementNotFoundError } from "../../domain/errors.js";
 import { isGenericDescriptionKey, normalizeBankDescription } from "../../domain/utils/bank-description.js";
 import { MIN_CANDIDATE_CONFIDENCE, rankCandidates, scoreCandidate } from "../../domain/services/candidate-scoring.service.js";
@@ -160,6 +161,11 @@ export class FindMovementCandidatesUseCase implements FindMovementCandidatesPort
           openBalanceCents,
           date: bestDate,
           ...score,
+          ...(awaitsBankConfirmation({
+            status: inv.status, documentType: inv.documentType, paidAt: inv.paidAt ? inv.paidAt.slice(0, 10) : null,
+            invoiceDate: inv.invoiceDate, paymentChannel: inv.paymentChannel ?? null, paymentMethod: inv.paymentMethod ?? null,
+            openCents: openBalanceCents,
+          }) && { awaitingBankConfirmation: true }),
         });
       }
     }

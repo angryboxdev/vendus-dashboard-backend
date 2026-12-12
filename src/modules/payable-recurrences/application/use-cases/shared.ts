@@ -98,6 +98,7 @@ export function toOccurrenceDTO(
     dueDate: toLocalDateString(o.dueDate),
     status: o.status,
     requireInvoice: o.requireInvoice,
+    missingInvoice: o.missingInvoice,
     invoiceId: o.invoiceId,
     paidAt: o.paidAt ? o.paidAt.toISOString() : null,
     paymentMethod: o.paymentMethod,

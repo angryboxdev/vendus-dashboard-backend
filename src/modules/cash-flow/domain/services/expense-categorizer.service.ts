@@ -49,16 +49,17 @@ export function collectExpenseReferences(debits: BankDebit[], { withOwnCategory 
   const occurrences = new Set<string>();
   const occurrenceDebits: { movementId: string; occurrenceId: string; amountCents: number }[] = [];
   for (const m of debits) {
-    if (m.matchedEntityType === "recurrence_occurrence" && m.matchedEntityId && m.links.length === 0) {
-      occurrences.add(m.matchedEntityId);
-      occurrenceDebits.push({ movementId: m.id, occurrenceId: m.matchedEntityId, amountCents: m.amountCents });
+    const occurrenceId = occurrenceOf(m);
+    if (occurrenceId) {
+      occurrences.add(occurrenceId);
+      occurrenceDebits.push({ movementId: m.id, occurrenceId, amountCents: m.amountCents });
     }
     if (hasOwnCategory(m) && !withOwnCategory) continue;
-    for (const l of m.links) (l.entityType === "invoice" ? invoices : payables).add(l.entityId);
-    if (m.links.length > 0 || !m.matchedEntityId) continue;
-    if (m.matchedEntityType === "invoice") invoices.add(m.matchedEntityId);
-    else if (m.matchedEntityType === "payable_entry") payables.add(m.matchedEntityId);
-    else if (m.matchedEntityType === "recurrence_occurrence") occurrences.add(m.matchedEntityId);
+    for (const r of documentRefs(m)) {
+      if (r.entityType === "invoice") invoices.add(r.entityId);
+      else if (r.entityType === "payable_entry") payables.add(r.entityId);
+      else if (r.entityType === "recurrence_occurrence") occurrences.add(r.entityId);
+    }
   }
   return { invoiceIds: [...invoices], payableIds: [...payables], occurrenceIds: [...occurrences], occurrenceDebits };
 }
@@ -118,10 +119,24 @@ function entityDocument(entityType: string, entityId: string, sources: ExpenseSo
   return null;
 }
 
+/**
+ * Documentos associados à saída: as ligações (faturas, contas a pagar e, desde a ADR-0051, ocorrências);
+ * sem ligações, o match único — nunca uma sugestão («sugestao»), que ainda não foi aceite.
+ */
+function documentRefs(m: BankDebit): { entityType: string; entityId: string }[] {
+  if (m.links.length > 0) return m.links;
+  if (m.reconciliationStatus === "sugestao" || !m.matchedEntityType || !m.matchedEntityId) return [];
+  return [{ entityType: m.matchedEntityType, entityId: m.matchedEntityId }];
+}
+
+/** Ocorrência de recorrência que a saída paga (para a repartição dos empréstimos). */
+function occurrenceOf(m: BankDebit): string | null {
+  return documentRefs(m).find((r) => r.entityType === "recurrence_occurrence")?.entityId ?? null;
+}
+
 /** Documentos da saída, pela ordem: ligações, senão o match único. */
 function debitDocuments(m: BankDebit, sources: ExpenseSources): ExpenseDocument[] {
-  const refs = m.links.length > 0 ? m.links : m.matchedEntityType && m.matchedEntityId ? [{ entityType: m.matchedEntityType, entityId: m.matchedEntityId }] : [];
-  return refs.map((r) => entityDocument(r.entityType, r.entityId, sources)).filter((d): d is ExpenseDocument => d !== null);
+  return documentRefs(m).map((r) => entityDocument(r.entityType, r.entityId, sources)).filter((d): d is ExpenseDocument => d !== null);
 }
 
 /** Reparte `total` pelos pesos, em cêntimos inteiros (maiores restos), somando sempre `total`. */
@@ -149,7 +164,8 @@ export function categorizeDebit(m: BankDebit, sources: ExpenseSources, catalog: 
   const loanSplit = sources.loanSplits?.get(m.id);
   if (loanSplit && loanSplit.length > 0) {
     // Prestação de empréstimo: capital (fora da DRE) e encargos pelo plano, sobre o débito real; sem IVA.
-    const document = m.matchedEntityType && m.matchedEntityId ? entityDocument(m.matchedEntityType, m.matchedEntityId, sources) : null;
+    const ref = documentRefs(m)[0];
+    const document = ref ? entityDocument(ref.entityType, ref.entityId, sources) : null;
     weights = loanSplit.map((s) => ({ groupId: s.groupId, categoryId: s.categoryId, weight: s.cents, netRatio: 1, document }));
   } else if (hasOwnCategory(m)) {
     // Categoria do movimento; a data vem do (primeiro) documento conciliado, se houver.
@@ -162,9 +178,10 @@ export function categorizeDebit(m: BankDebit, sources: ExpenseSources, catalog: 
       const splitSum = split.reduce((a, s) => a + s.weight, 0) || 1;
       return split.map((s) => ({ ...s, weight: (Math.max(l.amountCents, 0) * s.weight) / splitSum, document }));
     });
-  } else if (m.matchedEntityType && m.matchedEntityId) {
-    const document = entityDocument(m.matchedEntityType, m.matchedEntityId, sources);
-    weights = entitySplit(m.matchedEntityType, m.matchedEntityId, sources).map((s) => ({ ...s, document }));
+  } else if (documentRefs(m).length > 0) {
+    const ref = documentRefs(m)[0]!;
+    const document = entityDocument(ref.entityType, ref.entityId, sources);
+    weights = entitySplit(ref.entityType, ref.entityId, sources).map((s) => ({ ...s, document }));
   } else {
     weights = [{ ...UNKNOWN, document: null }];
   }

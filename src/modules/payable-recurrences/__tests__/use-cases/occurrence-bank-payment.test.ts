@@ -54,10 +54,12 @@ describe("Pagamento de ocorrências pela conciliação bancária", () => {
     expect(await settle.execute({ organizationId, occurrenceId: occ.id, movementId: "mov-2", paidAt: "2026-09-02", bankAccountId: null })).toBe("already_paid");
   });
 
-  it("recorrência que exige fatura: não paga pela ocorrência — o movimento concilia-se com a fatura", async () => {
+  it("exige fatura e ainda não a tem: o movimento paga a ocorrência, com «falta a fatura» (débito direto)", async () => {
     const { occurrenceRepo, occ, settle } = await setup(true);
-    expect(await settle.execute({ organizationId, occurrenceId: occ.id, movementId: "mov-1", paidAt: "2026-09-01", bankAccountId: null })).toBe("invoice_required");
-    expect((await occurrenceRepo.findById(organizationId, occ.id))!.status).not.toBe("paid");
+    expect(await settle.execute({ organizationId, occurrenceId: occ.id, movementId: "mov-1", paidAt: "2026-09-01", bankAccountId: null })).toBe("paid");
+    const saved = (await occurrenceRepo.findById(organizationId, occ.id))!;
+    expect(saved.status).toBe("paid");
+    expect(saved.missingInvoice).toBe(true);
   });
 
   it("desconciliar o movimento que a pagou → volta a por pagar", async () => {

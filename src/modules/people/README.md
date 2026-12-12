@@ -44,6 +44,7 @@ chegam num `Viewer` montado pelo `server.ts` a partir do módulo access.
 
 ### Input (use cases)
 
+- `EmployeeDirectoryUseCase` (`EmployeeDirectoryPort`, `createEmployeeDirectory()`) — diretório mínimo (id, nome, estado) para outros módulos; primeiro utilizador: payable-recurrences (salários). F6b-5 do Financeiro interligado.
 - `PeopleUseCases` — listar/abrir (âmbito + máscara), criar, editar (If-Match, motivo em sensíveis), desativar/reativar (RE-4), PIN do quiosque (`setKioskPin`), exportar CSV (RE-3, RE-34), importar CSV (simulação, erros por linha, tudo-ou-nada).
 - `EmploymentUseCases` — contratos, convénios, responsáveis, complementos/benefícios, campos personalizados.
 
@@ -60,6 +61,7 @@ chegam num `Viewer` montado pelo `server.ts` a partir do módulo access.
 
 ### Output
 
+- `SupabaseEmployeeDirectoryAdapter` → `hr_employees` (só `id, full_name, status`, paginado; só leitura), SQL vindo do payable-recurrences (F6b-5).
 - `SupabasePeopleRepository`.
 - `SupabasePeoplePhotoAdapter` — URLs assinados (1 h) no bucket privado `hr-photos`; caminhos `demo-avatars/…` (só a organização de demonstração) apontam para ficheiros estáticos do frontend.
 

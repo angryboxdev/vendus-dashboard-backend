@@ -14,15 +14,15 @@ import { reportsRoutes } from "./routes/reportsRoutes.js";
 import { stockRoutes } from "./routes/stockRoutes.js";
 import { createCashClosingsModule } from "./modules/cash-closings/cash-closings.module.js";
 import { createKdsModule } from "./modules/kds/kds.module.js";
-import { createFinancialBaseModule } from "./modules/financial-base/financial-base.module.js";
-import { createInvoicesModule } from "./modules/invoices/invoices.module.js";
+import { createFinancialBaseModule, createInvoiceLookups } from "./modules/financial-base/financial-base.module.js";
+import { createInvoicesModule, createRecurrenceInvoiceRead, createSupplierInvoicesRead } from "./modules/invoices/invoices.module.js";
 import { createInvoiceEmailIntakeModule } from "./modules/invoice-email-intake/invoice-email-intake.module.js";
 import { RESEND_WEBHOOK_MAX_BODY } from "./modules/invoice-email-intake/adapters/in/resend-webhook.controller.js";
 import { createFiscalDocumentsModule } from "./modules/fiscal-documents/fiscal-documents.module.js";
-import { createPayableEntriesModule } from "./modules/payable-entries/payable-entries.module.js";
+import { createInvoicePayables, createPayableBankMatchRead, createPayableEntriesModule, createPayableInvoiceSupport } from "./modules/payable-entries/payable-entries.module.js";
 import { createPayableRecurrencesModule } from "./modules/payable-recurrences/payable-recurrences.module.js";
 import { createBankAccountsModule } from "./modules/bank-accounts/bank-accounts.module.js";
-import { createBankStatementsModule } from "./modules/bank-statements/bank-statements.module.js";
+import { createAccountStatementsCount, createBankStatementsModule, createInvoiceBankAccess, createInvoicePaymentLinks, createRecurrenceBankRead } from "./modules/bank-statements/bank-statements.module.js";
 import { createAirMenuModule } from "./modules/air-menu/air-menu.module.js";
 import { createVendusModule, resolveVendusBootConfig } from "./modules/vendus/vendus.module.js";
 import { setVendusApiKey } from "./infra/vendusClient.js";
@@ -70,7 +70,7 @@ import { createSettingsModule } from "./modules/settings/settings.module.js";
 import { createAuditModule } from "./modules/audit/audit.module.js";
 import { createOrgStructureModule } from "./modules/org-structure/org-structure.module.js";
 import { createNotificationsModule } from "./modules/notifications/notifications.module.js";
-import { createPeopleModule } from "./modules/people/people.module.js";
+import { createEmployeeDirectory, createPeopleModule } from "./modules/people/people.module.js";
 import { createIdentityDocumentsModule } from "./modules/identity-documents/identity-documents.module.js";
 import { createTimeBaseModule } from "./modules/time-base/time-base.module.js";
 import { createAttendanceModule } from "./modules/attendance/attendance.module.js";
@@ -281,7 +281,11 @@ app.use("/api", locationCredentialsModule.deviceRouter);
 // indirection object — `invoicesModule` é construído já com três ports
 // funcionais que delegam para `*Ref.current`, só atribuídos aos use cases
 // reais depois de `stockPurchaseReviewModule` existir.
-const financialBaseModule = createFinancialBaseModule();
+// Faturas e pagamentos do fornecedor pelos donos (F6b-8); este módulo é criado antes deles.
+const financialBaseModule = createFinancialBaseModule({
+  supplierInvoices: createSupplierInvoicesRead(),
+  invoicePayments: createInvoicePaymentLinks(),
+});
 const locationsModule = createLocationsModule();
 const recordInvoiceFinalizedForStockRef: { current: RecordInvoiceFinalizedForStockPort } = {
   current: { execute: async () => {} },
@@ -310,7 +314,25 @@ const suggestStockRoutingProxy: SuggestStockRoutingPort = {
 // Identidade fiscal partilhada Financeiro/Stock (task v1.2 · F1): um documento real = uma identidade.
 const fiscalDocumentsModule = createFiscalDocumentsModule();
 // Criado antes das faturas: estas associam cada fatura lançada à recorrência (router montado mais abaixo).
-const payableRecurrencesModule = createPayableRecurrencesModule();
+const payableRecurrencesModule = createPayableRecurrencesModule({
+  // Leituras dos donos (F6b-5): faturas, banco e colaboradores, criadas antes dos respetivos módulos.
+  reads: { invoices: createRecurrenceInvoiceRead(), bank: createRecurrenceBankRead(), employees: createEmployeeDirectory() },
+  // Ocorrência com fatura: paga-se a fatura (a ocorrência acompanha). O módulo das faturas é criado logo
+  // abaixo; a chamada só acontece num pedido, quando já existe.
+  invoicePayment: {
+    payInvoice: async (organizationId, input) => {
+      await invoicesModule.markInvoicePaid.execute({
+        organizationId,
+        id: input.invoiceId,
+        paidAt: input.paidAt,
+        channel: input.channel,
+        bankAccountId: input.bankAccountId,
+        paymentMethod: input.paymentMethod,
+        paymentNotes: input.paymentNotes,
+      });
+    },
+  },
+});
 const invoicesModule = createInvoicesModule(
   financialBaseModule.createSupplier,
   recordInvoiceFinalizedForStockProxy,
@@ -320,6 +342,15 @@ const invoicesModule = createInvoicesModule(
   suggestStockRoutingProxy,
   financialBaseModule.updateSupplier,
   payableRecurrencesModule,
+  // F6: a conta a pagar de cada fatura passa pelo módulo payable-entries (as faturas já não escrevem na tabela).
+  createInvoicePayables(),
+  // Leituras dos donos (F6b-6); o banco e as contas a pagar são criados depois das faturas.
+  {
+    lookups: createInvoiceLookups(),
+    bank: createInvoiceBankAccess(),
+    payables: createPayableInvoiceSupport(),
+    recurrenceHint: payableRecurrencesModule.supplierCategoryHint,
+  },
 );
 setStockImportFiscalDocuments(fiscalDocumentsModule.fiscalDocuments);
 // Migração do histórico com simulação (POST /api/fiscal-documents/backfill, dryRun por omissão).
@@ -1800,14 +1831,14 @@ app.use("/api", recipeCostingModule.router);
 app.use("/api", stockPlanningModule.router);
 
 // Payable entries module (hexagonal)
-const payableEntriesModule = createPayableEntriesModule(invoicesModule.markInvoicePaid);
+const payableEntriesModule = createPayableEntriesModule(invoicesModule.markInvoicePaid, invoicesModule.payableInvoiceRead);
 app.use("/api", payableEntriesModule.router);
 
 // Payable recurrences module (hexagonal) — criado acima, antes das faturas
 app.use("/api", payableRecurrencesModule.router);
 
 // Bank accounts module (hexagonal) — must be before bank-statements
-const bankAccountsModule = createBankAccountsModule();
+const bankAccountsModule = createBankAccountsModule(createAccountStatementsCount());
 app.use("/api", bankAccountsModule.router);
 
 // Bank statements module (hexagonal) — receives bank account read port for auto-linking
@@ -1820,7 +1851,12 @@ const bankStatementsModule = createBankStatementsModule(bankAccountsModule.accou
 }, {
   settle: invoicesModule.settleInvoiceFromBank,
   reopen: invoicesModule.reopenInvoiceFromBank,
-}, bankAccountsModule.listBanks);
+  reconciliationStatus: invoicesModule.setInvoiceReconciliationStatus,
+}, bankAccountsModule.listBanks, {
+  invoices: invoicesModule.invoiceBankMatchRead,
+  payables: createPayableBankMatchRead(),
+  occurrences: payableRecurrencesModule.occurrenceBankMatchRead,
+});
 app.use("/api", bankStatementsModule.router);
 
 // Loans module (hexagonal) — empréstimos: plano, prestações repartidas e recorrência «Prestação».
@@ -1860,6 +1896,14 @@ const salesAnalysisModule = createSalesAnalysisModule(vendusModule.getSummary, a
 });
 
 const cashFlowModule = createCashFlowModule({
+  reads: {
+    bankMovements: bankStatementsModule.movementFinanceRead,
+    invoices: invoicesModule.invoiceFinanceRead,
+    payables: payableEntriesModule.payableFinanceRead,
+    occurrences: payableRecurrencesModule.occurrenceFinanceRead,
+    bankAccounts: bankAccountsModule.listAccountsForBalances,
+    costCenterCatalog: financialBaseModule.getCostCenterCatalog,
+  },
   describeMovement: bankStatementsModule.describeMovement,
   getStatementCoverage: bankStatementsModule.getStatementCoverage,
   getPayableSummary: payableEntriesModule.getPayableSummary,

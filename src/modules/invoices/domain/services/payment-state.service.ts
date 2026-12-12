@@ -1,3 +1,5 @@
+import { HISTORICAL_CUTOFF, isOffBankMethodText } from "../../../../kernel/money/bank-confirmation.js";
+
 /**
  * Estado de pagamento único (ADR-0047 + adenda de 2026-12-04, CONTEXT.md «Estado de pagamento»).
  * Função pura, sempre derivada — nunca guardada. É a mesma regra do protótipo do novo Financeiro
@@ -38,8 +40,8 @@ export interface PaymentFacts {
   historicalBefore?: string;
 }
 
-/** Data de corte do histórico (decisão de 2026-12-04): pagamentos à mão antes dela não esperam pelo banco. */
-export const HISTORICAL_CUTOFF = "2026-12-01";
+/** Data de corte do histórico (decisão de 2026-12-04) — vive no kernel (regra partilhada com bank-statements). */
+export { HISTORICAL_CUTOFF };
 
 export type PaymentState =
   | { kind: "to_pay"; remainingCents: number }
@@ -93,9 +95,6 @@ export function outstandingCents(state: PaymentState): number {
   return state.kind === "to_pay" || state.kind === "overdue" || state.kind === "partially_paid" ? state.remainingCents : 0;
 }
 
-/** Meios guardados no texto livre `payment_method` que não passam pelo banco (numerário). */
-const OFF_BANK_METHODS = new Set(["cash", "numerario", "dinheiro"]);
-
 /**
  * Dados antigos → pagamento manual: a fatura «paga» à mão (status `paid`) passa a ser um pagamento
  * registado; o meio sai do texto livre (numerário = fora do banco, tudo o resto = conta da empresa,
@@ -104,8 +103,7 @@ const OFF_BANK_METHODS = new Set(["cash", "numerario", "dinheiro"]);
 export function legacyManualPayment(settled: boolean, paidOn: string | null, paymentMethod: string | null, fallbackDate: string): ManualPayment | null {
   // fallbackDate: sem data de pagamento guardada, usa-se a da fatura (nunca «hoje», que fugiria ao corte).
   if (!settled) return null;
-  const norm = (paymentMethod ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase();
-  return { method: OFF_BANK_METHODS.has(norm) ? "off_bank" : "company_account", date: paidOn ?? fallbackDate };
+  return { method: isOffBankMethodText(paymentMethod) ? "off_bank" : "company_account", date: paidOn ?? fallbackDate };
 }
 
 /** O que uma fatura guarda sobre pagamentos à mão (estrutural: serve à entidade `Invoice`). */

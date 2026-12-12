@@ -4,16 +4,31 @@ import { SetOccurrenceForecastsUseCase } from "./application/use-cases/set-occur
 import type { GetRecurrenceForBankRulePort, ListPayeeRecurrencesForBankPort, ReopenOccurrenceFromBankPort, SettleOccurrenceFromBankPort, SettleRecurrenceFromBankPort } from "./domain/ports/in/bank-payment.ports.js";
 import { GetRecurrenceForBankRuleUseCase, ListPayeeRecurrencesForBankUseCase, ReopenOccurrenceFromBankUseCase, SettleOccurrenceFromBankUseCase, SettleRecurrenceFromBankUseCase } from "./application/use-cases/occurrence-bank-payment.use-cases.js";
 import type { Router } from "express";
+import type { OccurrenceInvoicePaymentPort } from "./domain/ports/out/invoice-payment.port.js";
 import { createScopedQuery } from "../../infra/scoped-db/scoped-query.js";
+import type { OccurrenceFinanceReadPort } from "./domain/ports/in/finance-read.port.js";
+import type { OccurrenceBankMatchReadPort } from "./domain/ports/in/bank-match-read.port.js";
+import type { SupplierCategoryHintPort } from "./domain/ports/in/supplier-category-hint.port.js";
+import { SupplierCategoryHintUseCase } from "./application/use-cases/supplier-category-hint.use-case.js";
+import { SupabaseSupplierCategoryHintAdapter } from "./adapters/out/supabase-supplier-category-hint.adapter.js";
+import { OccurrenceBankMatchReadUseCase } from "./application/use-cases/occurrence-bank-match-read.use-case.js";
+import { SupabaseOccurrenceBankMatchReadAdapter } from "./adapters/out/supabase-occurrence-bank-match-read.adapter.js";
+import { OccurrenceFinanceReadUseCase } from "./application/use-cases/occurrence-finance-read.use-case.js";
+import { SupabaseOccurrenceFinanceReadAdapter } from "./adapters/out/supabase-occurrence-finance-read.adapter.js";
 
 // Adapters out
 import { SupabaseRecurrenceRepository } from "./adapters/out/supabase-recurrence.repository.js";
 import { SupabaseOccurrenceRepository } from "./adapters/out/supabase-occurrence.repository.js";
-import { SupabaseInvoiceReadAdapter } from "./adapters/out/supabase-invoice-read.adapter.js";
 import { SupabaseRecurrenceDocumentStorageAdapter } from "./adapters/out/supabase-document-storage.adapter.js";
-import { SupabaseBankMovementLinkReadAdapter } from "./adapters/out/supabase-bank-movement-link-read.adapter.js";
-import { SupabaseInvoiceAllocatedAmountReadAdapter } from "./adapters/out/supabase-invoice-allocated-amount-read.adapter.js";
-import { SupabaseEmployeeDirectoryReadAdapter } from "./adapters/out/supabase-employee-directory-read.adapter.js";
+import {
+  BankStatementsInvoiceAllocatedAmountAdapter,
+  BankStatementsMovementLinkReadAdapter,
+  invoicesReadAdapter,
+  peopleEmployeeDirectoryAdapter,
+} from "./adapters/out/owner-reads.adapters.js";
+import type { RecurrenceInvoiceReadPort } from "../invoices/domain/ports/in/recurrence-read.port.js";
+import type { RecurrenceBankReadPort } from "../bank-statements/domain/ports/in/recurrence-read.port.js";
+import type { EmployeeDirectoryPort } from "../people/domain/ports/in/employee-directory.port.js";
 
 // Use cases — recorrências
 import { CreateRecurrenceUseCase } from "./application/use-cases/create-recurrence.use-case.js";
@@ -50,7 +65,8 @@ import { AutoLinkInvoiceUseCase } from "./application/use-cases/auto-link-invoic
 import { GetInvoiceRecurrenceStatusUseCase } from "./application/use-cases/get-invoice-recurrence-status.use-case.js";
 import { UnlinkInvoiceFromOccurrenceUseCase } from "./application/use-cases/unlink-invoice-from-occurrence.use-case.js";
 import { ReleaseInvoiceLinksUseCase } from "./application/use-cases/release-invoice-links.use-case.js";
-import type { AutoLinkInvoicePort, ReleaseInvoiceLinksPort } from "./domain/ports/in/invoice-link.ports.js";
+import type { AutoLinkInvoicePort, ReleaseInvoiceLinksPort, SyncOccurrencePaymentFromInvoicePort } from "./domain/ports/in/invoice-link.ports.js";
+import { SyncOccurrencePaymentFromInvoiceUseCase } from "./application/use-cases/sync-occurrence-payment-from-invoice.use-case.js";
 
 // Adapter in
 import { createRecurrenceRouter } from "./adapters/in/recurrence.controller.js";
@@ -61,6 +77,14 @@ export interface PayableRecurrencesModule {
   autoLinkInvoice: AutoLinkInvoicePort;
   /** Para o módulo invoices: fatura apagada → desfaz associações não pagas. */
   releaseInvoiceLinks: ReleaseInvoiceLinksPort;
+  /** Para o módulo invoices: fatura paga/reaberta → a ocorrência ligada acompanha (F6). */
+  syncOccurrencePayment: SyncOccurrencePaymentFromInvoicePort;
+  /** Para o módulo cash-flow: fatura, categoria do contrato, mês e nome das ocorrências conciliadas (F6b-3). */
+  occurrenceFinanceRead: OccurrenceFinanceReadPort;
+  /** Para o módulo bank-statements: ocorrências sem fatura para associar a um movimento (F6b-4). */
+  occurrenceBankMatchRead: OccurrenceBankMatchReadPort;
+  /** Para o módulo invoices: categoria sugerida pelas recorrências ativas do fornecedor (F6b-6). */
+  supplierCategoryHint: SupplierCategoryHintPort;
   /** Para o módulo bank-statements: movimento ligado a uma ocorrência → paga; desconciliado → reabre. */
   settleOccurrenceFromBank: SettleOccurrenceFromBankPort;
   reopenOccurrenceFromBank: ReopenOccurrenceFromBankPort;
@@ -84,18 +108,29 @@ export interface PayableRecurrencesModule {
  * por chamada. Todos os use cases e o domínio operam apenas contra
  * interfaces (ports).
  */
-export function createPayableRecurrencesModule(): PayableRecurrencesModule {
+export interface PayableRecurrencesModuleDeps {
+  /**
+   * Leituras dos donos (F6b-5): faturas, banco e colaboradores. Fábricas à parte nesses módulos
+   * (`createRecurrenceInvoiceRead`, `createRecurrenceBankRead`, `createEmployeeDirectory`), porque este
+   * módulo é criado antes deles no `server.ts`.
+   */
+  reads: { invoices: RecurrenceInvoiceReadPort; bank: RecurrenceBankReadPort; employees: EmployeeDirectoryPort };
+  /** Ocorrência com fatura → paga a fatura pelo módulo invoices (ligado em server.ts; criado depois deste). */
+  invoicePayment?: OccurrenceInvoicePaymentPort;
+}
+
+export function createPayableRecurrencesModule(deps: PayableRecurrencesModuleDeps): PayableRecurrencesModule {
   // Adapters de saída
   const recurrenceRepo = new SupabaseRecurrenceRepository(createScopedQuery);
   const occurrenceRepo = new SupabaseOccurrenceRepository(createScopedQuery);
-  const invoiceRead = new SupabaseInvoiceReadAdapter(createScopedQuery);
+  const invoiceRead = invoicesReadAdapter(deps.reads.invoices);
   const documentStorage = new SupabaseRecurrenceDocumentStorageAdapter();
-  const bankMovementLinkRead = new SupabaseBankMovementLinkReadAdapter(createScopedQuery);
-  const invoiceAllocatedAmountRead = new SupabaseInvoiceAllocatedAmountReadAdapter(createScopedQuery);
-  const employeeDirectory = new SupabaseEmployeeDirectoryReadAdapter(createScopedQuery);
+  const bankMovementLinkRead = new BankStatementsMovementLinkReadAdapter(deps.reads.bank);
+  const invoiceAllocatedAmountRead = new BankStatementsInvoiceAllocatedAmountAdapter(deps.reads.bank);
+  const employeeDirectory = peopleEmployeeDirectoryAdapter(deps.reads.employees);
 
   // Fatura ↔ recorrência
-  const linkInvoiceToOccurrence = new LinkInvoiceToOccurrenceUseCase(occurrenceRepo, invoiceRead);
+  const linkInvoiceToOccurrence = new LinkInvoiceToOccurrenceUseCase(occurrenceRepo, invoiceRead, deps.invoicePayment);
   const linkInvoiceToRecurrence = new LinkInvoiceToRecurrenceUseCase(recurrenceRepo, occurrenceRepo, linkInvoiceToOccurrence);
   const autoLinkInvoice = new AutoLinkInvoiceUseCase(recurrenceRepo, occurrenceRepo, invoiceRead, linkInvoiceToRecurrence);
   const releaseInvoiceLinks = new ReleaseInvoiceLinksUseCase(occurrenceRepo, invoiceRead);
@@ -116,7 +151,7 @@ export function createPayableRecurrencesModule(): PayableRecurrencesModule {
     listOccurrences: new ListOccurrencesUseCase(occurrenceRepo, bankMovementLinkRead, invoiceAllocatedAmountRead, invoiceRead),
     getOccurrence: new GetOccurrenceUseCase(occurrenceRepo, bankMovementLinkRead, invoiceAllocatedAmountRead, invoiceRead),
     linkInvoiceToOccurrence,
-    markOccurrenceAsPaid: new MarkOccurrenceAsPaidUseCase(occurrenceRepo),
+    markOccurrenceAsPaid: new MarkOccurrenceAsPaidUseCase(occurrenceRepo, invoiceRead, deps.invoicePayment),
     cancelOccurrence: new CancelOccurrenceUseCase(occurrenceRepo),
     getLinkedInvoiceIds: new GetLinkedInvoiceIdsUseCase(occurrenceRepo, invoiceRead),
     // Batch
@@ -150,6 +185,10 @@ export function createPayableRecurrencesModule(): PayableRecurrencesModule {
     router,
     autoLinkInvoice,
     releaseInvoiceLinks,
+    syncOccurrencePayment: new SyncOccurrencePaymentFromInvoiceUseCase(occurrenceRepo),
+    occurrenceFinanceRead: new OccurrenceFinanceReadUseCase(new SupabaseOccurrenceFinanceReadAdapter(createScopedQuery)),
+    occurrenceBankMatchRead: new OccurrenceBankMatchReadUseCase(new SupabaseOccurrenceBankMatchReadAdapter(createScopedQuery)),
+    supplierCategoryHint: new SupplierCategoryHintUseCase(new SupabaseSupplierCategoryHintAdapter(createScopedQuery)),
     settleOccurrenceFromBank: new SettleOccurrenceFromBankUseCase(occurrenceRepo, bankMovementLinkRead, recurrenceRepo),
     reopenOccurrenceFromBank: new ReopenOccurrenceFromBankUseCase(occurrenceRepo, bankMovementLinkRead),
     settleRecurrenceFromBank: new SettleRecurrenceFromBankUseCase(recurrenceRepo, occurrenceRepo, bankMovementLinkRead),

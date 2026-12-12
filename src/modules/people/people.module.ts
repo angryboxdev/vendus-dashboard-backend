@@ -8,6 +8,17 @@ import { EmploymentUseCases } from "./application/use-cases/employment.use-cases
 import { PeopleUseCases } from "./application/use-cases/people.use-cases.js";
 import type { Viewer } from "./domain/ports/in/people.ports.js";
 import type { PeopleAccountPort, PeopleAuditPort, PeopleClockPort } from "./domain/ports/out/people.ports.js";
+import type { EmployeeDirectoryPort } from "./domain/ports/in/employee-directory.port.js";
+import { EmployeeDirectoryUseCase } from "./application/use-cases/employee-directory.use-case.js";
+import { SupabaseEmployeeDirectoryAdapter } from "./adapters/out/supabase-employee-directory.adapter.js";
+
+/**
+ * Diretório mínimo de colaboradores (id, nome, estado) para outros módulos (F6b-5; primeiro: payable-recurrences).
+ * À parte do módulo porque é preciso antes dele no `server.ts`.
+ */
+export function createEmployeeDirectory(): EmployeeDirectoryPort {
+  return new EmployeeDirectoryUseCase(new SupabaseEmployeeDirectoryAdapter(createScopedQuery));
+}
 
 /**
  * Composition root do Novo RH → Pessoas (Fase 2). Privacidade, âmbitos,

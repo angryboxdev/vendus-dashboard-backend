@@ -63,4 +63,19 @@ describe("SuggestInvoicePaymentsUseCase", () => {
     expect(await uc.execute({ organizationId: ORG, invoiceIds: [], today: TODAY })).toEqual({});
     expect(spy).not.toHaveBeenCalled();
   });
+
+  it("inclui as «Paga · a confirmar no banco» (D3) e procura junto da data do pagamento; nunca as fora do banco nem o histórico", async () => {
+    const { invoiceRead, movements, uc } = setup();
+    invoiceRead.setcandidates(ORG, [
+      invoice("pend", { status: "paid", invoiceDate: "2026-12-01", dueDate: "2027-01-31", paidAt: "2026-12-02", paymentChannel: "company_account" }),
+      invoice("cash", { status: "paid", invoiceDate: "2026-12-01", dueDate: "2027-01-31", paidAt: "2026-12-02", paymentChannel: "off_bank" }),
+      invoice("hist", { status: "paid", invoiceDate: "2026-11-01", dueDate: "2026-11-30", paidAt: "2026-11-20", paymentChannel: "company_account" }),
+    ]);
+    const m = movement("h1", "2026-12-03", 12_000, "TRF 445566");
+    await movements.saveBulk(ORG, [m]);
+
+    const r = await uc.execute({ organizationId: ORG, invoiceIds: ["pend", "cash", "hist"], today: TODAY });
+    expect(Object.keys(r)).toEqual(["pend"]);
+    expect(r["pend"]).toEqual([expect.objectContaining({ movementId: m.id, tier: 2 })]);
+  });
 });

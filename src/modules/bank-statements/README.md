@@ -82,7 +82,7 @@ Gestor Financeiro
 - **IVA** — registado como taxa percentual + indicador de inclusão no valor (incluído/excluído/isento); os relatórios financeiros usam esta informação para calcular o valor líquido da despesa.
 - **Saldo em aberto** — o que falta pagar de uma fatura ou conta a pagar, depois de descontar o que outros movimentos bancários já lhe alocaram. Se uma fatura de 1.000 € tiver um pagamento parcial de 600 € registado noutro movimento, o saldo em aberto é 400 €. O sistema apresenta sempre este valor atualizado ao gestor, para que saiba exatamente quanto pode ainda imputar a essa fatura.
 - **Conciliação faseada** — pagamento de uma única fatura distribuído por vários movimentos bancários em momentos diferentes (ex: adiantamento de 30% em Julho e restante em Agosto). Cada movimento é conciliado separadamente, indicando quanto paga desta fatura; o sistema soma todas as alocações para calcular o saldo em aberto e o estado da fatura.
-- **Estado de conciliação da fatura** — classificação automática do grau de cobertura bancária de uma fatura: sem estado (nenhum movimento alocado), "Parcialmente conciliada" (parte do valor está coberta por movimentos bancários) ou "Conciliada" (total coberto, dentro de tolerância de 1€). O estado é recalculado pelo sistema sempre que um movimento é conciliado ou a conciliação é anulada — o gestor nunca precisa de o actualizar manualmente.
+- **Estado de conciliação da fatura** — classificação automática do grau de cobertura bancária de uma fatura: sem estado (nenhum movimento alocado), "Parcialmente conciliada" (parte do valor está coberta por movimentos bancários) ou "Conciliada" (total coberto, dentro de tolerância de 1 cêntimo, em valor absoluto — as notas de crédito têm total negativo; `domain/services/invoice-coverage.service.ts`). Sem nenhum movimento: `none` se a fatura está por pagar, `pending_reconciliation` (a confirmar no banco) se foi paga à mão — o pagamento feito pelo banco é desfeito antes de se decidir. O estado é recalculado pelo sistema sempre que um movimento é conciliado ou a conciliação é anulada — o gestor nunca precisa de o actualizar manualmente.
 - **Anular conciliação / Anular justificação** — acção que desfaz a conciliação ou a justificação de um movimento: remove todas as ligações (se existirem) e repõe o movimento como pendente ("Saída não justificada"). Para movimentos conciliados com faturas, recalcula o estado de conciliação de cada fatura afectada. Permite corrigir erros de classificação sem perda de dados.
 - **Calendário mensal** — a visão principal de uma conta bancária: um cartão por mês do ano (sempre os 12), com o estado do extrato, o fluxo de caixa e a conciliação. O gestor navega pelo calendário para perceber rapidamente que meses estão completos e quais precisam de atenção.
 - **Mês com extrato** — há um extrato importado cujo período toca o mês, ou movimentos importados nele. Sem extrato o mês é «Sem extrato»: sem percentagem nem valores.
@@ -219,7 +219,7 @@ DB2). O adapter usa o wrapper partilhado `objectStorage`
 `SupabaseClient` próprio — exigido pela regra de import do D10 (só a pasta
 do helper pode importar o cliente Supabase).
 
-**Embeds não filtrados (D16)**: `SupabaseOccurrenceMatchReadAdapter` faz um
+**Embeds não filtrados (D16)**: `SupabaseOccurrenceBankMatchReadAdapter` (desde a F6b-4 no módulo payable-recurrences) faz um
 join embutido a `recurring_contracts` que não leva o predicado de
 organização — só a tabela de topo (`recurring_occurrences`) é filtrada pelo
 helper. Isto é um gap pré-existente e aceite (D16: "B2 fecha os hazards que
@@ -242,6 +242,11 @@ secção "Cross-módulo", para o outro lado desta ligação.
 
 ### Entrada (use cases)
 
+- `InvoicePaymentLinksUseCase` (`InvoicePaymentLinksPort`, `createInvoicePaymentLinks()` para a financial-base) — pagamentos reais das faturas (ligações + data do movimento) para o extrato do fornecedor (F6b-8).
+- `AccountStatementsCountUseCase` (`AccountStatementsCountPort`, `createAccountStatementsCount()` para o bank-accounts) — extratos importados de uma conta, para não apagar contas com extratos (F6b-8).
+- `InvoiceBankAccessUseCase` (`InvoiceBankAccessPort`, `createInvoiceBankAccess()` para o módulo invoices e o job de conferência) — movimentos ligados a uma fatura, limpeza das ligações quando a fatura é apagada (apaga e recalcula o estado dos movimentos) ou renumerada, e soma com sinal do valor ligado a cada fatura/conta a pagar (F6b-6).
+- `RecurrenceBankReadUseCase` (`RecurrenceBankReadPort`, `createRecurrenceBankRead()` para o payable-recurrences) — movimentos associados a cada ocorrência (ligações `recurrence_occurrence`) e soma com sinal do valor ligado às faturas (F6b-5).
+- `MovementFinanceReadUseCase` (`BankMovementFinanceReadPort`, `domain/ports/in/finance-read.port.ts`; devolvido como `movementFinanceRead` para o cash-flow) — débitos com ligações, créditos, valor já ligado a cada fatura e movimentos do último dia de uma conta (saldo). F6b-3.
 Todos os ports abaixo recebem `organizationId: OrganizationId` — nos que já
 tomavam um objecto, é mais um campo; nos que tomavam um primitivo isolado
 ou nada, o `execute()` passou a tomar um objecto nomeado.
@@ -255,7 +260,8 @@ ou nada, o `execute()` passou a tomar um objecto nomeado.
 - `ApplyAutoRulesPort` — aplica todas as regras ativas aos movimentos não resolvidos de um import. `ApplyAutoRulesCommand = { organizationId, statementImportId }` (antes `execute(statementImportId)`).
 - `SuggestMatchesPort` — gera sugestões de correspondência por valor + data + nome do fornecedor. `SuggestMatchesQuery = { organizationId, statementImportId }` (antes `execute(statementImportId)`).
 - `FindMovementCandidatesPort` — devolve candidatos pontuados (fatura + conta a pagar) para um movimento específico; usado pelo drawer de classificação. Cada candidato inclui `openBalanceCents` (saldo em aberto da entidade). **Filtro por saldo:** entidades com `openBalanceCents = 0` (totalmente alocadas a outros movimentos) são excluídas; entidades com alocação parcial são incluídas com o saldo residual. Payable entries associadas a uma fatura que já aparece na lista de candidatos são omitidas (evita dupla contagem). `FindMovementCandidatesQuery = { organizationId, movementId }` (antes `execute(movementId)`).
-- `SuggestInvoicePaymentsPort` — «Possíveis pagamentos no banco» a partir da fatura (só leitura). Recebe ids de faturas e devolve, por fatura, até 3 débitos sem documento que podem ser o pagamento. Só considera faturas com **mais de 30 dias de atraso** e saldo em aberto. `SuggestInvoicePaymentsQuery = { organizationId, invoiceIds, today }`.
+- `SuggestInvoicePaymentsPort` — «Possíveis pagamentos no banco» a partir da fatura (só leitura). Recebe ids de faturas e devolve, por fatura, até 3 débitos sem documento que podem ser o pagamento. Só considera faturas com **mais de 30 dias de atraso** e saldo em aberto e, desde a F4 do Financeiro interligado, as **«Paga · a confirmar no banco»** (regra `awaitsBankConfirmation` do kernel; a data do pagamento entra como data candidata). `SuggestInvoicePaymentsQuery = { organizationId, invoiceIds, today }`.
+- `ListPendingBankConfirmationsPort` — F4 (D3/D4): faturas pagas à mão pela conta da empresa que o extrato ainda não confirmou, cada uma com `state` (`movement_found` | `no_movement_in_statement` | `waiting_statement`) e as sugestões (as mesmas de `SuggestInvoicePaymentsPort`). Só leitura; confirmar = conciliar.
 - `CreateReconciliationRulePort` — cria regra automática. `CreateReconciliationRuleCommand` inclui `organizationId`.
 - `ListReconciliationRulesPort` — lista regras. `ListReconciliationRulesQuery = { organizationId, activeOnly? }` (antes `execute(activeOnly?)`).
 - `DeleteReconciliationRulePort` — remove regra. `DeleteReconciliationRuleCommand = { organizationId, id }` (antes `execute(id)`).
@@ -295,7 +301,7 @@ o último (ver secção "Isolamento por organização" acima).
 - `DocumentStoragePort` — `store(buffer, filename, mimeType, organizationId)` → URL pública. `bank-statement-documents` não optou por prefixação (ADR-0015 DB4), pelo que `organizationId` passa pelo wrapper sem alterar o caminho.
 - `BankMovementEntityLinkRepositoryPort` — `saveAll`, `findByMovementIds` (bulk por movimento — usado para carregar links do próprio movimento em re-conciliação), `findByEntityIds(entityType, entityIds)` (bulk por entidade — usado para calcular alocações existentes e saldo em aberto), `findAllByEntityType(entityType)` (sem filtro de ID — usado em `FindMovementCandidatesUseCase` para encontrar faturas parcialmente conciliadas por saldo em aberto), `deleteByMovementId` (para re-conciliação e anulação).
 - `MovementMatchHintPort` — `findSupplierByDescription(normalizedDesc)` para sugestões; `save(normalizedDesc, supplierId)` para aprendizagem.
-- `InvoiceMatchReadPort` *(cross-module)* — `findCandidates(opts)` por amount + date range (exclui faturas com `reconciliation_status = 'reconciled'`, só `document_type = 'invoice'`); `findByIds` para lookup bulk na reconciliação e cálculo de saldos em aberto. `findBySupplier(opts)` — candidatos de "Liquidação agrupada": TODOS os documentos não conciliados (`invoice` **e** `credit_note`) de um fornecedor, numa moeda, datados até à data do movimento (ver secção "Liquidação agrupada" abaixo). `InvoiceMatchCandidate` ganhou os campos `currency` e `documentType`.
+- `InvoiceMatchReadPort` *(cross-module)* — `findCandidates(opts)` por amount + date range (exclui faturas com `reconciliation_status = 'reconciled'`, só `document_type = 'invoice'`); `findByIds` para lookup bulk na reconciliação e cálculo de saldos em aberto. `findBySupplier(opts)` — candidatos de "Liquidação agrupada": TODOS os documentos não conciliados (`invoice` **e** `credit_note`) de um fornecedor, numa moeda, datados até à data do movimento (ver secção "Liquidação agrupada" abaixo). `InvoiceMatchCandidate` ganhou os campos `currency` e `documentType` e, na F4, `paymentChannel`/`paymentMethod`/`paymentBankAccountId` (preenchidos por `findByIds`/`findCandidates`/`findAwaitingBankConfirmation`). `findAwaitingBankConfirmation(paidFrom)` — faturas `paid`, não conciliadas, pagas a partir da data de corte (o use case aplica a regra completa).
 - `PayableEntryMatchReadPort` *(cross-module)* — `findCandidates(opts)` por amount + date range; `findByIds` para lookup bulk na reconciliação.
 - `InvoiceReconciliationWritePort` *(cross-module)* — `markReconciled(invoiceId, movementDate)`, `markPartiallyReconciled(invoiceId)`, `markUnreconciled(invoiceId)`; actualiza o campo `reconciliation_status` (e `status`/`paid_at` em `markReconciled`) directamente na tabela `invoices`. Invocado pelo `ReconcileMovementUseCase` e `UnreconcileMovementUseCase` após cada alteração de links.
 - `OccurrenceMatchReadPort` *(cross-module)* — `search(opts)`: lê `recurring_occurrences` com join a `recurring_contracts` directamente (embed não filtrado por organização — D16); não importa código de `payable-recurrences`. `findByIds` para lookup bulk. Devolve `OccurrenceMatchCandidate[]` com campos de nome, fornecedor, período, montante e estado.
@@ -311,6 +317,10 @@ o último (ver secção "Isolamento por organização" acima).
 
 ### Saída
 
+- **`SupabaseInvoicePaymentLinksAdapter`** / **`SupabaseAccountStatementsCountAdapter`** → `bank_movement_entity_links` + `bank_movements` e `bank_statement_imports` (só leitura) para a financial-base e o bank-accounts (SQL vindo de lá, F6b-8).
+- **`SupabaseInvoiceBankAccessAdapter`** → `bank_movement_entity_links` + `bank_movements` (leitura; e escrita só na limpeza ao apagar/renumerar uma fatura) para as Faturas (SQL vindo do invoices, F6b-6).
+- **`SupabaseRecurrenceBankReadAdapter`** → `bank_movement_entity_links` + `bank_movements` (só leitura) para as Recorrências (SQL vindo do payable-recurrences, F6b-5).
+- **`SupabaseMovementFinanceReadAdapter`** → `bank_movements` + `bank_movement_entity_links` (só leitura) para o Fluxo de caixa / DRE (SQL vindo do cash-flow, F6b-3).
 Todos os adapters de tabela recebem o `ScopedQueryFactory`
 (`createScopedQuery`) no construtor, não um `SupabaseClient`, e chamam
 `this.scopedQuery(organizationId).table(...)` por operação (D2) — 9 dos 13
@@ -325,10 +335,8 @@ dois parsers (`CsvStatementParser`/`XlsxStatementParser`, sem I/O nenhum).
 - `SupabaseBankReconciliationRuleRepository` → tabela `bank_reconciliation_rules`, via `ScopedQueryFactory`.
 - `SupabaseMovementMatchHintAdapter` → tabela `bank_movement_match_hints`, via `ScopedQueryFactory`.
 - `SupabaseBankDocumentStorageAdapter` → Supabase Storage, bucket `bank-statement-documents`, via `objectStorage` (`src/infra/scoped-db/object-storage.ts`) — não guarda `SupabaseClient`. Recebe `organizationId` e repassa-o ao wrapper (ADR-0015), que o deixa por usar para este bucket (DB4).
-- `SupabaseInvoiceMatchReadAdapter` → cross-module; acede à tabela `invoices` directamente, via `ScopedQueryFactory`. `findCandidates` exclui explicitamente `reconciliation_status = 'reconciled'` para que faturas totalmente conciliadas nunca apareçam como candidatas.
-- `SupabasePayableEntryMatchReadAdapter` → cross-module; acede à tabela `payable_entries` directamente, via `ScopedQueryFactory`.
-- `SupabaseInvoiceReconciliationWriteAdapter` → cross-module; acede à tabela `invoices` directamente para actualizar `reconciliation_status` (e `status`/`paid_at` quando aplicável), via `ScopedQueryFactory`, sem importar nenhum código do módulo `invoices`.
-- `SupabaseOccurrenceMatchReadAdapter` → cross-module; acede à tabela `recurring_occurrences` com join à tabela `recurring_contracts` (não a `payable_recurrences`; embed não filtrado por organização — D16), via `ScopedQueryFactory`. Implementa `OccurrenceMatchReadPort`.
+- **Leituras pelos donos (F6b-4, 2026-12-12)** — `owner-match-read.adapters.ts`: `InvoiceMatchReadPort`, `PayableEntryMatchReadPort` e `OccurrenceMatchReadPort` são servidas pelas portas de entrada `InvoiceBankMatchReadPort` (invoices), `PayableBankMatchReadPort` (payable-entries, `createPayableBankMatchRead()`) e `OccurrenceBankMatchReadPort` (payable-recurrences), passadas em `matchReads` a `createBankStatementsModule`. O SQL foi movido sem alterações (ex.: `findCandidates` das faturas continua a excluir `reconciliation_status = 'reconciled'`); comparação a seco antes/depois igual byte a byte (5 organizações). Este módulo já só lê as suas próprias tabelas.
+- `InvoicesReconciliationWriteAdapter` → cross-module; delega na porta `SetInvoiceReconciliationStatusPort` do módulo invoices (`invoicePayment.reconciliationStatus`, ligada em `src/server.ts`). Só o `reconciliation_status`. Desde a F6b-1 (2026-12-12) este módulo já não escreve na tabela `invoices`.
 - `SupabaseGroupedSettlementWriteAdapter` → cross-module; chama o RPC `fn_reconcile_movement_grouped` via `ScopedQuery.confirmGroupedSettlement`, sem acesso directo a tabelas. Traduz `stale_document:<id>` → `StaleDocumentBalanceError` (409) e `movement_not_found` → `MovementNotFoundError` (404).
 - `BankAccountsCoverageAccountsAdapter` → cross-module; delega no `ListBanksPort` do bank-accounts (porta de entrada, ligada em `src/server.ts`).
 - `SupabaseMovementDaysReadAdapter` → tabela `bank_movements` (só `bank_account_id` e `booking_date`), paginado, via `ScopedQueryFactory`.
@@ -357,7 +365,8 @@ PATCH  /api/bank-statements/movements/:movId/classify     classificação manual
 POST   /api/bank-statements/movements/:movId/document     upload de comprovativo → { documentUrl }
 GET    /api/bank-statements/movements/:movId/candidates   candidatos pontuados para um movimento
 GET    /api/bank-statements/invoices/open-balances?ids=   saldo em aberto em batch (Record<invoiceId, cents>)
-GET    /api/bank-statements/invoices/payment-suggestions?ids=[&today=]   possíveis pagamentos no banco (faturas > 30 dias em atraso)
+GET    /api/bank-statements/invoices/payment-suggestions?ids=[&today=]   possíveis pagamentos no banco (faturas > 30 dias em atraso ou a confirmar no banco)
+GET    /api/bank-statements/invoices/pending-bank-confirmations[?today=]  faturas «a confirmar no banco» e o estado do extrato (F4)
 GET    /api/bank-statements/invoices/:invoiceId/movements movimentos conciliados a uma fatura
 GET    /api/bank-statements/rules                         listar «movimentos recorrentes» (?activeOnly=true), com usage (n.º de movimentos, última data)
 POST   /api/bank-statements/rules                         criar regra (bankAccountId, amountCents?, supplierId?, vatRate?, applyToExisting?) → appliedCount
@@ -503,11 +512,11 @@ Decisões do utilizador:
 
 ### Conciliar uma fatura por inteiro paga-a só pelo módulo invoices (ADR-0047, 2026-12-01)
 
-`SupabaseInvoiceReconciliationWriteAdapter.markReconciled` escreve só `reconciliation_status`; o
+`InvoicesReconciliationWriteAdapter.markReconciled` (antes `SupabaseInvoiceReconciliationWriteAdapter`) escreve só `reconciliation_status`, pela porta do módulo invoices; o
 estado «paga» vem sempre de `InvoicePaymentCascadeWrite` → `SettleInvoiceFromBank` (antes o adapter
 também gravava `status`/`paid_at` diretamente). Por isso as portas `invoicePayment` são **obrigatórias**
 em `createBankStatementsModule`. Notas de crédito passam também pelo módulo invoices (que não paga
-contas ligadas). A função SQL da liquidação agrupada continua a gravar o pagamento na mesma transação.
+contas ligadas). Desde a F6b-2 (migração `20261231210000`) também a função SQL da liquidação agrupada deixou de gravar o pagamento e o estado de conciliação nas faturas — ver «Liquidação agrupada sem escrever nas faturas».
 
 ### Cobertura dos extratos pelo período do extrato, com os dias de movimentos como recurso (2026-12-07)
 
@@ -691,3 +700,40 @@ npx jest --testPathPattern="bank-statements|list-invoices"
 - Créditos (entradas) ficam automaticamente como `conciliado_sem_fatura` ao importar. No drawer de classificação, ao clicar num crédito já conciliado, é exibido um cartão informativo a explicar que foi auto-resolvido — o gestor pode sempre usar "Alterar classificação" para reclassificar manualmente se necessário.
 - **Liquidação agrupada — rollback transacional real não é testável sem BD viva**: `fn_reconcile_movement_grouped` conta com o Postgres reverter automaticamente todas as escritas de uma função ao dar `raise exception` (garantia da própria linguagem `plpgsql`/transação), incluindo uma falha a meio do loop de inserts (ex: 6º de 7 documentos). Os testes unitários deste ticket cobrem a rejeição-antes-de-escrever (validação falha → nada é escrito, via `FakeGroupedSettlementWrite`) mas não conseguem simular uma falha a meio da escrita em si sem uma BD real — essa parte fica coberta pela garantia da própria transação Postgres, não por um teste automatizado deste repositório. Nenhuma migração foi corrida contra uma BD viva como parte deste ticket (pedido explícito).
 - **Liquidação agrupada — `payable_entries` fora do filtro de moeda**: essa tabela não tem coluna `currency` (implicitamente EUR); o filtro de moeda introduzido este ticket só se aplica a `invoices` por não haver dado do outro lado para comparar.
+
+### Liquidação agrupada sem escrever nas faturas — F6b-2 (2026-12-12)
+
+- Migração `20261231210000_grouped_settlement_no_invoice_writes` (rollback em `docs/migrations/rollback/`, repõe a função de `20260930130000`): `fn_reconcile_movement_grouped` continua atómica para as ligações e o estado do movimento, e continua a bloquear e validar as faturas (`for update`, saldo em aberto, fornecedor, moeda), mas já não grava `reconciliation_status`, `status` nem `paid_at` em `invoices`.
+- `GroupedSettlementPaymentCascadeWrite` calcula a cobertura de cada documento afetado (novos ∪ anteriores) pelas ligações reais (`invoiceCoverage`, a mesma regra de conciliar/anular) e grava pelo módulo invoices: coberta → `markReconciled` + `settle`; em parte → `markPartiallyReconciled` + `reopen`; sem movimento → `reopen` + `markUnreconciled`. `reconciliationWrite` passou a obrigatório.
+- **Notas de crédito** seguem o mesmo caminho da conciliação simples (antes a função SQL pagava-as sem a marca do banco).
+- Compatível com a função antiga (não usa o que ela deixava na fatura), por isso o código pode ser publicado antes ou com a migração. O estado das faturas deixa de estar na mesma transação que as ligações; se a gravação falhar a meio, `npm run bank:repair-reconciliation` repõe-no pelas ligações.
+- Simulação a seco (2026-12-12, só leitura): 2 liquidações agrupadas, 4 documentos, todos com o estado de acordo com as ligações. A migração não altera dados.
+
+### Um só modelo de ligação — F3a (2026-12-11, ADR-0051)
+
+- Migração `20261231200000_bank_links_recurrence_occurrence` (rollback em `docs/migrations/rollback/`): `entity_type` aceita `recurrence_occurrence`; reconstrói as ligações a partir de `matched_entity_*` (só `justificado`; 20 movimentos na simulação a seco de 2026-12-11).
+- **Escrita nos dois modelos:** `BankMovement.associatedOccurrenceId` (associação real, não sugestão) e o repositório de movimentos sincroniza a ligação de ocorrência sempre que grava (`syncOccurrenceLinks`; importação e `update`). As ligações de fatura e conta a pagar não são tocadas.
+- **Leituras ainda pelo campo** (transição): DTOs do extrato/mês, fluxo de caixa/DRE, «A pagar» (`allocatedByEntity`) e a limpeza ao apagar fatura ignoram `recurrence_occurrence`. Passam para a tabela na F3b.
+- **Correção:** voltar a conciliar com faturas um movimento que pagava uma ocorrência (simples ou liquidação agrupada) reabre a ocorrência e tira a ligação — antes ficava paga sem movimento.
+- **Atenção:** este código grava `recurrence_occurrence` na tabela; correr o backend local (BD de produção) com ele antes de a migração estar aplicada faz falhar a gravação de movimentos associados a ocorrências.
+
+### F3b — leituras pela tabela (2026-12-11)
+
+- **Recorrências** (`SupabaseBankMovementLinkReadAdapter` do payable-recurrences) e **Fluxo de caixa / DRE** (`collectExpenseReferences`/`categorizeDebit`) leem as ocorrências pela tabela de ligações. O campo `matched_entity_*` só conta como associação fora do estado `sugestao` — antes a DRE tratava uma sugestão como documento aceite (0 casos em produção a 2026-12-11).
+- Equivalência garantida por teste (`expense-categorizer.test.ts`): a mesma saída pela ligação ou pelo campo dá as mesmas partes e referências. Os 20 movimentos da migração têm uma ligação cada, pelo valor inteiro — os números não mudam.
+- Continuam a usar o campo, dentro do próprio módulo (estado do agregado, escrito nos dois modelos): reabrir a ocorrência ao anular/limpar/eliminar extrato, validação de regras, sugestões do mês, `findDebitsWithoutDocument`. Os DTOs do extrato/mês e «A pagar» continuam sem o tipo novo (o frontend só conhece faturas e contas a pagar nas ligações).
+
+### F4 — «a confirmar no banco» (2026-12-12, D3–D5 da spec `.scratch/financeiro-modular/spec.md`)
+
+- **Regra única no kernel** (`src/kernel/money/bank-confirmation.ts`): `awaitsBankConfirmation` = `status = paid`, fatura (não nota de crédito), canal ≠ `off_bank` (dados antigos: numerário no texto livre), paga a partir de `HISTORICAL_CUTOFF` e o banco ainda não cobre o valor (> 1 cêntimo). O módulo invoices usa o mesmo corte e a mesma inferência do meio (já não tem cópia própria).
+- **D3:** `SuggestInvoicePaymentsUseCase` inclui estas faturas (data candidata = a do pagamento). `ListPendingBankConfirmationsUseCase` junta-lhes o estado do extrato; nunca concilia sozinho.
+- **D4 — sem prazo fixo:** `bank-confirmation-status.service.ts` só diz `no_movement_in_statement` quando o extrato cobre **o dia do pagamento e os 5 dias seguintes** (`BANK_CONFIRMATION_DAYS_AFTER`, para a transferência chegar) em **todas** as contas possíveis — a indicada ao pagar ou, sem ela, todas as ativas. Senão `waiting_statement`.
+- **D5:** `MovementCandidate.awaitingBankConfirmation` marca, nos candidatos do movimento, a fatura que espera por ele; o painel avisa antes de classificar «sem fatura».
+- Simulação a seco (só leitura, 2026-12-12): 2 faturas «a confirmar no banco», 1 com movimento compatível.
+
+### F5 — reparar o estado de conciliação (2026-12-12)
+
+- `RepairInvoiceReconciliationStatusUseCase` + `ReconciliationRepairPort` (`SupabaseReconciliationRepairAdapter`): recalcula (a escrita vai pela porta `SetInvoiceReconciliationStatusPort.setIfCurrent` do módulo invoices desde a F6b-1; faturas e contas a pagar lidas por `listForReconciliationRepair` / `listInvoiceLinks` dos donos desde a F6b-4) o `reconciliation_status` de cada fatura pelas ligações reais (da fatura e das parcelas ligadas) com `expectedReconciliationStatus` (a regra de conciliar/anular da F1). Só o estado de conciliação; nunca o pagamento.
+- Comando: `ORG_ID=… npm run bank:repair-reconciliation[:dev]` — a seco por omissão; `APPLY=true BACKUP_FILE=…` grava (compara antes de escrever) depois de guardar a cópia (só ids e estados); `RESTORE_FILE=…` repõe.
+- Origem provável dos casos: faturas conciliadas cujo extrato foi apagado/reimportado antes da F1 (apagar extrato não repunha o estado). Com `reconciled` sem ligações, a fatura nunca voltava a ser candidata e o movimento real ficava «sem fatura».
+

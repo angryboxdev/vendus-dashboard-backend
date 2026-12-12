@@ -396,4 +396,19 @@ describe("FindMovementCandidatesUseCase", () => {
     expect(ids).not.toContain("pe-dup");      // skipped — invoice already present
     expect(ids).toContain("pe-standalone");   // no linked invoice → included
   });
+
+  it("marca a fatura «Paga · a confirmar no banco» (D5: o painel avisa antes de classificar sem fatura)", async () => {
+    const dec = BankMovement.create({
+      statementImportId: "stmt-1", bookingDate: new Date("2026-12-04T00:00:00Z"), valueDate: new Date("2026-12-04T00:00:00Z"),
+      description: "PAGAMENTO EDP SA", amount: 12_000, balanceAfter: 0, movementType: "debit", deduplicationHash: "h-dec",
+    });
+    await movementRepo.saveBulk(organizationId, [dec]);
+    invoiceRead.setcandidates(organizationId, [
+      makeInvoiceCandidate({ id: "pend", invoiceDate: "2026-12-01", dueDate: "2026-12-04", paidAt: "2026-12-03", status: "paid", paymentChannel: "company_account" }),
+      makeInvoiceCandidate({ id: "open", invoiceDate: "2026-12-01", dueDate: "2026-12-04" }),
+    ]);
+    const result = await useCase.execute({ organizationId, movementId: dec.id });
+    expect(result.find((c) => c.entityId === "pend")?.awaitingBankConfirmation).toBe(true);
+    expect(result.find((c) => c.entityId === "open")?.awaitingBankConfirmation).toBeUndefined();
+  });
 });

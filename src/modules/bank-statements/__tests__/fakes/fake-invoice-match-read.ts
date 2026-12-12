@@ -54,4 +54,10 @@ export class FakeInvoiceMatchRead implements InvoiceMatchReadPort {
       (c) => c.supplierId === opts.supplierId && c.currency === opts.currency && c.invoiceDate <= opts.maxDate
     );
   }
+
+  async findAwaitingBankConfirmation(organizationId: OrganizationId, paidFrom: string): Promise<InvoiceMatchCandidate[]> {
+    return (this.candidates.get(organizationId) ?? []).filter(
+      (c) => c.status === "paid" && c.documentType === "invoice" && c.reconciliationStatus !== "reconciled" && (c.paidAt ?? c.invoiceDate) >= paidFrom,
+    );
+  }
 }
