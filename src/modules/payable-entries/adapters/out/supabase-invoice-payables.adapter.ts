@@ -1,16 +1,15 @@
 import type { OrganizationId } from "../../../../kernel/organization-id.js";
 import type { ScopedQueryFactory } from "../../../../infra/scoped-db/scoped-query.js";
-import type { PayableEntryWritePort } from "../../domain/ports/out/payable-entry-write.port.js";
+import type { InvoicePayablesStorePort } from "../../domain/ports/out/invoice-payables-store.port.js";
 
 /**
- * Adapter de escrita em payable_entries para o módulo invoices.
- * Acede directamente à tabela — sem importar nenhum código do módulo payable-entries.
+ * Contas a pagar das faturas (movido do módulo invoices na F6: só este módulo escreve em payable_entries).
  *
  * Nunca guarda um `SupabaseClient` — recebe o factory `createScopedQuery`
  * (`ScopedQueryFactory`) injectado pelo composition root e constrói um
  * `ScopedQuery` por chamada (D2).
  */
-export class SupabasePayableEntryWriteAdapter implements PayableEntryWritePort {
+export class SupabaseInvoicePayablesAdapter implements InvoicePayablesStorePort {
   constructor(private readonly scopedQuery: ScopedQueryFactory) {}
 
   async createForInvoice(

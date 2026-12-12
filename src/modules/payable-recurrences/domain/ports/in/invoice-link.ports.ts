@@ -84,3 +84,13 @@ export interface LinkInvoiceToRecurrencePort {
 export interface UnlinkInvoiceFromOccurrencePort {
   execute(command: UnlinkInvoiceCommand): Promise<OccurrenceDTO>;
 }
+
+/**
+ * Chamado pelas faturas (F6 do Financeiro interligado — antes escreviam diretamente na tabela das
+ * ocorrências): a fatura ficou paga → a ocorrência ligada a ela também; a fatura voltou a por pagar → a
+ * ocorrência paga volta ao estado anterior. Passa pela entidade (transições e limpeza dos dados do pagamento).
+ */
+export interface SyncOccurrencePaymentFromInvoicePort {
+  markPaidByInvoice(organizationId: OrganizationId, invoiceId: string, paidAt: Date): Promise<void>;
+  reopenByInvoice(organizationId: OrganizationId, invoiceId: string): Promise<void>;
+}

@@ -1,6 +1,6 @@
 # Financeiro interligado: uma só verdade por informação
 
-Status: aprovado 2026-12-11 (grilling) — F0, F1, F2, F3a, F3b e F4 feitas, F5 aplicada em produção 2026-12-12 (15 faturas), F6a (frontend) feita; F6b (fronteiras do backend) à espera de decisão; migração 20261231200000 por aplicar
+Status: aprovado 2026-12-11 (grilling) — F0, F1, F2, F3a, F3b e F4 feitas, F5 aplicada em produção 2026-12-12 (15 faturas), F6a (frontend) feita; F6b-1 (escritas por portas) feita 2026-12-12; F6b-2 (função SQL) e F6b-3 (leituras) por autorizar; migração 20261231200000 por aplicar
 Ramo: `faturas-v2` (backend; frontend no ramo de mesmo nome quando houver alterações)
 Âmbito: **funcionamento**, não visual. Faturas, Recorrências (incl. empréstimos), Bancos/Conciliação,
 Fluxo de caixa + DRE, Contabilidade/IVA. Stock e Fechos de caixa ficam fora.
@@ -124,6 +124,8 @@ Escritas noutro módulo (o risco maior para «um só caminho»):
 - SQL `fn_reconcile_movement_grouped` → `invoices.status`/`paid_at` (precisa de migração).
 
 Leituras (22): cash-flow 5 (a maior: `supabase-expense-source-read` lê 7 tabelas de 4 módulos), bank-statements 4, payable-recurrences 4, invoices 9, payable-entries 1.
+
+**F6b-1 feita (2026-12-12, sem migrações nem rotas):** as 4 escritas passam pelo dono da tabela — ocorrências por `SyncOccurrencePaymentFromInvoicePort` (pela entidade; ao reabrir limpa também método/notas/conta), contas a pagar por `InvoicePayablesPort` (SQL movido para o payable-entries, igual), estado de conciliação por `SetInvoiceReconciliationStatusPort` (SQL movido para o invoices, igual; também a reparação F5). Removido o `PayableEntryWritePort` do payable-recurrences (nunca usado). Testes de equivalência com fakes.
 
 Proposta: F6b-1 as escritas por portas de entrada do dono (ligadas em `server.ts`), F6b-2 a função SQL (migração), F6b-3 as leituras do cash-flow, depois as restantes, módulo a módulo. Sem mudança de comportamento; cada passo com teste de equivalência.
 

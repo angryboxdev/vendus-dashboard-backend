@@ -19,7 +19,7 @@ import { createInvoicesModule } from "./modules/invoices/invoices.module.js";
 import { createInvoiceEmailIntakeModule } from "./modules/invoice-email-intake/invoice-email-intake.module.js";
 import { RESEND_WEBHOOK_MAX_BODY } from "./modules/invoice-email-intake/adapters/in/resend-webhook.controller.js";
 import { createFiscalDocumentsModule } from "./modules/fiscal-documents/fiscal-documents.module.js";
-import { createPayableEntriesModule } from "./modules/payable-entries/payable-entries.module.js";
+import { createInvoicePayables, createPayableEntriesModule } from "./modules/payable-entries/payable-entries.module.js";
 import { createPayableRecurrencesModule } from "./modules/payable-recurrences/payable-recurrences.module.js";
 import { createBankAccountsModule } from "./modules/bank-accounts/bank-accounts.module.js";
 import { createBankStatementsModule } from "./modules/bank-statements/bank-statements.module.js";
@@ -336,6 +336,8 @@ const invoicesModule = createInvoicesModule(
   suggestStockRoutingProxy,
   financialBaseModule.updateSupplier,
   payableRecurrencesModule,
+  // F6: a conta a pagar de cada fatura passa pelo módulo payable-entries (as faturas já não escrevem na tabela).
+  createInvoicePayables(),
 );
 setStockImportFiscalDocuments(fiscalDocumentsModule.fiscalDocuments);
 // Migração do histórico com simulação (POST /api/fiscal-documents/backfill, dryRun por omissão).
@@ -1836,6 +1838,7 @@ const bankStatementsModule = createBankStatementsModule(bankAccountsModule.accou
 }, {
   settle: invoicesModule.settleInvoiceFromBank,
   reopen: invoicesModule.reopenInvoiceFromBank,
+  reconciliationStatus: invoicesModule.setInvoiceReconciliationStatus,
 }, bankAccountsModule.listBanks);
 app.use("/api", bankStatementsModule.router);
 

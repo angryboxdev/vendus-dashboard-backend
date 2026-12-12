@@ -328,7 +328,7 @@ dois parsers (`CsvStatementParser`/`XlsxStatementParser`, sem I/O nenhum).
 - `SupabaseBankDocumentStorageAdapter` → Supabase Storage, bucket `bank-statement-documents`, via `objectStorage` (`src/infra/scoped-db/object-storage.ts`) — não guarda `SupabaseClient`. Recebe `organizationId` e repassa-o ao wrapper (ADR-0015), que o deixa por usar para este bucket (DB4).
 - `SupabaseInvoiceMatchReadAdapter` → cross-module; acede à tabela `invoices` directamente, via `ScopedQueryFactory`. `findCandidates` exclui explicitamente `reconciliation_status = 'reconciled'` para que faturas totalmente conciliadas nunca apareçam como candidatas.
 - `SupabasePayableEntryMatchReadAdapter` → cross-module; acede à tabela `payable_entries` directamente, via `ScopedQueryFactory`.
-- `SupabaseInvoiceReconciliationWriteAdapter` → cross-module; acede à tabela `invoices` directamente para actualizar `reconciliation_status` (e `status`/`paid_at` quando aplicável), via `ScopedQueryFactory`, sem importar nenhum código do módulo `invoices`.
+- `InvoicesReconciliationWriteAdapter` → cross-module; delega na porta `SetInvoiceReconciliationStatusPort` do módulo invoices (`invoicePayment.reconciliationStatus`, ligada em `src/server.ts`). Só o `reconciliation_status`. Desde a F6b-1 (2026-12-12) este módulo já não escreve na tabela `invoices`.
 - `SupabaseOccurrenceMatchReadAdapter` → cross-module; acede à tabela `recurring_occurrences` com join à tabela `recurring_contracts` (não a `payable_recurrences`; embed não filtrado por organização — D16), via `ScopedQueryFactory`. Implementa `OccurrenceMatchReadPort`.
 - `SupabaseGroupedSettlementWriteAdapter` → cross-module; chama o RPC `fn_reconcile_movement_grouped` via `ScopedQuery.confirmGroupedSettlement`, sem acesso directo a tabelas. Traduz `stale_document:<id>` → `StaleDocumentBalanceError` (409) e `movement_not_found` → `MovementNotFoundError` (404).
 - `BankAccountsCoverageAccountsAdapter` → cross-module; delega no `ListBanksPort` do bank-accounts (porta de entrada, ligada em `src/server.ts`).
@@ -505,7 +505,7 @@ Decisões do utilizador:
 
 ### Conciliar uma fatura por inteiro paga-a só pelo módulo invoices (ADR-0047, 2026-12-01)
 
-`SupabaseInvoiceReconciliationWriteAdapter.markReconciled` escreve só `reconciliation_status`; o
+`InvoicesReconciliationWriteAdapter.markReconciled` (antes `SupabaseInvoiceReconciliationWriteAdapter`) escreve só `reconciliation_status`, pela porta do módulo invoices; o
 estado «paga» vem sempre de `InvoicePaymentCascadeWrite` → `SettleInvoiceFromBank` (antes o adapter
 também gravava `status`/`paid_at` diretamente). Por isso as portas `invoicePayment` são **obrigatórias**
 em `createBankStatementsModule`. Notas de crédito passam também pelo módulo invoices (que não paga
@@ -718,7 +718,7 @@ npx jest --testPathPattern="bank-statements|list-invoices"
 
 ### F5 — reparar o estado de conciliação (2026-12-12)
 
-- `RepairInvoiceReconciliationStatusUseCase` + `ReconciliationRepairPort` (`SupabaseReconciliationRepairAdapter`): recalcula o `reconciliation_status` de cada fatura pelas ligações reais (da fatura e das parcelas ligadas) com `expectedReconciliationStatus` (a regra de conciliar/anular da F1). Só o estado de conciliação; nunca o pagamento.
+- `RepairInvoiceReconciliationStatusUseCase` + `ReconciliationRepairPort` (`SupabaseReconciliationRepairAdapter`): recalcula (a escrita vai pela porta `SetInvoiceReconciliationStatusPort.setIfCurrent` do módulo invoices desde a F6b-1; as leituras ficam para a F6b-3) o `reconciliation_status` de cada fatura pelas ligações reais (da fatura e das parcelas ligadas) com `expectedReconciliationStatus` (a regra de conciliar/anular da F1). Só o estado de conciliação; nunca o pagamento.
 - Comando: `ORG_ID=… npm run bank:repair-reconciliation[:dev]` — a seco por omissão; `APPLY=true BACKUP_FILE=…` grava (compara antes de escrever) depois de guardar a cópia (só ids e estados); `RESTORE_FILE=…` repõe.
 - Origem provável dos casos: faturas conciliadas cujo extrato foi apagado/reimportado antes da F1 (apagar extrato não repunha o estado). Com `reconciled` sem ligações, a fatura nunca voltava a ser candidata e o movimento real ficava «sem fatura».
 

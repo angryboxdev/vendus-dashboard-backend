@@ -13,6 +13,8 @@ import "../config/env.js";
 import { listOrganizations } from "../infra/scoped-db/organization-listing.js";
 import { createScopedQuery } from "../infra/scoped-db/scoped-query.js";
 import { SupabaseReconciliationRepairAdapter } from "../modules/bank-statements/adapters/out/supabase-reconciliation-repair.adapter.js";
+import { SupabaseInvoiceReconciliationStatusAdapter } from "../modules/invoices/adapters/out/supabase-invoice-reconciliation-status.adapter.js";
+import { SetInvoiceReconciliationStatusUseCase } from "../modules/invoices/application/use-cases/set-invoice-reconciliation-status.use-case.js";
 import { RepairInvoiceReconciliationStatusUseCase, type ReconciliationStatusChange } from "../modules/bank-statements/application/use-cases/repair-invoice-reconciliation-status.use-case.js";
 import type { InvoiceReconciliationStatus } from "../modules/bank-statements/domain/services/invoice-coverage.service.js";
 
@@ -27,7 +29,10 @@ async function main(): Promise<void> {
   if (!only) throw new Error("Indique ORG_ID (uma empresa de cada vez).");
   const org = (await listOrganizations()).find((o) => o.organizationId === only);
   if (!org) throw new Error(`Organização ${only} não encontrada.`);
-  const adapter = new SupabaseReconciliationRepairAdapter(createScopedQuery);
+  const adapter = new SupabaseReconciliationRepairAdapter(
+    createScopedQuery,
+    new SetInvoiceReconciliationStatusUseCase(new SupabaseInvoiceReconciliationStatusAdapter(createScopedQuery)),
+  );
 
   const restore = process.env.RESTORE_FILE?.trim();
   if (restore) {

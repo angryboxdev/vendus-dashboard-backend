@@ -51,7 +51,8 @@ import { AutoLinkInvoiceUseCase } from "./application/use-cases/auto-link-invoic
 import { GetInvoiceRecurrenceStatusUseCase } from "./application/use-cases/get-invoice-recurrence-status.use-case.js";
 import { UnlinkInvoiceFromOccurrenceUseCase } from "./application/use-cases/unlink-invoice-from-occurrence.use-case.js";
 import { ReleaseInvoiceLinksUseCase } from "./application/use-cases/release-invoice-links.use-case.js";
-import type { AutoLinkInvoicePort, ReleaseInvoiceLinksPort } from "./domain/ports/in/invoice-link.ports.js";
+import type { AutoLinkInvoicePort, ReleaseInvoiceLinksPort, SyncOccurrencePaymentFromInvoicePort } from "./domain/ports/in/invoice-link.ports.js";
+import { SyncOccurrencePaymentFromInvoiceUseCase } from "./application/use-cases/sync-occurrence-payment-from-invoice.use-case.js";
 
 // Adapter in
 import { createRecurrenceRouter } from "./adapters/in/recurrence.controller.js";
@@ -62,6 +63,8 @@ export interface PayableRecurrencesModule {
   autoLinkInvoice: AutoLinkInvoicePort;
   /** Para o módulo invoices: fatura apagada → desfaz associações não pagas. */
   releaseInvoiceLinks: ReleaseInvoiceLinksPort;
+  /** Para o módulo invoices: fatura paga/reaberta → a ocorrência ligada acompanha (F6). */
+  syncOccurrencePayment: SyncOccurrencePaymentFromInvoicePort;
   /** Para o módulo bank-statements: movimento ligado a uma ocorrência → paga; desconciliado → reabre. */
   settleOccurrenceFromBank: SettleOccurrenceFromBankPort;
   reopenOccurrenceFromBank: ReopenOccurrenceFromBankPort;
@@ -156,6 +159,7 @@ export function createPayableRecurrencesModule(deps: PayableRecurrencesModuleDep
     router,
     autoLinkInvoice,
     releaseInvoiceLinks,
+    syncOccurrencePayment: new SyncOccurrencePaymentFromInvoiceUseCase(occurrenceRepo),
     settleOccurrenceFromBank: new SettleOccurrenceFromBankUseCase(occurrenceRepo, bankMovementLinkRead, recurrenceRepo),
     reopenOccurrenceFromBank: new ReopenOccurrenceFromBankUseCase(occurrenceRepo, bankMovementLinkRead),
     settleRecurrenceFromBank: new SettleRecurrenceFromBankUseCase(recurrenceRepo, occurrenceRepo, bankMovementLinkRead),

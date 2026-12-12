@@ -15,6 +15,9 @@ import { GetPayableSummaryUseCase } from "./application/use-cases/get-payable-su
 import { GetPayableCalendarUseCase } from "./application/use-cases/get-payable-calendar.use-case.js";
 import { createPayableEntryRouter } from "./adapters/in/payable-entry.controller.js";
 import type { GetPayableSummaryPort } from "./domain/ports/in/payable-entry.ports.js";
+import type { InvoicePayablesPort } from "./domain/ports/in/invoice-payables.port.js";
+import { InvoicePayablesUseCase } from "./application/use-cases/invoice-payables.use-case.js";
+import { SupabaseInvoicePayablesAdapter } from "./adapters/out/supabase-invoice-payables.adapter.js";
 
 export interface PayableEntriesModule {
   router: Router;
@@ -33,6 +36,14 @@ export interface PayableEntriesModule {
  * chamada. Todos os use cases e o domínio operam apenas contra interfaces
  * (ports).
  */
+/**
+ * Contas a pagar das faturas, para o módulo invoices (F6). À parte do módulo porque é criado antes das
+ * faturas no `server.ts` (o módulo completo precisa de `markInvoicePaid`, que vem das faturas).
+ */
+export function createInvoicePayables(): InvoicePayablesPort {
+  return new InvoicePayablesUseCase(new SupabaseInvoicePayablesAdapter(createScopedQuery));
+}
+
 export function createPayableEntriesModule(markInvoicePaid: MarkInvoicePaidPort): PayableEntriesModule {
   // Adapters de saída
   const payableRepo = new SupabasePayableEntryRepository(createScopedQuery);

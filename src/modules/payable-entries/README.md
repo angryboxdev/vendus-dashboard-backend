@@ -139,6 +139,7 @@ ticket do respectivo módulo.
 - `DeletePayableEntryPort` — elimina (apenas se `cancelled`). `DeletePayableEntryCommand = { organizationId, id }`.
 - `GetPayableSummaryPort` — KPIs agregados. Recebe `ListPayableEntriesFilter` (mesmo tipo do list, incluindo `organizationId`).
 - `GetPayableCalendarPort` — entradas agrupadas por dia (para vista calendário). `GetPayableCalendarCommand` inclui `organizationId`.
+- `InvoicePayablesPort` (`createInvoicePayables()`, para o módulo invoices) — criar/sincronizar/pagar/cancelar/renumerar a conta a pagar de uma fatura. Antes o módulo invoices escrevia na tabela com o seu próprio adapter (F6b-1, 2026-12-12).
 
 ### Saída (dependências do domínio)
 
@@ -160,6 +161,7 @@ Em ambos, `organizationId` é sempre o primeiro parâmetro do método (D2).
 
 - `SupabasePayableEntryRepository` → tabela `payable_entries`, via `ScopedQueryFactory` (D2) — não guarda um `SupabaseClient`.
 - `SupabaseInvoiceReadAdapter` → tabela `invoices` (sem importar o módulo `invoices`), via `ScopedQueryFactory`.
+- `SupabaseInvoicePayablesAdapter` → `payable_entries` para a porta `InvoicePayablesPort` (SQL movido do módulo invoices, igual).
 
 ## Rotas
 
@@ -186,7 +188,7 @@ Os módulos hexagonais são independentes entre si. Importar `SupabaseInvoiceRep
 Uma entrada paga não deve ser eliminada para preservar o histórico financeiro. O utilizador deve cancelar primeiro, e só então pode apagar.
 
 **D3 — Sincronização invoice ↔ payable por ports cruzados.**
-O módulo `invoices` declara `PayableEntryWritePort` para criar/cancelar/marcar-pago entradas a partir de eventos de fatura (criação com `dueDate`, `setStatus(cancelled)`, `markPaid`). O módulo `payable-entries` declara `InvoiceReadPort` para sincronizar a fatura quando uma conta a pagar é marcada como paga. Os dois módulos nunca se importam directamente — comunicam apenas por interface.
+O módulo `invoices` declara `PayableEntryWritePort` (implementado desde a F6b-1 pela porta `InvoicePayablesPort` deste módulo — só este módulo escreve em `payable_entries`) para criar/cancelar/marcar-pago entradas a partir de eventos de fatura (criação com `dueDate`, `setStatus(cancelled)`, `markPaid`). O módulo `payable-entries` declara `InvoiceReadPort` para sincronizar a fatura quando uma conta a pagar é marcada como paga. Os dois módulos nunca se importam directamente — comunicam apenas por interface.
 
 **D4 — Recorrência é apenas metadado nesta fase.**
 O campo `recurrence` regista a intenção (mensal, trimestral, anual), mas a criação automática de entradas futuras está fora do âmbito. Fica preparado para quando for implementado.

@@ -276,7 +276,6 @@ excepto `DocumentStoragePort.store`, onde é o último (ver secção acima).
 
 - `RecurrenceRepositoryPort` — `save(organizationId, recurrence)`, `update(organizationId, recurrence)`, `findById(organizationId, id)`, `findAll(organizationId, filter?)`.
 - `OccurrenceRepositoryPort` — `save`, `update`, `delete`, `findById`, `findAll`, `findByRecurrenceAndPeriod`, `countByStatus`, `findLinkedInvoiceIds` — todos com `organizationId` como primeiro parâmetro. Inclui `findByRecurrenceAndPeriod` para o check de duplicados.
-- `PayableEntryWritePort` — cross-módulo: `create(organizationId, data)`, cria conta a pagar em `payable_entries`.
 - `InvoiceReadPort` — cross-módulo: `findById(organizationId, id)`, ler dados mínimos de uma fatura para vincular.
 - `DocumentStoragePort` — `store(buffer, filename, mimeType, organizationId)`, `delete(url)` — armazenamento de ficheiros (contrato base, faturas mensais). `store` recebe `organizationId` como último parâmetro (ADR-0015); `recurrence-documents` não optou por prefixação (DB4), pelo que o wrapper recebe-a sem alterar o caminho.
 - `InvoiceReadPort` ganhou data de emissão, categoria/sub-categoria, tipo de documento e `paymentGroupId`, mais `findPaymentGroupMembers` (batch) e `findByPaymentGroup` — o documento de pagamento de cada fatura.
@@ -301,7 +300,6 @@ ticket 06).
 
 - `SupabaseRecurrenceRepository` → implementa `RecurrenceRepositoryPort` na tabela `recurring_contracts`, via `ScopedQueryFactory`.
 - `SupabaseOccurrenceRepository` → implementa `OccurrenceRepositoryPort` na tabela `recurring_occurrences`, via `ScopedQueryFactory`.
-- `SupabasePayableEntryWriteAdapter` → cross-módulo, acede directamente à tabela `payable_entries`, via `ScopedQueryFactory`.
 - `SupabaseInvoiceReadAdapter` → cross-módulo, acede directamente à tabela `invoices`, via `ScopedQueryFactory`.
 - `SupabaseRecurrenceDocumentStorageAdapter` → implementa `DocumentStoragePort` no bucket Supabase Storage `recurrence-documents`. Não recebe `SupabaseClient` nem `ScopedQueryFactory` no construtor: delega para o wrapper `objectStorage` de `src/infra/scoped-db/` (spec B2 ticket 01/D10) — esse folder é o único lugar em `src/**` autorizado a importar `@supabase/supabase-js`. `store()` passa `organizationId` ao wrapper (ADR-0015), mas este bucket não optou por prefixação (DB4) — o caminho fica igual.
 - `SupabaseEmployeeDirectoryReadAdapter` → cross-módulo; lê `hr_employees` (`id, full_name, status`, paginado) via `ScopedQueryFactory`, sem importar código do RH. Implementa `EmployeeDirectoryReadPort`.
@@ -359,7 +357,12 @@ que transita automaticamente a ocorrência para `paid`.
 
 O port `OccurrenceSyncPort` é **declarado em `payable-entries`** e implementado por
 `SupabaseOccurrenceSyncAdapter`, que acede directamente à tabela `recurring_occurrences`
-sem importar código deste módulo. Este padrão assegura que `payable-entries` não
+sem importar código deste módulo.
+
+As faturas pagam/reabrem a ocorrência pela porta `SyncOccurrencePaymentFromInvoicePort`
+(`syncOccurrencePayment`, `SyncOccurrencePaymentFromInvoiceUseCase`): pela entidade, só as
+ocorrências ainda por pagar ficam pagas e só as pagas reabrem (F6b-1, 2026-12-12). Ao reabrir, a
+entidade limpa também método, notas e conta de pagamento (o SQL antigo só mudava estado e data). Este padrão assegura que `payable-entries` não
 depende de `payable-recurrences`.
 
 ---
@@ -374,8 +377,8 @@ fatura. O que se converte/vincula é a ocorrência mensal. Assim o histórico co
 fica intacto e cada mês tem o seu próprio documento, valor real e conta a pagar.
 
 **D2 — Ports cross-módulo sem import de código externo.**
-Seguindo o padrão D1 do módulo `payable-entries`: `PayableEntryWritePort` e
-`InvoiceReadPort` são declarados neste módulo. Os adapters concretos acedem
+Seguindo o padrão D1 do módulo `payable-entries`: `InvoiceReadPort` é declarado neste módulo
+(o `PayableEntryWritePort`, nunca usado, foi removido na F6b-1). Os adapters concretos acedem
 directamente às tabelas SQL sem importar código de outros módulos.
 
 **D3 — Unique constraint `(recurrence_id, period)` na DB.**
@@ -536,12 +539,10 @@ sem fatura pelo nome de quem recebe, para o bank-statements ligar pagamentos de 
 - **Bucket único para dois níveis:** `recurrence-documents` armazena tanto documentos
   base de recorrências como documentos de ocorrências. Se no futuro for necessário
   controlo de acesso diferenciado, poderá ser necessário separar em dois buckets.
-- **`PayableEntryWritePort`/`SupabasePayableEntryWriteAdapter` não estão ligados a
-  nenhum use case** — dívida pré-existente ao ticket 06 (a criação automática de
-  conta a pagar descrita em D4/`autoCreatePayable` não está implementada em
-  `GenerateOccurrenceUseCase`, apesar do que a Fase 2 do `TRACKER.md` regista). O
-  ticket 06 deu-lhe `organizationId` como a qualquer outro output port, por
-  consistência, mas não o ligou nem alterou o seu comportamento.
+- **Criação automática de conta a pagar (D4/`autoCreatePayable`) não está implementada** em
+  `GenerateOccurrenceUseCase`. O `PayableEntryWritePort`/`SupabasePayableEntryWriteAdapter`, que
+  nunca chegaram a ser ligados, foram removidos na F6b-1 (2026-12-12); se for preciso, usar a porta
+  de entrada do módulo payable-entries.
 
 ### Movimentos ligados pela tabela de ligações (2026-12-11, ADR-0051)
 

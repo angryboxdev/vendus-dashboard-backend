@@ -1,10 +1,8 @@
 import type { OrganizationId } from "../../../../../kernel/organization-id.js";
 
 /**
- * Output port para criação/actualização de contas a pagar a partir do módulo invoices.
- * Declarado aqui para manter independência — o adapter concreto acede
- * directamente à tabela payable_entries via Supabase, sem importar código
- * do módulo payable-entries.
+ * Output port para criação/actualização de contas a pagar a partir do módulo invoices. Ligado (F6) à
+ * porta de entrada `InvoicePayablesPort` do módulo payable-entries — só esse módulo escreve na tabela.
  */
 export interface PayableEntryWritePort {
   /**

@@ -2,12 +2,19 @@ import type { OrganizationId } from "../../../../kernel/organization-id.js";
 import type { ScopedQueryFactory } from "../../../../infra/scoped-db/scoped-query.js";
 import type { InvoiceReconciliationStatus } from "../../domain/services/invoice-coverage.service.js";
 import type { InvoiceCoverageRow, ReconciliationRepairPort } from "../../domain/ports/out/reconciliation-repair.port.js";
+import type { SetInvoiceReconciliationStatusPort } from "../../../invoices/domain/ports/in/bank-payment.ports.js";
 
 const PAGE = 1000;
 
-/** Cross-module (tabelas `invoices` e `payable_entries`), como os outros adapters de faturas deste módulo. */
+/**
+ * Leitura cross-module (tabelas `invoices` e `payable_entries`; passa a portas na F6b-3).
+ * A escrita vai pela porta de entrada do módulo invoices (F6b-1: só o dono da tabela escreve).
+ */
 export class SupabaseReconciliationRepairAdapter implements ReconciliationRepairPort {
-  constructor(private readonly scopedQuery: ScopedQueryFactory) {}
+  constructor(
+    private readonly scopedQuery: ScopedQueryFactory,
+    private readonly status: SetInvoiceReconciliationStatusPort,
+  ) {}
 
   async listInvoiceCoverage(organizationId: OrganizationId): Promise<InvoiceCoverageRow[]> {
     const db = () => this.scopedQuery(organizationId);
@@ -51,14 +58,7 @@ export class SupabaseReconciliationRepairAdapter implements ReconciliationRepair
     }));
   }
 
-  async setReconciliationStatus(organizationId: OrganizationId, invoiceId: string, from: string, to: InvoiceReconciliationStatus): Promise<boolean> {
-    const { data, error } = await this.scopedQuery(organizationId)
-      .table("invoices")
-      .update({ reconciliation_status: to })
-      .eq("id", invoiceId)
-      .eq("reconciliation_status", from)
-      .select("id");
-    if (error) throw new Error(error.message);
-    return (data ?? []).length > 0;
+  setReconciliationStatus(organizationId: OrganizationId, invoiceId: string, from: string, to: InvoiceReconciliationStatus): Promise<boolean> {
+    return this.status.setIfCurrent(organizationId, invoiceId, from, to);
   }
 }

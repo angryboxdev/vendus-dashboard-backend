@@ -1,16 +1,19 @@
 import { ImportInvoiceFromEmailUseCase } from "./application/use-cases/import-invoice-from-email.use-case.js";
 import type { ImportInvoiceFromEmailPort } from "./domain/ports/in/email-import.ports.js";
-import type { ReopenInvoiceFromBankPort, SettleInvoiceFromBankPort } from "./domain/ports/in/bank-payment.ports.js";
+import type { ReopenInvoiceFromBankPort, SetInvoiceReconciliationStatusPort, SettleInvoiceFromBankPort } from "./domain/ports/in/bank-payment.ports.js";
+import { SetInvoiceReconciliationStatusUseCase } from "./application/use-cases/set-invoice-reconciliation-status.use-case.js";
+import { SupabaseInvoiceReconciliationStatusAdapter } from "./adapters/out/supabase-invoice-reconciliation-status.adapter.js";
 import { ReopenInvoiceFromBankUseCase, SettleInvoiceFromBankUseCase } from "./application/use-cases/invoice-bank-payment.use-cases.js";
 import { createScopedQuery } from "../../infra/scoped-db/scoped-query.js";
 import { SupabaseInvoiceRepository } from "./adapters/out/supabase-invoice.repository.js";
 import { SupabaseInvoiceLineRepository } from "./adapters/out/supabase-invoice-line.repository.js";
 import { SupabaseClassificationRuleRepository } from "./adapters/out/supabase-classification-rule.repository.js";
-import { SupabasePayableEntryWriteAdapter } from "./adapters/out/supabase-payable-entry-write.adapter.js";
+import { payableEntriesWriteAdapter } from "./adapters/out/payable-entries-write.adapter.js";
+import type { InvoicePayablesPort } from "../payable-entries/domain/ports/in/invoice-payables.port.js";
 import { SupabaseCostCenterCategoryReaderAdapter } from "./adapters/out/supabase-cost-center-category-reader.adapter.js";
 import { SupabaseDocumentStorageAdapter } from "./adapters/out/supabase-document-storage.adapter.js";
 import { SupabaseInvoiceReconciliationCleanupAdapter } from "./adapters/out/supabase-invoice-reconciliation-cleanup.adapter.js";
-import { SupabaseOccurrenceSyncAdapter } from "./adapters/out/supabase-occurrence-sync.adapter.js";
+import { PayableRecurrencesOccurrenceSyncAdapter } from "./adapters/out/payable-recurrences-occurrence-sync.adapter.js";
 import { SupabaseSupplierLookupAdapter } from "./adapters/out/supabase-supplier-lookup.adapter.js";
 import { SupabaseSupplierHintAdapter } from "./adapters/out/supabase-supplier-hint.adapter.js";
 import { SupabaseOrganizationIdentityReadAdapter } from "./adapters/out/supabase-organization-identity-read.adapter.js";
@@ -65,7 +68,7 @@ import {
   CreateInvoiceWithRecurrenceLink,
   DeleteInvoiceWithRecurrenceRelease,
 } from "./application/use-cases/recurrence-link.decorators.js";
-import type { AutoLinkInvoicePort, ReleaseInvoiceLinksPort } from "../payable-recurrences/domain/ports/in/invoice-link.ports.js";
+import type { AutoLinkInvoicePort, ReleaseInvoiceLinksPort, SyncOccurrencePaymentFromInvoicePort } from "../payable-recurrences/domain/ports/in/invoice-link.ports.js";
 import type { SuggestStockRoutingPort } from "../stock-purchase-review/domain/ports/in/suggest-stock-routing.port.js";
 import { SupabaseInvoiceAuditAdapter } from "./adapters/out/supabase-invoice-audit.adapter.js";
 import { SupabaseInvoiceBankLinksReadAdapter } from "./adapters/out/supabase-invoice-bank-links-read.adapter.js";
@@ -120,6 +123,8 @@ export interface InvoicesModule {
   /** Módulo payable-entries: pagar a conta a pagar paga a fatura por aqui (nunca pela tabela). */
   markInvoicePaid: MarkInvoicePaidPort;
   reopenInvoiceFromBank: ReopenInvoiceFromBankPort;
+  /** Módulo bank-statements: estado de conciliação pelas ligações reais (F6b — só este módulo escreve na tabela). */
+  setInvoiceReconciliationStatus: SetInvoiceReconciliationStatusPort;
   /** Módulo invoice-email-intake: PDF recebido por email → mesmo import (rascunho «Por rever» ou Compras por rever). */
   importInvoiceFromEmail: ImportInvoiceFromEmailPort;
   /** Fase 3 (cron em server.ts): lê o que ficou por ler na fila de documentos de todas as organizações. */
@@ -146,7 +151,8 @@ export function createInvoicesModule(
   fiscalDocuments: FiscalDocumentsPort,
   suggestStockRouting: SuggestStockRoutingPort,
   updateSupplierPort: UpdateSupplierPort,
-  recurrenceLinks: { autoLinkInvoice: AutoLinkInvoicePort; releaseInvoiceLinks: ReleaseInvoiceLinksPort },
+  recurrenceLinks: { autoLinkInvoice: AutoLinkInvoicePort; releaseInvoiceLinks: ReleaseInvoiceLinksPort; syncOccurrencePayment: SyncOccurrencePaymentFromInvoicePort },
+  invoicePayables: InvoicePayablesPort,
 ): InvoicesModule {
   const openaiApiKey = process.env.OPENAI_API_KEY;
   if (!openaiApiKey) throw new Error("OPENAI_API_KEY não configurado");
@@ -155,8 +161,8 @@ export function createInvoicesModule(
   const lineRepo = new SupabaseInvoiceLineRepository(createScopedQuery);
   const ruleRepo = new SupabaseClassificationRuleRepository(createScopedQuery);
   const categoryReader = new SupabaseCostCenterCategoryReaderAdapter(createScopedQuery);
-  const payableWrite = new SupabasePayableEntryWriteAdapter(createScopedQuery);
-  const occurrenceSync = new SupabaseOccurrenceSyncAdapter(createScopedQuery);
+  const payableWrite = payableEntriesWriteAdapter(invoicePayables);
+  const occurrenceSync = new PayableRecurrencesOccurrenceSyncAdapter(recurrenceLinks.syncOccurrencePayment);
   const storage = new SupabaseDocumentStorageAdapter();
   const reconciliationCleanup = new SupabaseInvoiceReconciliationCleanupAdapter(createScopedQuery);
   const supplierLookup = new SupabaseSupplierLookupAdapter(createScopedQuery);
@@ -366,6 +372,7 @@ export function createInvoicesModule(
     getInvoiceAlerts,
     settleInvoiceFromBank: new SettleInvoiceFromBankUseCase(invoiceRepo, payableWrite, occurrenceSync),
     reopenInvoiceFromBank: new ReopenInvoiceFromBankUseCase(invoiceRepo, payableWrite, occurrenceSync),
+    setInvoiceReconciliationStatus: new SetInvoiceReconciliationStatusUseCase(new SupabaseInvoiceReconciliationStatusAdapter(createScopedQuery)),
     importInvoiceFromEmail,
     async retryReceivedDocuments() {
       for (const org of await listOrganizations()) await processOrg(org.organizationId);

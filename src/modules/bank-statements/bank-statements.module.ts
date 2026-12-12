@@ -4,7 +4,7 @@ import type { ListAccountMovementsPort } from "./domain/ports/in/account-movemen
 import type { ClassifyMovementPort, CreateReconciliationRulePort } from "./domain/ports/in/bank-statement.ports.js";
 import { PayableRecurrencesOccurrencePaymentAdapter } from "./adapters/out/payable-recurrences-occurrence-payment.adapter.js";
 import type { ReopenOccurrenceFromBankPort, SettleOccurrenceFromBankPort } from "../payable-recurrences/domain/ports/in/bank-payment.ports.js";
-import type { ReopenInvoiceFromBankPort, SettleInvoiceFromBankPort } from "../invoices/domain/ports/in/bank-payment.ports.js";
+import type { ReopenInvoiceFromBankPort, SetInvoiceReconciliationStatusPort, SettleInvoiceFromBankPort } from "../invoices/domain/ports/in/bank-payment.ports.js";
 import type { GetRecurrenceForBankRulePort, ListPayeeRecurrencesForBankPort, SettleRecurrenceFromBankPort } from "../payable-recurrences/domain/ports/in/bank-payment.ports.js";
 import { PayableRecurrencesRuleTargetAdapter } from "./adapters/out/payable-recurrences-rule-target.adapter.js";
 import { InvoicesInvoicePaymentAdapter } from "./adapters/out/invoices-invoice-payment.adapter.js";
@@ -27,7 +27,7 @@ import { SupabaseInvoiceMatchReadAdapter } from "./adapters/out/supabase-invoice
 import { SupabasePayableEntryMatchReadAdapter } from "./adapters/out/supabase-payable-entry-match-read.adapter.js";
 import { SupabaseMovementMatchHintAdapter } from "./adapters/out/supabase-movement-match-hint.adapter.js";
 import { SupabaseBankMovementEntityLinkRepository } from "./adapters/out/supabase-bank-movement-entity-link.repository.js";
-import { SupabaseInvoiceReconciliationWriteAdapter } from "./adapters/out/supabase-invoice-reconciliation-write.adapter.js";
+import { InvoicesReconciliationWriteAdapter } from "./adapters/out/invoices-reconciliation-write.adapter.js";
 import { SupabaseGroupedSettlementWriteAdapter } from "./adapters/out/supabase-grouped-settlement-write.adapter.js";
 import { FinancialBaseSupplierNameReadAdapter } from "./adapters/out/financial-base-supplier-name-read.adapter.js";
 
@@ -105,8 +105,11 @@ export function createBankStatementsModule(
     /** Recorrências pelo nome de quem recebe: regras sem recorrência também pagam o salário/renda. */
     listPayeeRecurrences?: ListPayeeRecurrencesForBankPort;
   } | undefined,
-  /** Portas do módulo invoices: fatura conciliada por inteiro → paga em cadeia; anulada → reabre. */
-  invoicePayment: { settle: SettleInvoiceFromBankPort; reopen: ReopenInvoiceFromBankPort },
+  /**
+   * Portas do módulo invoices: fatura conciliada por inteiro → paga em cadeia; anulada → reabre;
+   * `reconciliationStatus` grava o estado de conciliação (só o módulo invoices escreve na tabela, F6b).
+   */
+  invoicePayment: { settle: SettleInvoiceFromBankPort; reopen: ReopenInvoiceFromBankPort; reconciliationStatus: SetInvoiceReconciliationStatusPort },
   /** Porta do módulo bank-accounts: contas de todos os bancos, para a cobertura dos extratos (aviso de mês incompleto). */
   listBanks: ListBanksPort,
 ): { router: Router; describeMovement: DescribeMovementPort; getStatementCoverage: GetStatementCoveragePort; createReconciliationRule: CreateReconciliationRulePort; listAccountMovements: ListAccountMovementsPort; classifyMovement: ClassifyMovementPort } {
@@ -122,7 +125,7 @@ export function createBankStatementsModule(
   const entityLinkRepo = new SupabaseBankMovementEntityLinkRepository(createScopedQuery);
   // Obrigatório: conciliar uma fatura por inteiro é pagá-la, e só o módulo invoices o faz (ADR-0047).
   const invoicePaymentAdapter = new InvoicesInvoicePaymentAdapter(invoicePayment.settle, invoicePayment.reopen);
-  const baseInvoiceReconciliationWrite = new SupabaseInvoiceReconciliationWriteAdapter(createScopedQuery);
+  const baseInvoiceReconciliationWrite = new InvoicesReconciliationWriteAdapter(invoicePayment.reconciliationStatus);
   const invoiceReconciliationWrite = new InvoicePaymentCascadeWrite(baseInvoiceReconciliationWrite, invoiceRead, invoicePaymentAdapter);
   const occurrenceRead = new SupabaseOccurrenceMatchReadAdapter(createScopedQuery);
   const baseGroupedSettlementWrite = new SupabaseGroupedSettlementWriteAdapter(createScopedQuery);
