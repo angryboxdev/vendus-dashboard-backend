@@ -1,6 +1,6 @@
 # Financeiro interligado: uma só verdade por informação
 
-Status: aprovado 2026-12-11 (grilling) — F0, F1, F2, F3a, F3b e F4 feitas, F5 aplicada em produção 2026-12-12 (15 faturas); migração 20261231200000 por aplicar
+Status: aprovado 2026-12-11 (grilling) — F0, F1, F2, F3a, F3b e F4 feitas, F5 aplicada em produção 2026-12-12 (15 faturas), F6a (frontend) feita; F6b (fronteiras do backend) à espera de decisão; migração 20261231200000 por aplicar
 Ramo: `faturas-v2` (backend; frontend no ramo de mesmo nome quando houver alterações)
 Âmbito: **funcionamento**, não visual. Faturas, Recorrências (incl. empréstimos), Bancos/Conciliação,
 Fluxo de caixa + DRE, Contabilidade/IVA. Stock e Fechos de caixa ficam fora.
@@ -110,4 +110,20 @@ Regra: o estado de conciliação segue as ligações reais (fatura + parcelas li
 - 4 `none` → `pending_reconciliation` (pagas à mão; só coerência).
 - 1 `pending_reconciliation` → `none` (por pagar, A1).
 - 1 `reconciled` coberta pela parcela ligada: fica.
+
+## F6 — fronteiras (2026-12-12)
+
+**F6a feita (frontend):** saldos do banco sem resposta já não derrubam as Faturas (aviso com a mensagem exata); leitura falhada não fica guardada nem deixa a página a carregar.
+
+**F6b — inventário do backend (adapters que tocam tabelas de outro módulo): 27.**
+
+Escritas noutro módulo (o risco maior para «um só caminho»):
+- invoices → `recurring_occurrences` (`supabase-occurrence-sync`: paga/reabre a ocorrência sem passar pela entidade — ignora p.ex. «falta a fatura»);
+- invoices → `payable_entries` e payable-recurrences → `payable_entries` (`supabase-payable-entry-write`, dois);
+- bank-statements → `invoices.reconciliation_status` (`supabase-invoice-reconciliation-write`, `supabase-reconciliation-repair`);
+- SQL `fn_reconcile_movement_grouped` → `invoices.status`/`paid_at` (precisa de migração).
+
+Leituras (22): cash-flow 5 (a maior: `supabase-expense-source-read` lê 7 tabelas de 4 módulos), bank-statements 4, payable-recurrences 4, invoices 9, payable-entries 1.
+
+Proposta: F6b-1 as escritas por portas de entrada do dono (ligadas em `server.ts`), F6b-2 a função SQL (migração), F6b-3 as leituras do cash-flow, depois as restantes, módulo a módulo. Sem mudança de comportamento; cada passo com teste de equivalência.
 
