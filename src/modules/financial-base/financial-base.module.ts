@@ -17,10 +17,15 @@ import { SupplierLocationRulesUseCases } from "./application/use-cases/supplier-
 import type { SupplierLocationRulesPort } from "./domain/ports/in/supplier-location-rules.ports.js";
 import { SupabaseCostCenterCategoryRepository } from "./adapters/out/supabase-cost-center-category.repository.js";
 import { SupabaseSupplierRepository } from "./adapters/out/supabase-supplier.repository.js";
-import { SupabaseSupplierPlanningReadAdapter } from "./adapters/out/supabase-supplier-planning-read.adapter.js";
 import { GetSupplierPlanningSummaryUseCase } from "./application/use-cases/get-supplier-planning-summary.use-case.js";
-import { SupabaseSupplierInvoiceStatsAdapter } from "./adapters/out/supabase-supplier-invoice-stats.adapter.js";
-import { SupabaseInvoicePaymentReadAdapter } from "./adapters/out/supabase-invoice-payment-read.adapter.js";
+import {
+  BankStatementsInvoicePaymentReadAdapter,
+  OwnersSupplierInvoiceStatsAdapter,
+  OwnersSupplierPlanningReadAdapter,
+} from "./adapters/out/owner-reads.adapters.js";
+import { SupabaseSupplierStockReadAdapter } from "./adapters/out/supabase-supplier-stock-read.adapter.js";
+import type { SupplierInvoicesReadPort } from "../invoices/domain/ports/in/supplier-read.port.js";
+import type { InvoicePaymentLinksPort } from "../bank-statements/domain/ports/in/supplier-statement-read.ports.js";
 import { SupabaseChannelRepository } from "./adapters/out/supabase-channel.repository.js";
 import { SupabaseOrganizationIdentityRepository } from "./adapters/out/supabase-organization-identity.repository.js";
 import { SupabaseSupplierDeliveryScheduleRepository } from "./adapters/out/supabase-supplier-delivery-schedule.repository.js";
@@ -78,7 +83,14 @@ export function createInvoiceLookups(): InvoiceLookupsPort {
  * (`src/infra/scoped-db/unattended-scope.ts`, D6) em qualquer caminho sem
  * utilizador.
  */
-export function createFinancialBaseModule(): {
+/**
+ * `owners`: faturas (invoices) e pagamentos (bank-statements) do fornecedor pelas portas dos donos (F6b-8),
+ * pelas fábricas `createSupplierInvoicesRead()`/`createInvoicePaymentLinks()` — este módulo é criado antes deles.
+ */
+export function createFinancialBaseModule(owners: {
+  supplierInvoices: SupplierInvoicesReadPort;
+  invoicePayments: InvoicePaymentLinksPort;
+}): {
   router: Router;
   createSupplier: CreateSupplierPort;
   listCostCenterCategories: ListCostCenterCategoriesPort;
@@ -101,8 +113,10 @@ export function createFinancialBaseModule(): {
   const groupRepository = new SupabaseCostCenterGroupRepository(createScopedQuery);
   const categoryRepository = new SupabaseCostCenterCategoryRepository(createScopedQuery);
   const supplierRepository = new SupabaseSupplierRepository(createScopedQuery);
-  const supplierInvoiceStats = new SupabaseSupplierInvoiceStatsAdapter(createScopedQuery);
-  const invoicePaymentRead = new SupabaseInvoicePaymentReadAdapter(createScopedQuery);
+  // Stock: «porta aberta» — ainda lê as tabelas do Stock; trocar o adapter quando se tratar desse módulo.
+  const supplierStock = new SupabaseSupplierStockReadAdapter(createScopedQuery);
+  const supplierInvoiceStats = new OwnersSupplierInvoiceStatsAdapter(owners.supplierInvoices, supplierStock);
+  const invoicePaymentRead = new BankStatementsInvoicePaymentReadAdapter(owners.invoicePayments);
   const channelRepository = new SupabaseChannelRepository(createScopedQuery);
   const organizationIdentityRepository = new SupabaseOrganizationIdentityRepository(createScopedQuery);
   const supplierDeliveryScheduleRepository = new SupabaseSupplierDeliveryScheduleRepository(createScopedQuery);
@@ -188,7 +202,7 @@ export function createFinancialBaseModule(): {
     listSupplierDeliverySchedules,
     upsertSupplierDeliverySchedule,
     supplierLocationRules,
-    new GetSupplierPlanningSummaryUseCase(supplierRepository, new SupabaseSupplierPlanningReadAdapter(createScopedQuery)),
+    new GetSupplierPlanningSummaryUseCase(supplierRepository, new OwnersSupplierPlanningReadAdapter(createScopedQuery, owners.supplierInvoices, supplierStock)),
   );
 
   return {

@@ -149,8 +149,8 @@ voltou a valer, agora com `organizationId` explícito dos dois lados.
   `findAll(organizationId)`, `update(organizationId, bank)`, `delete(organizationId, id)`.
 - `BankAccountRepositoryPort` — `save(organizationId, account)`, `findById(organizationId, id)`,
   `findByBankId(organizationId, bankId)`, `findByAccountNumber(organizationId, raw)`,
-  `update(organizationId, account)`, `delete(organizationId, id)`,
-  `countStatements(organizationId, accountId)`.
+  `update(organizationId, account)`, `delete(organizationId, id)`.
+- `AccountStatementCountPort` — `countStatements(organizationId, accountId)`: extratos importados para a conta (F6b-8; servida pelo bank-statements).
 
 Em ambos, `organizationId` é sempre o primeiro parâmetro do método (D2).
 
@@ -166,7 +166,8 @@ Em ambos, `organizationId` é sempre o primeiro parâmetro do método (D2).
 
 - **`SupabaseAccountsForBalancesAdapter`** → `bank_accounts` + `banks` (só leitura), SQL vindo do cash-flow (F6b-3).
 - `SupabaseBankRepository` → tabela `banks`, via `ScopedQueryFactory` (D2) — não guarda um `SupabaseClient`.
-- `SupabaseBankAccountRepository` → tabela `bank_accounts` (e `bank_statement_imports` em `countStatements`), via `ScopedQueryFactory`. Também exposta directamente ao módulo bank-statements como `accountRepo` (ver secção "Cross-módulo" abaixo).
+- `BankStatementsStatementCountAdapter` → `AccountStatementCountPort` pela porta `AccountStatementsCountPort` do bank-statements (`createAccountStatementsCount()`, passada a `createBankAccountsModule` em `server.ts`). F6b-8: este módulo já não lê `bank_statement_imports`.
+- `SupabaseBankAccountRepository` → tabela `bank_accounts`, via `ScopedQueryFactory`. Também exposta directamente ao módulo bank-statements como `accountRepo` (ver secção "Cross-módulo" abaixo).
 
 ### Rotas
 
@@ -211,7 +212,7 @@ bank-statements).
 
 **Formato do extrato no banco, não na conta** — um banco tem um único formato de extrato; todas as contas/cartões desse banco usam o mesmo parser. Simplifica a lógica de import sem perder flexibilidade real (na prática um banco tem sempre um formato).
 
-**`countAccounts` e `countStatements` no repositório** — a regra "não eliminar se tiver dependentes" é simples o suficiente para resolver com um count no repositório, sem necessidade de lista completa.
+**`countAccounts` no repositório e `countStatements` pelo bank-statements (F6b-8)** — a regra "não eliminar se tiver dependentes" é simples o suficiente para resolver com um count no repositório, sem necessidade de lista completa.
 
 **Exposição de `accountRepo` em vez de port separado** — o `SupabaseBankAccountRepository` é estruturalmente compatível com o `BankAccountReadPort` de bank-statements (TypeScript structural typing), evitando um adapter wrapper dedicado. A conversão deste módulo para `organizationId` explícito (D2) quebrou essa compatibilidade temporariamente, até bank-statements ser convertido também (ticket 09) — ver "Ponte cross-módulo" acima para o histórico.
 

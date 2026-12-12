@@ -7,6 +7,9 @@ import type { InvoiceFinanceReadPort } from "./domain/ports/in/finance-read.port
 import type { InvoiceBankMatchReadPort } from "./domain/ports/in/bank-match-read.port.js";
 import type { RecurrenceInvoiceReadPort } from "./domain/ports/in/recurrence-read.port.js";
 import type { PayableInvoiceReadPort } from "./domain/ports/in/payable-read.port.js";
+import type { SupplierInvoicesReadPort } from "./domain/ports/in/supplier-read.port.js";
+import { SupplierInvoicesReadUseCase } from "./application/use-cases/supplier-invoices-read.use-case.js";
+import { SupabaseSupplierInvoicesReadAdapter } from "./adapters/out/supabase-supplier-invoices-read.adapter.js";
 import { PayableInvoiceReadUseCase } from "./application/use-cases/payable-invoice-read.use-case.js";
 import { SupabasePayableInvoiceReadAdapter } from "./adapters/out/supabase-payable-invoice-read.adapter.js";
 import { RecurrenceInvoiceReadUseCase } from "./application/use-cases/recurrence-invoice-read.use-case.js";
@@ -126,6 +129,14 @@ import type {
 } from "../stock-purchase-review/domain/ports/in/stock-purchase-review.ports.js";
 import type { ProcessDirectDebitsPort, ListInvoicesPort, ListInvoiceLinesPort, GetInvoicePort, GetInvoiceAlertsPort, MarkInvoicePaidPort } from "./domain/ports/in/invoice.ports.js";
 import type { Router } from "express";
+
+/**
+ * Faturas do fornecedor (totais, lista, linhas compradas, planeamento) para a financial-base (F6b-8). À parte do
+ * módulo porque a financial-base é criada antes deste no `server.ts`.
+ */
+export function createSupplierInvoicesRead(): SupplierInvoicesReadPort {
+  return new SupplierInvoicesReadUseCase(new SupabaseSupplierInvoicesReadAdapter(createScopedQuery));
+}
 
 /**
  * Faturas para o módulo payable-recurrences (F6b-5). À parte do módulo porque as Recorrências são criadas

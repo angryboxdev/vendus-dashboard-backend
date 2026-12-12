@@ -8,5 +8,4 @@ export interface BankAccountRepositoryPort {
   findByAccountNumber(organizationId: OrganizationId, raw: string): Promise<BankAccount | null>;
   update(organizationId: OrganizationId, account: BankAccount): Promise<void>;
   delete(organizationId: OrganizationId, id: string): Promise<void>;
-  countStatements(organizationId: OrganizationId, accountId: string): Promise<number>;
 }

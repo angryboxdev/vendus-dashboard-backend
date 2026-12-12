@@ -120,13 +120,4 @@ export class SupabaseBankAccountRepository implements BankAccountRepositoryPort 
       .eq("id", id);
     if (error) throw new Error(error.message);
   }
-
-  async countStatements(organizationId: OrganizationId, accountId: string): Promise<number> {
-    const { count, error } = await this.scopedQuery(organizationId)
-      .table("bank_statement_imports")
-      .select("id", { count: "exact", head: true })
-      .eq("bank_account_id", accountId);
-    if (error) throw new Error(error.message);
-    return count ?? 0;
-  }
 }

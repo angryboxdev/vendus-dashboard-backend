@@ -30,6 +30,9 @@ import type { RecurrenceBankReadPort } from "./domain/ports/in/recurrence-read.p
 import type { InvoiceBankAccessPort } from "./domain/ports/in/invoice-bank-access.port.js";
 import { InvoiceBankAccessUseCase } from "./application/use-cases/invoice-bank-access.use-case.js";
 import { SupabaseInvoiceBankAccessAdapter } from "./adapters/out/supabase-invoice-bank-access.adapter.js";
+import type { AccountStatementsCountPort, InvoicePaymentLinksPort } from "./domain/ports/in/supplier-statement-read.ports.js";
+import { AccountStatementsCountUseCase, InvoicePaymentLinksUseCase } from "./application/use-cases/supplier-statement-read.use-cases.js";
+import { SupabaseAccountStatementsCountAdapter, SupabaseInvoicePaymentLinksAdapter } from "./adapters/out/supabase-supplier-statement-read.adapters.js";
 import { RecurrenceBankReadUseCase } from "./application/use-cases/recurrence-bank-read.use-case.js";
 import { SupabaseRecurrenceBankReadAdapter } from "./adapters/out/supabase-recurrence-bank-read.adapter.js";
 import { MovementFinanceReadUseCase } from "./application/use-cases/movement-finance-read.use-case.js";
@@ -83,6 +86,19 @@ import { GetStatementCoverageUseCase } from "./application/use-cases/get-stateme
 import { BankAccountsCoverageAccountsAdapter } from "./adapters/out/bank-accounts-coverage-accounts.adapter.js";
 import { SupabaseMovementDaysReadAdapter } from "./adapters/out/supabase-movement-days-read.adapter.js";
 import type { ListSuppliersPort } from "../financial-base/domain/ports/in/supplier.ports.js";
+
+/**
+ * Pagamentos das faturas para o extrato do fornecedor da financial-base (F6b-8). À parte do módulo porque a
+ * financial-base é criada antes deste no `server.ts`.
+ */
+export function createInvoicePaymentLinks(): InvoicePaymentLinksPort {
+  return new InvoicePaymentLinksUseCase(new SupabaseInvoicePaymentLinksAdapter(createScopedQuery));
+}
+
+/** Extratos de uma conta, para o bank-accounts não apagar contas com extratos (F6b-8; criado antes deste). */
+export function createAccountStatementsCount(): AccountStatementsCountPort {
+  return new AccountStatementsCountUseCase(new SupabaseAccountStatementsCountAdapter(createScopedQuery));
+}
 
 /**
  * Ligações e movimentos para o módulo invoices (F6b-6): histórico da fatura, limpeza ao apagar,

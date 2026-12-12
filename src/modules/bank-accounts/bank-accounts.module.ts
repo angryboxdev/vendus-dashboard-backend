@@ -7,6 +7,8 @@ import { SupabaseAccountsForBalancesAdapter } from "./adapters/out/supabase-acco
 // Adapters out
 import { SupabaseBankRepository } from "./adapters/out/supabase-bank.repository.js";
 import { SupabaseBankAccountRepository } from "./adapters/out/supabase-bank-account.repository.js";
+import { BankStatementsStatementCountAdapter } from "./adapters/out/bank-statements-statement-count.adapter.js";
+import type { AccountStatementsCountPort } from "../bank-statements/domain/ports/in/supplier-statement-read.ports.js";
 import type { BankAccountRepositoryPort } from "./domain/ports/out/bank-account-repository.port.js";
 
 // Use cases
@@ -46,7 +48,11 @@ import { BankAccountsController } from "./adapters/in/bank-accounts.controller.j
  *                 request-scoped organization to pass across the module
  *                 boundary.
  */
-export function createBankAccountsModule(): {
+/**
+ * `statements`: extratos de uma conta pelo bank-statements (F6b-8, `createAccountStatementsCount()`; este
+ * módulo é criado antes dele no `server.ts`).
+ */
+export function createBankAccountsModule(statements: AccountStatementsCountPort): {
   router: Router;
   accountRepo: BankAccountRepositoryPort;
   /** bank-statements (Conciliação V2, F3): banco e conta encontrados ou criados a partir do extrato. */
@@ -69,7 +75,7 @@ export function createBankAccountsModule(): {
   const createBankAccount = new CreateBankAccountUseCase(bankRepo, accountRepo);
   const getBankAccount = new GetBankAccountUseCase(accountRepo);
   const updateBankAccount = new UpdateBankAccountUseCase(accountRepo);
-  const deleteBankAccount = new DeleteBankAccountUseCase(accountRepo);
+  const deleteBankAccount = new DeleteBankAccountUseCase(accountRepo, new BankStatementsStatementCountAdapter(statements));
 
   // Adapter in
   const controller = new BankAccountsController(

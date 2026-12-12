@@ -45,6 +45,7 @@ export class FakeBankAccountRepository implements BankAccountRepositoryPort {
     this.store.delete(key(organizationId, id));
   }
 
+  /** Também serve de `AccountStatementCountPort` nos testes. */
   async countStatements(organizationId: OrganizationId, accountId: string): Promise<number> {
     return this.statementCounts.get(key(organizationId, accountId)) ?? 0;
   }

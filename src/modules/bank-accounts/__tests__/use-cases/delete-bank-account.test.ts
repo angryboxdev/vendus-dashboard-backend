@@ -15,7 +15,7 @@ describe("DeleteBankAccountUseCase", () => {
 
   beforeEach(() => {
     repo = new FakeBankAccountRepository();
-    useCase = new DeleteBankAccountUseCase(repo);
+    useCase = new DeleteBankAccountUseCase(repo, repo);
   });
 
   it("deletes an account with no statements", async () => {

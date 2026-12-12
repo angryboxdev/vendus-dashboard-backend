@@ -15,14 +15,14 @@ import { stockRoutes } from "./routes/stockRoutes.js";
 import { createCashClosingsModule } from "./modules/cash-closings/cash-closings.module.js";
 import { createKdsModule } from "./modules/kds/kds.module.js";
 import { createFinancialBaseModule, createInvoiceLookups } from "./modules/financial-base/financial-base.module.js";
-import { createInvoicesModule, createRecurrenceInvoiceRead } from "./modules/invoices/invoices.module.js";
+import { createInvoicesModule, createRecurrenceInvoiceRead, createSupplierInvoicesRead } from "./modules/invoices/invoices.module.js";
 import { createInvoiceEmailIntakeModule } from "./modules/invoice-email-intake/invoice-email-intake.module.js";
 import { RESEND_WEBHOOK_MAX_BODY } from "./modules/invoice-email-intake/adapters/in/resend-webhook.controller.js";
 import { createFiscalDocumentsModule } from "./modules/fiscal-documents/fiscal-documents.module.js";
 import { createInvoicePayables, createPayableBankMatchRead, createPayableEntriesModule, createPayableInvoiceSupport } from "./modules/payable-entries/payable-entries.module.js";
 import { createPayableRecurrencesModule } from "./modules/payable-recurrences/payable-recurrences.module.js";
 import { createBankAccountsModule } from "./modules/bank-accounts/bank-accounts.module.js";
-import { createBankStatementsModule, createInvoiceBankAccess, createRecurrenceBankRead } from "./modules/bank-statements/bank-statements.module.js";
+import { createAccountStatementsCount, createBankStatementsModule, createInvoiceBankAccess, createInvoicePaymentLinks, createRecurrenceBankRead } from "./modules/bank-statements/bank-statements.module.js";
 import { createAirMenuModule } from "./modules/air-menu/air-menu.module.js";
 import { createVendusModule, resolveVendusBootConfig } from "./modules/vendus/vendus.module.js";
 import { setVendusApiKey } from "./infra/vendusClient.js";
@@ -281,7 +281,11 @@ app.use("/api", locationCredentialsModule.deviceRouter);
 // indirection object — `invoicesModule` é construído já com três ports
 // funcionais que delegam para `*Ref.current`, só atribuídos aos use cases
 // reais depois de `stockPurchaseReviewModule` existir.
-const financialBaseModule = createFinancialBaseModule();
+// Faturas e pagamentos do fornecedor pelos donos (F6b-8); este módulo é criado antes deles.
+const financialBaseModule = createFinancialBaseModule({
+  supplierInvoices: createSupplierInvoicesRead(),
+  invoicePayments: createInvoicePaymentLinks(),
+});
 const locationsModule = createLocationsModule();
 const recordInvoiceFinalizedForStockRef: { current: RecordInvoiceFinalizedForStockPort } = {
   current: { execute: async () => {} },
@@ -1834,7 +1838,7 @@ app.use("/api", payableEntriesModule.router);
 app.use("/api", payableRecurrencesModule.router);
 
 // Bank accounts module (hexagonal) — must be before bank-statements
-const bankAccountsModule = createBankAccountsModule();
+const bankAccountsModule = createBankAccountsModule(createAccountStatementsCount());
 app.use("/api", bankAccountsModule.router);
 
 // Bank statements module (hexagonal) — receives bank account read port for auto-linking

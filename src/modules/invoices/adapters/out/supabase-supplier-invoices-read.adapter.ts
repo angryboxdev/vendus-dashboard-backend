@@ -1,31 +1,39 @@
 import type { OrganizationId } from "../../../../kernel/organization-id.js";
 import type { ScopedQueryFactory } from "../../../../infra/scoped-db/scoped-query.js";
 import type {
-  SupplierInvoiceFilter,
-  SupplierInvoiceRow,
-  SupplierInvoiceStats,
-  SupplierInvoiceStatsPort,
-  SupplierPurchasedLine,
-} from "../../domain/ports/out/supplier-invoice-stats.port.js";
+  SupplierInvoiceListRowDto as SupplierInvoiceRow,
+  SupplierInvoiceSummaryDto as SupplierInvoiceStats,
+  SupplierPlanningInvoicesDto,
+  SupplierPurchasedLineDto as SupplierPurchasedLine,
+} from "../../domain/ports/in/supplier-read.port.js";
+import type { SupplierInvoicesStorePort } from "../../domain/ports/out/supplier-invoices-store.port.js";
+
+type SupplierInvoiceFilter = { startDate?: Date; endDate?: Date };
 
 // Os valores monetários são guardados em cêntimos na tabela invoices (alinhado com InvoicesView).
 const fromCents = (n: number): number => n / 100;
 
 // Statuses que não entram no totalBilled nem invoiceCount (não são faturas confirmadas)
 const EXCLUDED_FROM_BILLED = new Set(["cancelled", "draft_ai", "pending_review"]);
+// Planeamento: mesmos critérios (faturas lançadas, sem rascunhos nem anuladas).
+const EXCLUDED_STATUSES = ["cancelled", "draft_ai", "pending_review"];
 // Statuses que representam valores em aberto (a pagar)
 const PENDING_STATUSES = new Set(["pending", "overdue", "partial"]);
 const IN_CHUNK = 200;
 
 /**
+ * Faturas do fornecedor para a financial-base (F6b-8): SQL vindo de `SupabaseSupplierInvoiceStatsAdapter` e da
+ * parte das faturas de `SupabaseSupplierPlanningReadAdapter`, sem alterações. Os nomes dos artigos de stock e
+ * das subcategorias juntam-se na financial-base. Só leitura.
+ *
  * Nunca guarda um `SupabaseClient` — recebe o factory `createScopedQuery`
  * (`ScopedQueryFactory`) injectado pelo composition root e constrói um
  * `ScopedQuery` por chamada (D2).
  */
-export class SupabaseSupplierInvoiceStatsAdapter implements SupplierInvoiceStatsPort {
+export class SupabaseSupplierInvoicesReadAdapter implements SupplierInvoicesStorePort {
   constructor(private readonly scopedQuery: ScopedQueryFactory) {}
 
-  async getSummariesForSuppliers(
+  async summariesForSuppliers(
     organizationId: OrganizationId,
     supplierIds: string[],
   ): Promise<SupplierInvoiceStats[]> {
@@ -91,7 +99,7 @@ export class SupabaseSupplierInvoiceStatsAdapter implements SupplierInvoiceStats
     return Array.from(statsMap.values());
   }
 
-  async listInvoicesBySupplier(
+  async listBySupplier(
     organizationId: OrganizationId,
     supplierId: string,
     filter?: SupplierInvoiceFilter,
@@ -132,7 +140,7 @@ export class SupabaseSupplierInvoiceStatsAdapter implements SupplierInvoiceStats
     }));
   }
 
-  async listPurchasedLinesBySupplier(
+  async purchasedLines(
     organizationId: OrganizationId,
     supplierId: string,
   ): Promise<SupplierPurchasedLine[]> {
@@ -168,25 +176,43 @@ export class SupabaseSupplierInvoiceStatsAdapter implements SupplierInvoiceStats
       lineRows.push(...((data ?? []) as unknown as typeof lineRows));
     }
 
-    const stockIds = [...new Set(lineRows.map((l) => l.stock_item_id).filter((id): id is string => !!id))];
-    const stockNames = new Map<string, string>();
-    for (let i = 0; i < stockIds.length; i += IN_CHUNK) {
-      const { data, error } = await this.scopedQuery(organizationId)
-        .table("stock_items")
-        .select("id, name")
-        .in("id", stockIds.slice(i, i + IN_CHUNK));
-      if (error) throw new Error(error.message);
-      for (const s of (data ?? []) as unknown as Array<{ id: string; name: string }>) stockNames.set(s.id, s.name);
-    }
-
     return lineRows.map((l) => ({
       invoiceDate: invoiceDates.get(l.invoice_id)!,
       description: l.description,
       supplierItemCode: l.supplier_item_code,
       stockItemId: l.stock_item_id,
-      stockItemName: l.stock_item_id ? (stockNames.get(l.stock_item_id) ?? null) : null,
       unitCostWithoutVat: fromCents(l.unit_cost_without_vat),
       totalWithVat: fromCents(l.total_with_vat),
     }));
+  }
+
+  async planningInvoices(organizationId: OrganizationId, supplierId: string, since: string): Promise<SupplierPlanningInvoicesDto> {
+    const db = () => this.scopedQuery(organizationId);
+
+    const inv = await db()
+      .table("invoices")
+      .select("id, invoice_date, subtotal_without_vat, status")
+      .eq("supplier_id", supplierId)
+      .eq("document_type", "invoice")
+      .gte("invoice_date", since);
+    if (inv.error) throw new Error(inv.error.message);
+    const invoices = ((inv.data ?? []) as unknown as Array<{ id: string; invoice_date: string; subtotal_without_vat: number; status: string }>)
+      .filter((r) => !EXCLUDED_STATUSES.includes(r.status))
+      .map((r) => ({ id: r.id, date: r.invoice_date.slice(0, 10), netCents: Number(r.subtotal_without_vat) || 0 }));
+    if (invoices.length === 0) return { invoices, lines: [] };
+    const invoiceIds = invoices.map((i) => i.id);
+
+    const lineRows: Array<{ cost_center_category_id: string | null; total_with_vat: number; vat_amount: number }> = [];
+    for (let i = 0; i < invoiceIds.length; i += IN_CHUNK) {
+      const r = await db().table("invoice_lines").select("cost_center_category_id, total_with_vat, vat_amount").in("invoice_id", invoiceIds.slice(i, i + IN_CHUNK));
+      if (r.error) throw new Error(r.error.message);
+      lineRows.push(...((r.data ?? []) as unknown as typeof lineRows));
+    }
+    const lines = lineRows.map((l) => ({
+      categoryId: l.cost_center_category_id,
+      netCents: (Number(l.total_with_vat) || 0) - (Number(l.vat_amount) || 0),
+    }));
+
+    return { invoices, lines };
   }
 }
