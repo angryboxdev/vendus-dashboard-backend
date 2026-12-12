@@ -1,5 +1,8 @@
 import type { Router } from "express";
 import { createScopedQuery } from "../../infra/scoped-db/scoped-query.js";
+import type { ListAccountsForBalancesPort } from "./domain/ports/in/finance-read.port.js";
+import { ListAccountsForBalancesUseCase } from "./application/use-cases/list-accounts-for-balances.use-case.js";
+import { SupabaseAccountsForBalancesAdapter } from "./adapters/out/supabase-accounts-for-balances.adapter.js";
 
 // Adapters out
 import { SupabaseBankRepository } from "./adapters/out/supabase-bank.repository.js";
@@ -48,6 +51,8 @@ export function createBankAccountsModule(): {
   accountRepo: BankAccountRepositoryPort;
   /** bank-statements (Conciliação V2, F3): banco e conta encontrados ou criados a partir do extrato. */
   resolveStatementAccount: ResolveStatementAccountPort;
+  /** cash-flow (F6b-3): contas com o nome do banco, para os saldos do Fluxo de caixa. */
+  listAccountsForBalances: ListAccountsForBalancesPort;
   /** bank-statements (aviso de mês incompleto): contas de todos os bancos, para medir a cobertura dos extratos. */
   listBanks: ListBanksPort;
 } {
@@ -79,5 +84,5 @@ export function createBankAccountsModule(): {
     deleteBankAccount
   );
 
-  return { router: controller.router, accountRepo, resolveStatementAccount: new ResolveStatementAccountUseCase(bankRepo, accountRepo), listBanks };
+  return { router: controller.router, accountRepo, resolveStatementAccount: new ResolveStatementAccountUseCase(bankRepo, accountRepo), listBanks, listAccountsForBalances: new ListAccountsForBalancesUseCase(new SupabaseAccountsForBalancesAdapter(createScopedQuery)) };
 }

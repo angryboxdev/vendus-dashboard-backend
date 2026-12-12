@@ -242,6 +242,7 @@ secção "Cross-módulo", para o outro lado desta ligação.
 
 ### Entrada (use cases)
 
+- `MovementFinanceReadUseCase` (`BankMovementFinanceReadPort`, `domain/ports/in/finance-read.port.ts`; devolvido como `movementFinanceRead` para o cash-flow) — débitos com ligações, créditos, valor já ligado a cada fatura e movimentos do último dia de uma conta (saldo). F6b-3.
 Todos os ports abaixo recebem `organizationId: OrganizationId` — nos que já
 tomavam um objecto, é mais um campo; nos que tomavam um primitivo isolado
 ou nada, o `execute()` passou a tomar um objecto nomeado.
@@ -312,6 +313,7 @@ o último (ver secção "Isolamento por organização" acima).
 
 ### Saída
 
+- **`SupabaseMovementFinanceReadAdapter`** → `bank_movements` + `bank_movement_entity_links` (só leitura) para o Fluxo de caixa / DRE (SQL vindo do cash-flow, F6b-3).
 Todos os adapters de tabela recebem o `ScopedQueryFactory`
 (`createScopedQuery`) no construtor, não um `SupabaseClient`, e chamam
 `this.scopedQuery(organizationId).table(...)` por operação (D2) — 9 dos 13

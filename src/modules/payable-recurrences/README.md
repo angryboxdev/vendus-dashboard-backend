@@ -233,6 +233,7 @@ Resumo aplicado aqui:
 
 ### Entrada (use cases)
 
+- `OccurrenceFinanceReadUseCase` (`OccurrenceFinanceReadPort`, `occurrenceFinanceRead` para o cash-flow) — fatura, categoria do contrato, mês e nome das ocorrências conciliadas (F6b-3).
 **Recorrências:**
 - `CreateRecurrencePort` — cria nova recorrência. `CreateRecurrenceCommand` inclui `organizationId`.
 - `UpdateRecurrencePort` — edita campos (não altera ocorrências existentes). `UpdateRecurrenceCommand = { organizationId, id, ... }`.
@@ -293,6 +294,7 @@ excepto `DocumentStoragePort.store`, onde é o último (ver secção acima).
 
 ### Saída
 
+- `SupabaseOccurrenceFinanceReadAdapter` → `recurring_occurrences` + `recurring_contracts` (só leitura) para o Fluxo de caixa / DRE (SQL vindo do cash-flow, F6b-3).
 Todos os adapters de tabela recebem o `ScopedQueryFactory` (`createScopedQuery`)
 no construtor — nenhum guarda um `SupabaseClient` — e chamam
 `this.scopedQuery(organizationId).table(...)` por operação (D2, spec B2

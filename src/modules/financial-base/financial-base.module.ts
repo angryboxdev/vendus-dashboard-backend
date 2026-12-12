@@ -1,6 +1,9 @@
 import type { CreateCostCenterCategoryPort } from "./domain/ports/in/cost-center-category.ports.js";
 import type { Router } from "express";
 import { createScopedQuery } from "../../infra/scoped-db/scoped-query.js";
+import type { GetCostCenterCatalogPort } from "./domain/ports/in/cost-center-catalog.port.js";
+import { GetCostCenterCatalogUseCase } from "./application/use-cases/get-cost-center-catalog.use-case.js";
+import { SupabaseCostCenterCatalogAdapter } from "./adapters/out/supabase-cost-center-catalog.adapter.js";
 import type { CreateSupplierPort, GetSupplierPort, ListSuppliersPort, UpdateSupplierPort } from "./domain/ports/in/supplier.ports.js";
 import type { ListCostCenterCategoriesPort } from "./domain/ports/in/cost-center-category.ports.js";
 
@@ -80,6 +83,8 @@ export function createFinancialBaseModule(): {
   supplierLocationRules: SupplierLocationRulesPort;
   /** Módulo invoices (D10): logótipo do fornecedor tirado das faturas. */
   updateSupplier: UpdateSupplierPort;
+  /** Módulo cash-flow: catálogo de centros de custo do Fluxo de caixa / DRE (F6b-3). */
+  getCostCenterCatalog: GetCostCenterCatalogPort;
 } {
   // Adapters de saída
   const groupRepository = new SupabaseCostCenterGroupRepository(createScopedQuery);
@@ -185,5 +190,6 @@ export function createFinancialBaseModule(): {
     listSuppliers,
     supplierLocationRules,
     updateSupplier,
+    getCostCenterCatalog: new GetCostCenterCatalogUseCase(new SupabaseCostCenterCatalogAdapter(createScopedQuery)),
   };
 }

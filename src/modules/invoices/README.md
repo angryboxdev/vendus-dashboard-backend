@@ -167,6 +167,7 @@ upload (ver "Decisões de design").
 
 ### Entrada (use cases)
 
+- `InvoiceFinanceReadUseCase` (`InvoiceFinanceReadPort`, `domain/ports/in/finance-read.ports.ts`; devolvido como `invoiceFinanceRead` para o cash-flow) — categoria das faturas (cabeçalho, linhas, repartições), faturas por pagar com competência no período e IVA médio por categoria. F6b-3: só este módulo lê estas tabelas.
 - `GetInvoiceAlertsPort` também é devolvido pelo composition root (`getInvoiceAlerts`, 2026-10-26) para o módulo `cash-flow` mostrar as faturas por rever (`pendingReviewCount`) no painel «Para tratar».
 - `CreateInvoiceUseCase` — criação manual com linhas opcionais; cria payable entry se dueDate presente.
 - `UpdateInvoiceUseCase` — actualiza campos do cabeçalho (inclui novos campos de classificação financeira, incluindo `stockReviewOverride`/`stockReviewOverrideReason`). Quando `invoiceNumber` muda: (1) valida duplicado por NIF (se disponível) ou por `supplierId`; (2) propaga o novo número ao payable entry (`renumberByInvoiceId`) e aos links de conciliação bancária (`renumberLinksForInvoice`). Quando `stockReviewOverride` muda, corre primeiro o guard partilhado contra revisão de stock órfã (ver "Decisões de design").
@@ -227,6 +228,7 @@ upload (ver "Decisões de design").
 
 ### Saída
 
+- **`SupabaseInvoiceFinanceReadAdapter`** → `invoices`, `invoice_allocations`, `invoice_lines` (só leitura) para o Fluxo de caixa / DRE (SQL vindo do cash-flow, F6b-3).
 Nenhum adapter guarda um `SupabaseClient`: todos (excepto os dois abaixo que
 não tocam a base de dados) recebem o factory `createScopedQuery`
 (`ScopedQueryFactory`, `src/infra/scoped-db/scoped-query.ts`) injectado pelo

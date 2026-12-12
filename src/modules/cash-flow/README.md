@@ -150,17 +150,13 @@ restaurante tem competência no Vendus; o banco serve para conferir, e um dia de
 
 - `SalesAnalysisPlatformSalesAdapter` → `GetStoredMonthTotalsPort` do módulo `sales-analysis` (canais da AirMenu; ligado em `server.ts`, que instancia a Análise de Vendas antes do cash-flow).
 - `DeliveryPlatformsStatementsAdapter` → `GetPlatformMarginReportPort` do módulo `delivery-platforms` (ligado em `server.ts`).
-- `SupabaseBankMovementReadAdapter` → `bank_movements` (paginado) + `bank_movement_entity_links`.
-- `SupabaseExpenseSourceReadAdapter` → `invoices`, `invoice_lines`, `invoice_allocations`, `payable_entries`, `recurring_occurrences`, `recurring_contracts`; implementa também `UnpaidInvoicesReadPort` (valores das faturas em cêntimos; lê `bank_movement_entity_links` para descontar o já associado).
-- `SupabaseCostCenterCatalogReadAdapter` → `cost_center_groups`, `cost_center_categories`.
+- **Leituras pelos donos (F6b-3, 2026-12-12)** — `owner-reads.adapters.ts`: este módulo já não lê tabelas de outros módulos. `BankStatementsMovementReadAdapter` → `BankMovementFinanceReadPort` (bank-statements: movimentos paginados + ligações); `OwnersExpenseSourceReadAdapter` (também `UnpaidInvoicesReadPort`) → `InvoiceFinanceReadPort` (invoices: cabeçalho, linhas, repartições, por pagar), `allocatedToInvoices` do bank-statements (desconta o já associado), `PayableFinanceReadPort` (payable-entries) e `OccurrenceFinanceReadPort` (payable-recurrences: ocorrência → contrato); `FinancialBaseCostCenterCatalogAdapter` → `GetCostCenterCatalogPort`; `InvoicesCategoryVatRatioAdapter` → `InvoiceFinanceReadPort.recentNetRatios`; `OwnersBankBalanceReadAdapter` → `ListAccountsForBalancesPort` (bank-accounts) + `lastDayMovements` (bank-statements), saldo do dia por `dayClosingBalance`. Portas em `deps.reads` (ligadas em `server.ts`). O SQL foi movido para cada dono sem alterações; comparação a seco antes/depois (5 organizações, jun–dez 2026) igual byte a byte.
 - `BankStatementsMovementKindAdapter` → `DescribeMovementPort` do módulo `bank-statements`.
 - `BankStatementsCoverageAdapter` → `GetStatementCoveragePort` do módulo `bank-statements` (opcional em `CashFlowModuleDeps.getStatementCoverage`; sem ela, `coverage: null`).
 - `PayableEntriesSummaryAdapter` → `GetPayableSummaryPort` do módulo `payable-entries`.
 - `InvoiceAlertsToReviewAdapter` → `GetInvoiceAlertsPort` do módulo `invoices`.
 - `VendusRestaurantSalesAdapter` → `GetSummaryPort` do módulo `vendus` (euros → cêntimos; sem o canal «apps»; bruto por classe de `byPaymentMethod`).
 - `SupabaseDreParametersRepository` → `dre_monthly_parameters` (a única tabela que este módulo escreve).
-- `SupabaseCategoryVatRatioReadAdapter` → `invoices` (cabeçalho, só leitura; até 2000 mais recentes).
-- `SupabaseBankBalanceReadAdapter` → `bank_accounts` (sem cartões de crédito), `banks`, `bank_movements` (só leitura).
 - `FinancialBasePassThroughCategoryAdapter` → `listCostCenterCategories` / `createCostCenterCategory` do `financial-base`; `BankStatementsMovementJustifyAdapter` → `classifyMovement` do `bank-statements` (ligados em `server.ts` por `deps.passThrough`).
 - `VendusDailyPaymentsAdapter` → `GetSummaryPort` do módulo `vendus` (`analytics.dailyPayments`, euros → cêntimos; Eatz, Apps e outros métodos ficam de fora).
 

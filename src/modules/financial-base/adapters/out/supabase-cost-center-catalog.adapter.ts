@@ -1,13 +1,16 @@
 import type { OrganizationId } from "../../../../kernel/organization-id.js";
 import type { ScopedQueryFactory } from "../../../../infra/scoped-db/scoped-query.js";
-import type { CostCenterCatalog } from "../../domain/entities/cash-flow.js";
-import type { CostCenterCatalogReadPort } from "../../domain/ports/out/cost-center-catalog-read.port.js";
+import type { CostCenterCatalogDto } from "../../domain/ports/in/cost-center-catalog.port.js";
+import type { CostCenterCatalogStorePort } from "../../domain/ports/out/cost-center-catalog-store.port.js";
 
-/** Catálogo de centros de custo da organização (grupos e categorias, incluindo inativos). */
-export class SupabaseCostCenterCatalogReadAdapter implements CostCenterCatalogReadPort {
+/**
+ * Catálogo de centros de custo da organização (grupos e categorias, incluindo inativos), só leitura.
+ * SQL vindo do módulo cash-flow (F6b-3), igual.
+ */
+export class SupabaseCostCenterCatalogAdapter implements CostCenterCatalogStorePort {
   constructor(private readonly scopedQuery: ScopedQueryFactory) {}
 
-  async load(organizationId: OrganizationId): Promise<CostCenterCatalog> {
+  async execute(organizationId: OrganizationId): Promise<CostCenterCatalogDto> {
     const [groups, categories] = await Promise.all([
       this.scopedQuery(organizationId).table("cost_center_groups").select("id, code, name, sort_order"),
       this.scopedQuery(organizationId).table("cost_center_categories").select("id, group_id, code, name, financial_type"),

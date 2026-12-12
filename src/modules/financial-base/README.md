@@ -121,6 +121,7 @@ módulo.
 
 ### Entrada (use cases)
 
+- `GetCostCenterCatalogUseCase` (`GetCostCenterCatalogPort`, `getCostCenterCatalog` para o cash-flow) — grupos e categorias de centros de custo, incluindo inativos (F6b-3).
 **Grupos de centros de custo**
 - `ListCostCenterGroupsPort` — lista com filtro opcional `isActive`.
 - `GetCostCenterGroupPort` — por id; lança `CostCenterGroupNotFoundError`.
@@ -178,6 +179,7 @@ módulo.
 
 ### Saída
 
+- **`SupabaseCostCenterCatalogAdapter`** → `cost_center_groups` + `cost_center_categories` (só leitura) para o Fluxo de caixa / DRE (SQL vindo do cash-flow, F6b-3).
 - `SupabaseCostCenterGroupRepository` → implementa `CostCenterGroupRepositoryPort` na tabela `cost_center_groups`, via `ScopedQuery`.
 - `SupabaseCostCenterCategoryRepository` → implementa `CostCenterCategoryRepositoryPort` na tabela `cost_center_categories`, via `ScopedQuery`.
 - `SupabaseSupplierRepository` → implementa `SupplierRepositoryPort` na tabela `suppliers`, via `ScopedQuery`.

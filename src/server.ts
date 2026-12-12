@@ -1879,6 +1879,14 @@ const salesAnalysisModule = createSalesAnalysisModule(vendusModule.getSummary, a
 });
 
 const cashFlowModule = createCashFlowModule({
+  reads: {
+    bankMovements: bankStatementsModule.movementFinanceRead,
+    invoices: invoicesModule.invoiceFinanceRead,
+    payables: payableEntriesModule.payableFinanceRead,
+    occurrences: payableRecurrencesModule.occurrenceFinanceRead,
+    bankAccounts: bankAccountsModule.listAccountsForBalances,
+    costCenterCatalog: financialBaseModule.getCostCenterCatalog,
+  },
   describeMovement: bankStatementsModule.describeMovement,
   getStatementCoverage: bankStatementsModule.getStatementCoverage,
   getPayableSummary: payableEntriesModule.getPayableSummary,

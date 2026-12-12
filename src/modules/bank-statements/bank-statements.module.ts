@@ -27,6 +27,9 @@ import { SupabaseInvoiceMatchReadAdapter } from "./adapters/out/supabase-invoice
 import { SupabasePayableEntryMatchReadAdapter } from "./adapters/out/supabase-payable-entry-match-read.adapter.js";
 import { SupabaseMovementMatchHintAdapter } from "./adapters/out/supabase-movement-match-hint.adapter.js";
 import { SupabaseBankMovementEntityLinkRepository } from "./adapters/out/supabase-bank-movement-entity-link.repository.js";
+import type { BankMovementFinanceReadPort } from "./domain/ports/in/finance-read.port.js";
+import { MovementFinanceReadUseCase } from "./application/use-cases/movement-finance-read.use-case.js";
+import { SupabaseMovementFinanceReadAdapter } from "./adapters/out/supabase-movement-finance-read.adapter.js";
 import { InvoicesReconciliationWriteAdapter } from "./adapters/out/invoices-reconciliation-write.adapter.js";
 import { SupabaseGroupedSettlementWriteAdapter } from "./adapters/out/supabase-grouped-settlement-write.adapter.js";
 import { FinancialBaseSupplierNameReadAdapter } from "./adapters/out/financial-base-supplier-name-read.adapter.js";
@@ -112,7 +115,7 @@ export function createBankStatementsModule(
   invoicePayment: { settle: SettleInvoiceFromBankPort; reopen: ReopenInvoiceFromBankPort; reconciliationStatus: SetInvoiceReconciliationStatusPort },
   /** Porta do módulo bank-accounts: contas de todos os bancos, para a cobertura dos extratos (aviso de mês incompleto). */
   listBanks: ListBanksPort,
-): { router: Router; describeMovement: DescribeMovementPort; getStatementCoverage: GetStatementCoveragePort; createReconciliationRule: CreateReconciliationRulePort; listAccountMovements: ListAccountMovementsPort; classifyMovement: ClassifyMovementPort } {
+): { router: Router; describeMovement: DescribeMovementPort; getStatementCoverage: GetStatementCoveragePort; createReconciliationRule: CreateReconciliationRulePort; listAccountMovements: ListAccountMovementsPort; classifyMovement: ClassifyMovementPort; movementFinanceRead: BankMovementFinanceReadPort } {
   // V2 (F3): banco e conta encontrados ou criados a partir do extrato (módulo bank-accounts, D10).
   const accountResolver = resolveStatementAccount ? new BankAccountsStatementAccountAdapter(resolveStatementAccount) : undefined;
   // Adapters out
@@ -235,5 +238,7 @@ export function createBankStatementsModule(
     listAccountMovements: new ListAccountMovementsUseCase(movementRepo),
     // Para o cash-flow: confirmar uma passagem justifica os dois movimentos como no painel.
     classifyMovement,
+    // Para o cash-flow: movimentos, ligações e saldos do Fluxo de caixa / DRE (F6b-3).
+    movementFinanceRead: new MovementFinanceReadUseCase(new SupabaseMovementFinanceReadAdapter(createScopedQuery)),
   };
 }

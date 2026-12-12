@@ -1,6 +1,6 @@
 # Financeiro interligado: uma só verdade por informação
 
-Status: aprovado 2026-12-11 (grilling) — F0, F1, F2, F3a, F3b e F4 feitas, F5 aplicada em produção 2026-12-12 (15 faturas), F6a (frontend) feita; F6b-1 (escritas por portas) feita 2026-12-12; F6b-2 (função SQL) preparada, migração 20261231210000 por aplicar; F6b-3 (leituras) por autorizar; migração 20261231200000 por aplicar
+Status: aprovado 2026-12-11 (grilling) — F0, F1, F2, F3a, F3b e F4 feitas, F5 aplicada em produção 2026-12-12 (15 faturas), F6a (frontend) feita; F6b-1 (escritas por portas) feita 2026-12-12; F6b-2 (função SQL) preparada, migração 20261231210000 por aplicar; F6b-3 (leituras do cash-flow) feita 2026-12-12; migração 20261231200000 por aplicar
 Ramo: `faturas-v2` (backend; frontend no ramo de mesmo nome quando houver alterações)
 Âmbito: **funcionamento**, não visual. Faturas, Recorrências (incl. empréstimos), Bancos/Conciliação,
 Fluxo de caixa + DRE, Contabilidade/IVA. Stock e Fechos de caixa ficam fora.
@@ -128,6 +128,8 @@ Leituras (22): cash-flow 5 (a maior: `supabase-expense-source-read` lê 7 tabela
 **F6b-1 feita (2026-12-12, sem migrações nem rotas):** as 4 escritas passam pelo dono da tabela — ocorrências por `SyncOccurrencePaymentFromInvoicePort` (pela entidade; ao reabrir limpa também método/notas/conta), contas a pagar por `InvoicePayablesPort` (SQL movido para o payable-entries, igual), estado de conciliação por `SetInvoiceReconciliationStatusPort` (SQL movido para o invoices, igual; também a reparação F5). Removido o `PayableEntryWritePort` do payable-recurrences (nunca usado). Testes de equivalência com fakes.
 
 **F6b-2 preparada (2026-12-12):** migração `20261231210000_grouped_settlement_no_invoice_writes` (por aplicar; rollback repõe a função de `20260930130000`) — a liquidação agrupada deixa de gravar `reconciliation_status`/`status`/`paid_at` nas faturas; o decorador calcula a cobertura pelas ligações e grava pelas portas das Faturas (notas de crédito como na conciliação simples). Código compatível com a função antiga. Simulação a seco: 2 liquidações agrupadas, 4 documentos, 0 diferenças; a migração não altera dados.
+
+**F6b-3 feita (2026-12-12, sem migrações nem rotas):** o cash-flow deixou de ler tabelas de outros módulos — 5 adapters (movimentos, fontes de despesa, catálogo, IVA médio, saldos) passaram a delegar em portas de entrada de 6 donos (bank-statements, invoices, payable-entries, payable-recurrences, bank-accounts, financial-base), com o SQL movido sem alterações. Comparação a seco antes/depois do que os adapters devolvem (5 organizações, jun–dez 2026): igual byte a byte. Ficam por migrar as leituras cruzadas de bank-statements (4), payable-recurrences (4), invoices (9) e payable-entries (1).
 
 Proposta: F6b-1 as escritas por portas de entrada do dono (ligadas em `server.ts`), F6b-2 a função SQL (migração), F6b-3 as leituras do cash-flow, depois as restantes, módulo a módulo. Sem mudança de comportamento; cada passo com teste de equivalência.
 

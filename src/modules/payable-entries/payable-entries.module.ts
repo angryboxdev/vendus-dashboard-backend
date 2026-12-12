@@ -19,10 +19,16 @@ import type { InvoicePayablesPort } from "./domain/ports/in/invoice-payables.por
 import { InvoicePayablesUseCase } from "./application/use-cases/invoice-payables.use-case.js";
 import { SupabaseInvoicePayablesAdapter } from "./adapters/out/supabase-invoice-payables.adapter.js";
 
+import type { PayableFinanceReadPort } from "./domain/ports/in/finance-read.port.js";
+import { PayableFinanceReadUseCase } from "./application/use-cases/payable-finance-read.use-case.js";
+import { SupabasePayableFinanceReadAdapter } from "./adapters/out/supabase-payable-finance-read.adapter.js";
+
 export interface PayableEntriesModule {
   router: Router;
   /** Módulo cash-flow (D10): valor a pagar e em atraso no painel «Para tratar». */
   getPayableSummary: GetPayableSummaryPort;
+  /** Módulo cash-flow: fatura e centro de custo das contas a pagar conciliadas (F6b-3). */
+  payableFinanceRead: PayableFinanceReadPort;
 }
 
 /**
@@ -63,5 +69,5 @@ export function createPayableEntriesModule(markInvoicePaid: MarkInvoicePaidPort)
     getPayableCalendar: new GetPayableCalendarUseCase(payableRepo),
   });
 
-  return { router, getPayableSummary };
+  return { router, getPayableSummary, payableFinanceRead: new PayableFinanceReadUseCase(new SupabasePayableFinanceReadAdapter(createScopedQuery)) };
 }

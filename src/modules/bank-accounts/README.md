@@ -131,6 +131,7 @@ voltou a valer, agora com `organizationId` explícito dos dois lados.
 
 ### Entrada (use cases)
 
+- `ListAccountsForBalancesUseCase` (`ListAccountsForBalancesPort`, `domain/ports/in/finance-read.port.ts`; `listAccountsForBalances` para o cash-flow) — contas com o nome do banco, para os saldos do Fluxo de caixa (F6b-3).
 - `CreateBankPort` — cria banco. `CreateBankCommand` inclui `organizationId`.
 - `ListBanksPort` — lista bancos com contagem de contas. `ListBanksQuery = { organizationId }`.
 - `GetBankPort` — detalhe banco + todas as suas contas. `GetBankQuery = { organizationId, id }`.
@@ -163,6 +164,7 @@ Em ambos, `organizationId` é sempre o primeiro parâmetro do método (D2).
 
 ### Saída
 
+- **`SupabaseAccountsForBalancesAdapter`** → `bank_accounts` + `banks` (só leitura), SQL vindo do cash-flow (F6b-3).
 - `SupabaseBankRepository` → tabela `banks`, via `ScopedQueryFactory` (D2) — não guarda um `SupabaseClient`.
 - `SupabaseBankAccountRepository` → tabela `bank_accounts` (e `bank_statement_imports` em `countStatements`), via `ScopedQueryFactory`. Também exposta directamente ao módulo bank-statements como `accountRepo` (ver secção "Cross-módulo" abaixo).
 

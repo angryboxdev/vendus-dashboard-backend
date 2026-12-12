@@ -129,6 +129,7 @@ ticket do respectivo módulo.
 
 ### Entrada (use cases)
 
+- `PayableFinanceReadUseCase` (`PayableFinanceReadPort`, `payableFinanceRead` para o cash-flow) — fatura e centro de custo das contas a pagar conciliadas (F6b-3).
 - `GetPayableSummaryPort` também é devolvido pelo composition root (`getPayableSummary`, 2026-10-26) para o módulo `cash-flow` mostrar o «A pagar / em atraso» no painel «Para tratar».
 - `CreatePayableEntryPort` — cria entrada manual (sem fatura). `CreatePayableEntryCommand` inclui `organizationId`.
 - `UpdatePayableEntryPort` — edita campos de uma entrada não cancelada. `UpdatePayableEntryCommand` inclui `organizationId`.
@@ -159,6 +160,7 @@ Em ambos, `organizationId` é sempre o primeiro parâmetro do método (D2).
 
 ### Saída
 
+- `SupabasePayableFinanceReadAdapter` → `payable_entries` (só leitura) para o Fluxo de caixa / DRE (SQL vindo do cash-flow, F6b-3).
 - `SupabasePayableEntryRepository` → tabela `payable_entries`, via `ScopedQueryFactory` (D2) — não guarda um `SupabaseClient`.
 - `SupabaseInvoiceReadAdapter` → tabela `invoices` (sem importar o módulo `invoices`), via `ScopedQueryFactory`.
 - `SupabaseInvoicePayablesAdapter` → `payable_entries` para a porta `InvoicePayablesPort` (SQL movido do módulo invoices, igual).
