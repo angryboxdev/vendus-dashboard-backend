@@ -205,9 +205,8 @@ Resumo aplicado aqui:
 - **Adapters**: recebem o `ScopedQueryFactory` (`createScopedQuery`) no
   construtor, não um `SupabaseClient`, e chamam
   `this.scopedQuery(organizationId).table(...)` por operação — ver
-  `SupabaseRecurrenceRepository`/`SupabaseOccurrenceRepository` e os dois
-  adapters cross-módulo (`SupabaseInvoiceReadAdapter`,
-  `SupabaseBankMovementLinkReadAdapter`).
+  `SupabaseRecurrenceRepository`/`SupabaseOccurrenceRepository` (as leituras de
+  outros módulos passaram para as portas dos donos na F6b-5 — ver Adapters).
 - **Geração em lote** (`GenerateBatchOccurrencesUseCase`): chama
   `occurrenceRepo.save(organizationId, …)` uma vez por ocorrência gerada; cada
   chamada passa pelo mesmo helper escopado, que stampa `org_id`, pelo que
@@ -304,11 +303,8 @@ ticket 06).
 
 - `SupabaseRecurrenceRepository` → implementa `RecurrenceRepositoryPort` na tabela `recurring_contracts`, via `ScopedQueryFactory`.
 - `SupabaseOccurrenceRepository` → implementa `OccurrenceRepositoryPort` na tabela `recurring_occurrences`, via `ScopedQueryFactory`.
-- `SupabaseInvoiceReadAdapter` → cross-módulo, acede directamente à tabela `invoices`, via `ScopedQueryFactory`.
+- **Leituras pelos donos (F6b-5, 2026-12-12)** — `owner-reads.adapters.ts`: `InvoiceReadPort` ← `RecurrenceInvoiceReadPort` (invoices, `createRecurrenceInvoiceRead()`); `BankMovementLinkReadPort` e `InvoiceAllocatedAmountReadPort` ← `RecurrenceBankReadPort` (bank-statements, `createRecurrenceBankRead()`; ligações `recurrence_occurrence` → movimentos, e soma com sinal do valor ligado às faturas); `EmployeeDirectoryReadPort` ← `EmployeeDirectoryPort` (people, `createEmployeeDirectory()`). Fábricas à parte porque este módulo é criado antes desses no `server.ts`; passadas em `deps.reads`. O SQL foi movido sem alterações; comparação a seco antes/depois igual byte a byte (5 organizações; as ligações de ocorrências só existem depois da migração `20261231200000`, por isso essa leitura tem ainda teste unitário). Este módulo já só lê as suas próprias tabelas.
 - `SupabaseRecurrenceDocumentStorageAdapter` → implementa `DocumentStoragePort` no bucket Supabase Storage `recurrence-documents`. Não recebe `SupabaseClient` nem `ScopedQueryFactory` no construtor: delega para o wrapper `objectStorage` de `src/infra/scoped-db/` (spec B2 ticket 01/D10) — esse folder é o único lugar em `src/**` autorizado a importar `@supabase/supabase-js`. `store()` passa `organizationId` ao wrapper (ADR-0015), mas este bucket não optou por prefixação (DB4) — o caminho fica igual.
-- `SupabaseEmployeeDirectoryReadAdapter` → cross-módulo; lê `hr_employees` (`id, full_name, status`, paginado) via `ScopedQueryFactory`, sem importar código do RH. Implementa `EmployeeDirectoryReadPort`.
-- `SupabaseBankMovementLinkReadAdapter` → cross-módulo; lê `bank_movements WHERE matched_entity_type = 'recurrence_occurrence' AND matched_entity_id IN (...)` via `ScopedQueryFactory`, sem importar código de `bank-statements`. Implementa `BankMovementLinkReadPort`.
-- `SupabaseInvoiceAllocatedAmountReadAdapter` → cross-módulo; lê `bank_movement_entity_links WHERE entity_type = 'invoice' AND entity_id IN (...)` via `ScopedQueryFactory`, sem importar código de `bank-statements`. Implementa `InvoiceAllocatedAmountReadPort`.
 
 ---
 
@@ -550,4 +546,4 @@ sem fatura pelo nome de quem recebe, para o bank-statements ligar pagamentos de 
 
 ### Movimentos ligados pela tabela de ligações (2026-12-11, ADR-0051)
 
-`SupabaseBankMovementLinkReadAdapter` lê `bank_movement_entity_links` (`entity_type = recurrence_occurrence`) e depois os movimentos, em vez de `bank_movements.matched_entity_*`. Precisa da migração `20261231200000_bank_links_recurrence_occurrence` (que reconstrói as ligações antigas).
+A leitura dos movimentos das ocorrências (desde a F6b-5 `SupabaseRecurrenceBankReadAdapter` do bank-statements) lê `bank_movement_entity_links` (`entity_type = recurrence_occurrence`) e depois os movimentos, em vez de `bank_movements.matched_entity_*`. Precisa da migração `20261231200000_bank_links_recurrence_occurrence` (que reconstrói as ligações antigas).

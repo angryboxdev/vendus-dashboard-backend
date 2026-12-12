@@ -5,6 +5,9 @@ import { SetInvoiceReconciliationStatusUseCase } from "./application/use-cases/s
 import { SupabaseInvoiceReconciliationStatusAdapter } from "./adapters/out/supabase-invoice-reconciliation-status.adapter.js";
 import type { InvoiceFinanceReadPort } from "./domain/ports/in/finance-read.ports.js";
 import type { InvoiceBankMatchReadPort } from "./domain/ports/in/bank-match-read.port.js";
+import type { RecurrenceInvoiceReadPort } from "./domain/ports/in/recurrence-read.port.js";
+import { RecurrenceInvoiceReadUseCase } from "./application/use-cases/recurrence-invoice-read.use-case.js";
+import { SupabaseRecurrenceInvoiceReadAdapter } from "./adapters/out/supabase-recurrence-invoice-read.adapter.js";
 import { InvoiceBankMatchReadUseCase } from "./application/use-cases/invoice-bank-match-read.use-case.js";
 import { SupabaseInvoiceBankMatchReadAdapter } from "./adapters/out/supabase-invoice-bank-match-read.adapter.js";
 import { InvoiceFinanceReadUseCase } from "./application/use-cases/invoice-finance-read.use-case.js";
@@ -113,6 +116,14 @@ import type {
 } from "../stock-purchase-review/domain/ports/in/stock-purchase-review.ports.js";
 import type { ProcessDirectDebitsPort, ListInvoicesPort, ListInvoiceLinesPort, GetInvoicePort, GetInvoiceAlertsPort, MarkInvoicePaidPort } from "./domain/ports/in/invoice.ports.js";
 import type { Router } from "express";
+
+/**
+ * Faturas para o módulo payable-recurrences (F6b-5). À parte do módulo porque as Recorrências são criadas
+ * antes das faturas no `server.ts` (o módulo das faturas recebe portas delas).
+ */
+export function createRecurrenceInvoiceRead(): RecurrenceInvoiceReadPort {
+  return new RecurrenceInvoiceReadUseCase(new SupabaseRecurrenceInvoiceReadAdapter(createScopedQuery));
+}
 
 export interface InvoicesModule {
   router: Router;

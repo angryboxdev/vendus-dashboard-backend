@@ -26,6 +26,9 @@ import { SupabaseBankReconciliationRuleRepository } from "./adapters/out/supabas
 import { SupabaseMovementMatchHintAdapter } from "./adapters/out/supabase-movement-match-hint.adapter.js";
 import { SupabaseBankMovementEntityLinkRepository } from "./adapters/out/supabase-bank-movement-entity-link.repository.js";
 import type { BankMovementFinanceReadPort } from "./domain/ports/in/finance-read.port.js";
+import type { RecurrenceBankReadPort } from "./domain/ports/in/recurrence-read.port.js";
+import { RecurrenceBankReadUseCase } from "./application/use-cases/recurrence-bank-read.use-case.js";
+import { SupabaseRecurrenceBankReadAdapter } from "./adapters/out/supabase-recurrence-bank-read.adapter.js";
 import { MovementFinanceReadUseCase } from "./application/use-cases/movement-finance-read.use-case.js";
 import { SupabaseMovementFinanceReadAdapter } from "./adapters/out/supabase-movement-finance-read.adapter.js";
 import { InvoicesReconciliationWriteAdapter } from "./adapters/out/invoices-reconciliation-write.adapter.js";
@@ -77,6 +80,14 @@ import { GetStatementCoverageUseCase } from "./application/use-cases/get-stateme
 import { BankAccountsCoverageAccountsAdapter } from "./adapters/out/bank-accounts-coverage-accounts.adapter.js";
 import { SupabaseMovementDaysReadAdapter } from "./adapters/out/supabase-movement-days-read.adapter.js";
 import type { ListSuppliersPort } from "../financial-base/domain/ports/in/supplier.ports.js";
+
+/**
+ * Movimentos e valores ligados para o módulo payable-recurrences (F6b-5). À parte do módulo porque as
+ * Recorrências são criadas antes deste no `server.ts` (este módulo recebe portas delas).
+ */
+export function createRecurrenceBankRead(): RecurrenceBankReadPort {
+  return new RecurrenceBankReadUseCase(new SupabaseRecurrenceBankReadAdapter(createScopedQuery));
+}
 
 /**
  * Composition root for the bank-statements module (spec B2 ticket 09).

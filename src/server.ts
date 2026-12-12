@@ -15,14 +15,14 @@ import { stockRoutes } from "./routes/stockRoutes.js";
 import { createCashClosingsModule } from "./modules/cash-closings/cash-closings.module.js";
 import { createKdsModule } from "./modules/kds/kds.module.js";
 import { createFinancialBaseModule } from "./modules/financial-base/financial-base.module.js";
-import { createInvoicesModule } from "./modules/invoices/invoices.module.js";
+import { createInvoicesModule, createRecurrenceInvoiceRead } from "./modules/invoices/invoices.module.js";
 import { createInvoiceEmailIntakeModule } from "./modules/invoice-email-intake/invoice-email-intake.module.js";
 import { RESEND_WEBHOOK_MAX_BODY } from "./modules/invoice-email-intake/adapters/in/resend-webhook.controller.js";
 import { createFiscalDocumentsModule } from "./modules/fiscal-documents/fiscal-documents.module.js";
 import { createInvoicePayables, createPayableBankMatchRead, createPayableEntriesModule } from "./modules/payable-entries/payable-entries.module.js";
 import { createPayableRecurrencesModule } from "./modules/payable-recurrences/payable-recurrences.module.js";
 import { createBankAccountsModule } from "./modules/bank-accounts/bank-accounts.module.js";
-import { createBankStatementsModule } from "./modules/bank-statements/bank-statements.module.js";
+import { createBankStatementsModule, createRecurrenceBankRead } from "./modules/bank-statements/bank-statements.module.js";
 import { createAirMenuModule } from "./modules/air-menu/air-menu.module.js";
 import { createVendusModule, resolveVendusBootConfig } from "./modules/vendus/vendus.module.js";
 import { setVendusApiKey } from "./infra/vendusClient.js";
@@ -70,7 +70,7 @@ import { createSettingsModule } from "./modules/settings/settings.module.js";
 import { createAuditModule } from "./modules/audit/audit.module.js";
 import { createOrgStructureModule } from "./modules/org-structure/org-structure.module.js";
 import { createNotificationsModule } from "./modules/notifications/notifications.module.js";
-import { createPeopleModule } from "./modules/people/people.module.js";
+import { createEmployeeDirectory, createPeopleModule } from "./modules/people/people.module.js";
 import { createIdentityDocumentsModule } from "./modules/identity-documents/identity-documents.module.js";
 import { createTimeBaseModule } from "./modules/time-base/time-base.module.js";
 import { createAttendanceModule } from "./modules/attendance/attendance.module.js";
@@ -311,6 +311,8 @@ const suggestStockRoutingProxy: SuggestStockRoutingPort = {
 const fiscalDocumentsModule = createFiscalDocumentsModule();
 // Criado antes das faturas: estas associam cada fatura lançada à recorrência (router montado mais abaixo).
 const payableRecurrencesModule = createPayableRecurrencesModule({
+  // Leituras dos donos (F6b-5): faturas, banco e colaboradores, criadas antes dos respetivos módulos.
+  reads: { invoices: createRecurrenceInvoiceRead(), bank: createRecurrenceBankRead(), employees: createEmployeeDirectory() },
   // Ocorrência com fatura: paga-se a fatura (a ocorrência acompanha). O módulo das faturas é criado logo
   // abaixo; a chamada só acontece num pedido, quando já existe.
   invoicePayment: {

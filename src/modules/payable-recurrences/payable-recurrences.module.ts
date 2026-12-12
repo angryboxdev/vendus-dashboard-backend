@@ -16,11 +16,16 @@ import { SupabaseOccurrenceFinanceReadAdapter } from "./adapters/out/supabase-oc
 // Adapters out
 import { SupabaseRecurrenceRepository } from "./adapters/out/supabase-recurrence.repository.js";
 import { SupabaseOccurrenceRepository } from "./adapters/out/supabase-occurrence.repository.js";
-import { SupabaseInvoiceReadAdapter } from "./adapters/out/supabase-invoice-read.adapter.js";
 import { SupabaseRecurrenceDocumentStorageAdapter } from "./adapters/out/supabase-document-storage.adapter.js";
-import { SupabaseBankMovementLinkReadAdapter } from "./adapters/out/supabase-bank-movement-link-read.adapter.js";
-import { SupabaseInvoiceAllocatedAmountReadAdapter } from "./adapters/out/supabase-invoice-allocated-amount-read.adapter.js";
-import { SupabaseEmployeeDirectoryReadAdapter } from "./adapters/out/supabase-employee-directory-read.adapter.js";
+import {
+  BankStatementsInvoiceAllocatedAmountAdapter,
+  BankStatementsMovementLinkReadAdapter,
+  invoicesReadAdapter,
+  peopleEmployeeDirectoryAdapter,
+} from "./adapters/out/owner-reads.adapters.js";
+import type { RecurrenceInvoiceReadPort } from "../invoices/domain/ports/in/recurrence-read.port.js";
+import type { RecurrenceBankReadPort } from "../bank-statements/domain/ports/in/recurrence-read.port.js";
+import type { EmployeeDirectoryPort } from "../people/domain/ports/in/employee-directory.port.js";
 
 // Use cases — recorrências
 import { CreateRecurrenceUseCase } from "./application/use-cases/create-recurrence.use-case.js";
@@ -99,19 +104,25 @@ export interface PayableRecurrencesModule {
  * interfaces (ports).
  */
 export interface PayableRecurrencesModuleDeps {
+  /**
+   * Leituras dos donos (F6b-5): faturas, banco e colaboradores. Fábricas à parte nesses módulos
+   * (`createRecurrenceInvoiceRead`, `createRecurrenceBankRead`, `createEmployeeDirectory`), porque este
+   * módulo é criado antes deles no `server.ts`.
+   */
+  reads: { invoices: RecurrenceInvoiceReadPort; bank: RecurrenceBankReadPort; employees: EmployeeDirectoryPort };
   /** Ocorrência com fatura → paga a fatura pelo módulo invoices (ligado em server.ts; criado depois deste). */
   invoicePayment?: OccurrenceInvoicePaymentPort;
 }
 
-export function createPayableRecurrencesModule(deps: PayableRecurrencesModuleDeps = {}): PayableRecurrencesModule {
+export function createPayableRecurrencesModule(deps: PayableRecurrencesModuleDeps): PayableRecurrencesModule {
   // Adapters de saída
   const recurrenceRepo = new SupabaseRecurrenceRepository(createScopedQuery);
   const occurrenceRepo = new SupabaseOccurrenceRepository(createScopedQuery);
-  const invoiceRead = new SupabaseInvoiceReadAdapter(createScopedQuery);
+  const invoiceRead = invoicesReadAdapter(deps.reads.invoices);
   const documentStorage = new SupabaseRecurrenceDocumentStorageAdapter();
-  const bankMovementLinkRead = new SupabaseBankMovementLinkReadAdapter(createScopedQuery);
-  const invoiceAllocatedAmountRead = new SupabaseInvoiceAllocatedAmountReadAdapter(createScopedQuery);
-  const employeeDirectory = new SupabaseEmployeeDirectoryReadAdapter(createScopedQuery);
+  const bankMovementLinkRead = new BankStatementsMovementLinkReadAdapter(deps.reads.bank);
+  const invoiceAllocatedAmountRead = new BankStatementsInvoiceAllocatedAmountAdapter(deps.reads.bank);
+  const employeeDirectory = peopleEmployeeDirectoryAdapter(deps.reads.employees);
 
   // Fatura ↔ recorrência
   const linkInvoiceToOccurrence = new LinkInvoiceToOccurrenceUseCase(occurrenceRepo, invoiceRead, deps.invoicePayment);
