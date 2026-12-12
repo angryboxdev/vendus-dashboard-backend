@@ -17,12 +17,17 @@ import path from "node:path";
 import "../config/env.js";
 import { listOrganizations } from "../infra/scoped-db/organization-listing.js";
 import { createScopedQuery } from "../infra/scoped-db/scoped-query.js";
-import { SupabaseCostCenterCategoryReaderAdapter } from "../modules/invoices/adapters/out/supabase-cost-center-category-reader.adapter.js";
 import { SupabaseInvoiceAllocationRepository } from "../modules/invoices/adapters/out/supabase-invoice-allocation.repository.js";
 import { SupabaseInvoiceLineRepository } from "../modules/invoices/adapters/out/supabase-invoice-line.repository.js";
 import { SupabaseInvoiceRepository } from "../modules/invoices/adapters/out/supabase-invoice.repository.js";
-import { SupabaseOrganizationIdentityReadAdapter } from "../modules/invoices/adapters/out/supabase-organization-identity-read.adapter.js";
-import { SupabasePayablesLedgerReadAdapter } from "../modules/invoices/adapters/out/supabase-payables-ledger-read.adapter.js";
+import {
+  FinancialBaseCategoryReaderAdapter,
+  FinancialBaseOrganizationIdentityAdapter,
+  OwnersPayablesLedgerAdapter,
+} from "../modules/invoices/adapters/out/owner-lookups.adapters.js";
+import { createInvoiceLookups } from "../modules/financial-base/financial-base.module.js";
+import { createInvoiceBankAccess } from "../modules/bank-statements/bank-statements.module.js";
+import { createPayableInvoiceSupport } from "../modules/payable-entries/payable-entries.module.js";
 import { GetInvoiceConferenceUseCase } from "../modules/invoices/application/use-cases/get-invoice-conference.use-case.js";
 import { conferenceMarkdown } from "../modules/invoices/domain/services/invoice-conference.service.js";
 
@@ -31,9 +36,9 @@ async function main(): Promise<void> {
   const outDir = process.env.OUT_DIR?.trim();
   const conference = new GetInvoiceConferenceUseCase(
     new SupabaseInvoiceRepository(createScopedQuery),
-    new SupabasePayablesLedgerReadAdapter(createScopedQuery),
-    new SupabaseOrganizationIdentityReadAdapter(createScopedQuery),
-    new SupabaseCostCenterCategoryReaderAdapter(createScopedQuery),
+    new OwnersPayablesLedgerAdapter(createPayableInvoiceSupport(), createInvoiceBankAccess()),
+    new FinancialBaseOrganizationIdentityAdapter(createInvoiceLookups()),
+    new FinancialBaseCategoryReaderAdapter(createInvoiceLookups()),
     new SupabaseInvoiceLineRepository(createScopedQuery),
     new SupabaseInvoiceAllocationRepository(createScopedQuery),
   );

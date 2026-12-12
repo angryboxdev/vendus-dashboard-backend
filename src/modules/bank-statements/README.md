@@ -242,6 +242,7 @@ secção "Cross-módulo", para o outro lado desta ligação.
 
 ### Entrada (use cases)
 
+- `InvoiceBankAccessUseCase` (`InvoiceBankAccessPort`, `createInvoiceBankAccess()` para o módulo invoices e o job de conferência) — movimentos ligados a uma fatura, limpeza das ligações quando a fatura é apagada (apaga e recalcula o estado dos movimentos) ou renumerada, e soma com sinal do valor ligado a cada fatura/conta a pagar (F6b-6).
 - `RecurrenceBankReadUseCase` (`RecurrenceBankReadPort`, `createRecurrenceBankRead()` para o payable-recurrences) — movimentos associados a cada ocorrência (ligações `recurrence_occurrence`) e soma com sinal do valor ligado às faturas (F6b-5).
 - `MovementFinanceReadUseCase` (`BankMovementFinanceReadPort`, `domain/ports/in/finance-read.port.ts`; devolvido como `movementFinanceRead` para o cash-flow) — débitos com ligações, créditos, valor já ligado a cada fatura e movimentos do último dia de uma conta (saldo). F6b-3.
 Todos os ports abaixo recebem `organizationId: OrganizationId` — nos que já
@@ -314,6 +315,7 @@ o último (ver secção "Isolamento por organização" acima).
 
 ### Saída
 
+- **`SupabaseInvoiceBankAccessAdapter`** → `bank_movement_entity_links` + `bank_movements` (leitura; e escrita só na limpeza ao apagar/renumerar uma fatura) para as Faturas (SQL vindo do invoices, F6b-6).
 - **`SupabaseRecurrenceBankReadAdapter`** → `bank_movement_entity_links` + `bank_movements` (só leitura) para as Recorrências (SQL vindo do payable-recurrences, F6b-5).
 - **`SupabaseMovementFinanceReadAdapter`** → `bank_movements` + `bank_movement_entity_links` (só leitura) para o Fluxo de caixa / DRE (SQL vindo do cash-flow, F6b-3).
 Todos os adapters de tabela recebem o `ScopedQueryFactory`

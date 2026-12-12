@@ -14,15 +14,15 @@ import { reportsRoutes } from "./routes/reportsRoutes.js";
 import { stockRoutes } from "./routes/stockRoutes.js";
 import { createCashClosingsModule } from "./modules/cash-closings/cash-closings.module.js";
 import { createKdsModule } from "./modules/kds/kds.module.js";
-import { createFinancialBaseModule } from "./modules/financial-base/financial-base.module.js";
+import { createFinancialBaseModule, createInvoiceLookups } from "./modules/financial-base/financial-base.module.js";
 import { createInvoicesModule, createRecurrenceInvoiceRead } from "./modules/invoices/invoices.module.js";
 import { createInvoiceEmailIntakeModule } from "./modules/invoice-email-intake/invoice-email-intake.module.js";
 import { RESEND_WEBHOOK_MAX_BODY } from "./modules/invoice-email-intake/adapters/in/resend-webhook.controller.js";
 import { createFiscalDocumentsModule } from "./modules/fiscal-documents/fiscal-documents.module.js";
-import { createInvoicePayables, createPayableBankMatchRead, createPayableEntriesModule } from "./modules/payable-entries/payable-entries.module.js";
+import { createInvoicePayables, createPayableBankMatchRead, createPayableEntriesModule, createPayableInvoiceSupport } from "./modules/payable-entries/payable-entries.module.js";
 import { createPayableRecurrencesModule } from "./modules/payable-recurrences/payable-recurrences.module.js";
 import { createBankAccountsModule } from "./modules/bank-accounts/bank-accounts.module.js";
-import { createBankStatementsModule, createRecurrenceBankRead } from "./modules/bank-statements/bank-statements.module.js";
+import { createBankStatementsModule, createInvoiceBankAccess, createRecurrenceBankRead } from "./modules/bank-statements/bank-statements.module.js";
 import { createAirMenuModule } from "./modules/air-menu/air-menu.module.js";
 import { createVendusModule, resolveVendusBootConfig } from "./modules/vendus/vendus.module.js";
 import { setVendusApiKey } from "./infra/vendusClient.js";
@@ -340,6 +340,13 @@ const invoicesModule = createInvoicesModule(
   payableRecurrencesModule,
   // F6: a conta a pagar de cada fatura passa pelo módulo payable-entries (as faturas já não escrevem na tabela).
   createInvoicePayables(),
+  // Leituras dos donos (F6b-6); o banco e as contas a pagar são criados depois das faturas.
+  {
+    lookups: createInvoiceLookups(),
+    bank: createInvoiceBankAccess(),
+    payables: createPayableInvoiceSupport(),
+    recurrenceHint: payableRecurrencesModule.supplierCategoryHint,
+  },
 );
 setStockImportFiscalDocuments(fiscalDocumentsModule.fiscalDocuments);
 // Migração do histórico com simulação (POST /api/fiscal-documents/backfill, dryRun por omissão).

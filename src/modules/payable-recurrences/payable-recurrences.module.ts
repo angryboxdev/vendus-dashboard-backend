@@ -8,6 +8,9 @@ import type { OccurrenceInvoicePaymentPort } from "./domain/ports/out/invoice-pa
 import { createScopedQuery } from "../../infra/scoped-db/scoped-query.js";
 import type { OccurrenceFinanceReadPort } from "./domain/ports/in/finance-read.port.js";
 import type { OccurrenceBankMatchReadPort } from "./domain/ports/in/bank-match-read.port.js";
+import type { SupplierCategoryHintPort } from "./domain/ports/in/supplier-category-hint.port.js";
+import { SupplierCategoryHintUseCase } from "./application/use-cases/supplier-category-hint.use-case.js";
+import { SupabaseSupplierCategoryHintAdapter } from "./adapters/out/supabase-supplier-category-hint.adapter.js";
 import { OccurrenceBankMatchReadUseCase } from "./application/use-cases/occurrence-bank-match-read.use-case.js";
 import { SupabaseOccurrenceBankMatchReadAdapter } from "./adapters/out/supabase-occurrence-bank-match-read.adapter.js";
 import { OccurrenceFinanceReadUseCase } from "./application/use-cases/occurrence-finance-read.use-case.js";
@@ -80,6 +83,8 @@ export interface PayableRecurrencesModule {
   occurrenceFinanceRead: OccurrenceFinanceReadPort;
   /** Para o módulo bank-statements: ocorrências sem fatura para associar a um movimento (F6b-4). */
   occurrenceBankMatchRead: OccurrenceBankMatchReadPort;
+  /** Para o módulo invoices: categoria sugerida pelas recorrências ativas do fornecedor (F6b-6). */
+  supplierCategoryHint: SupplierCategoryHintPort;
   /** Para o módulo bank-statements: movimento ligado a uma ocorrência → paga; desconciliado → reabre. */
   settleOccurrenceFromBank: SettleOccurrenceFromBankPort;
   reopenOccurrenceFromBank: ReopenOccurrenceFromBankPort;
@@ -183,6 +188,7 @@ export function createPayableRecurrencesModule(deps: PayableRecurrencesModuleDep
     syncOccurrencePayment: new SyncOccurrencePaymentFromInvoiceUseCase(occurrenceRepo),
     occurrenceFinanceRead: new OccurrenceFinanceReadUseCase(new SupabaseOccurrenceFinanceReadAdapter(createScopedQuery)),
     occurrenceBankMatchRead: new OccurrenceBankMatchReadUseCase(new SupabaseOccurrenceBankMatchReadAdapter(createScopedQuery)),
+    supplierCategoryHint: new SupplierCategoryHintUseCase(new SupabaseSupplierCategoryHintAdapter(createScopedQuery)),
     settleOccurrenceFromBank: new SettleOccurrenceFromBankUseCase(occurrenceRepo, bankMovementLinkRead, recurrenceRepo),
     reopenOccurrenceFromBank: new ReopenOccurrenceFromBankUseCase(occurrenceRepo, bankMovementLinkRead),
     settleRecurrenceFromBank: new SettleRecurrenceFromBankUseCase(recurrenceRepo, occurrenceRepo, bankMovementLinkRead),

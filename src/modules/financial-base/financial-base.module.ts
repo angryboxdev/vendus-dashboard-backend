@@ -2,6 +2,9 @@ import type { CreateCostCenterCategoryPort } from "./domain/ports/in/cost-center
 import type { Router } from "express";
 import { createScopedQuery } from "../../infra/scoped-db/scoped-query.js";
 import type { GetCostCenterCatalogPort } from "./domain/ports/in/cost-center-catalog.port.js";
+import type { InvoiceLookupsPort } from "./domain/ports/in/invoice-lookups.port.js";
+import { InvoiceLookupsUseCase } from "./application/use-cases/invoice-lookups.use-case.js";
+import { SupabaseInvoiceLookupsAdapter } from "./adapters/out/supabase-invoice-lookups.adapter.js";
 import { GetCostCenterCatalogUseCase } from "./application/use-cases/get-cost-center-catalog.use-case.js";
 import { SupabaseCostCenterCatalogAdapter } from "./adapters/out/supabase-cost-center-catalog.adapter.js";
 import type { CreateSupplierPort, GetSupplierPort, ListSuppliersPort, UpdateSupplierPort } from "./domain/ports/in/supplier.ports.js";
@@ -51,6 +54,14 @@ import { UpsertSupplierDeliveryScheduleUseCase } from "./application/use-cases/u
 
 import { FinancialBaseController } from "./adapters/in/financial-base.controller.js";
 import type { ListSupplierDeliverySchedulesPort } from "./domain/ports/in/supplier-delivery-schedule.ports.js";
+
+/**
+ * Subcategorias, fornecedores e identidade da organização para o módulo invoices (F6b-6). Fábrica à parte
+ * para os comandos (ex.: conferência das faturas) a poderem usar sem o módulo completo.
+ */
+export function createInvoiceLookups(): InvoiceLookupsPort {
+  return new InvoiceLookupsUseCase(new SupabaseInvoiceLookupsAdapter(createScopedQuery));
+}
 
 /**
  * Composition root do módulo financial-base.

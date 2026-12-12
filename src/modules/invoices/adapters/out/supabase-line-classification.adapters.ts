@@ -1,26 +1,7 @@
 import type { OrganizationId } from "../../../../kernel/organization-id.js";
 import type { ScopedQueryFactory } from "../../../../infra/scoped-db/scoped-query.js";
-import type { CategoryCatalogReadPort, ConfirmedLineHistoryPort } from "../../domain/ports/out/line-classification.ports.js";
-import type { CatalogEntry, ConfirmedLine } from "../../domain/services/classification/line-classifier.js";
-
-/** Catálogo de Categorias (grupos) e Subcategorias da organização — lido diretamente, sem importar `financial-base` (D10). */
-export class SupabaseCategoryCatalogAdapter implements CategoryCatalogReadPort {
-  constructor(private readonly scopedQuery: ScopedQueryFactory) {}
-
-  async list(organizationId: OrganizationId): Promise<CatalogEntry[]> {
-    const [cats, groups] = await Promise.all([
-      this.scopedQuery(organizationId).table("cost_center_categories").select("id, group_id, code, name, is_active"),
-      this.scopedQuery(organizationId).table("cost_center_groups").select("id, name, is_active"),
-    ]);
-    if (cats.error) throw new Error(cats.error.message);
-    if (groups.error) throw new Error(groups.error.message);
-    const groupById = new Map(((groups.data ?? []) as unknown as { id: string; name: string; is_active: boolean }[]).map((g) => [g.id, g]));
-    return ((cats.data ?? []) as unknown as { id: string; group_id: string; code: string; name: string; is_active: boolean }[]).map((c) => {
-      const g = groupById.get(c.group_id);
-      return { id: c.id, code: c.code, name: c.name, groupName: g?.name ?? "", isActive: c.is_active && (g?.is_active ?? true) };
-    });
-  }
-}
+import type { ConfirmedLineHistoryPort } from "../../domain/ports/out/line-classification.ports.js";
+import type { ConfirmedLine } from "../../domain/services/classification/line-classifier.js";
 
 const CONFIRMED_STATUSES = ["pending", "paid", "overdue", "review"];
 

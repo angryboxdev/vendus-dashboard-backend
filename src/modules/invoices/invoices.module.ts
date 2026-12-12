@@ -19,13 +19,9 @@ import { SupabaseInvoiceLineRepository } from "./adapters/out/supabase-invoice-l
 import { SupabaseClassificationRuleRepository } from "./adapters/out/supabase-classification-rule.repository.js";
 import { payableEntriesWriteAdapter } from "./adapters/out/payable-entries-write.adapter.js";
 import type { InvoicePayablesPort } from "../payable-entries/domain/ports/in/invoice-payables.port.js";
-import { SupabaseCostCenterCategoryReaderAdapter } from "./adapters/out/supabase-cost-center-category-reader.adapter.js";
 import { SupabaseDocumentStorageAdapter } from "./adapters/out/supabase-document-storage.adapter.js";
-import { SupabaseInvoiceReconciliationCleanupAdapter } from "./adapters/out/supabase-invoice-reconciliation-cleanup.adapter.js";
 import { PayableRecurrencesOccurrenceSyncAdapter } from "./adapters/out/payable-recurrences-occurrence-sync.adapter.js";
-import { SupabaseSupplierLookupAdapter } from "./adapters/out/supabase-supplier-lookup.adapter.js";
 import { SupabaseSupplierHintAdapter } from "./adapters/out/supabase-supplier-hint.adapter.js";
-import { SupabaseOrganizationIdentityReadAdapter } from "./adapters/out/supabase-organization-identity-read.adapter.js";
 import { FinancialBaseSupplierCreateAdapter } from "./adapters/out/financial-base-supplier-create.adapter.js";
 import { StockPurchaseReviewDecisionAdapter } from "./adapters/out/stock-purchase-review-decision-adapter.js";
 import { StockPurchaseReviewStatusReadAdapter } from "./adapters/out/stock-purchase-review-status-read.adapter.js";
@@ -56,7 +52,21 @@ import { fileURLToPath } from "node:url";
 import { IsolatedPdfContentReaderAdapter } from "./adapters/out/isolated-pdf-content-reader.adapter.js";
 import { SupabaseObligationCandidatesAdapter } from "./adapters/out/supabase-obligation-candidates.adapter.js";
 import { SupabaseInvoiceReadingWriteAdapter } from "./adapters/out/supabase-invoice-reading-write.adapter.js";
-import { SupabaseCategoryCatalogAdapter, SupabaseConfirmedLineHistoryAdapter } from "./adapters/out/supabase-line-classification.adapters.js";
+import { SupabaseConfirmedLineHistoryAdapter } from "./adapters/out/supabase-line-classification.adapters.js";
+import {
+  BankStatementsInvoiceLinksAdapter,
+  BankStatementsReconciliationCleanupAdapter,
+  FinancialBaseCategoryCatalogAdapter,
+  FinancialBaseCategoryReaderAdapter,
+  FinancialBaseOrganizationIdentityAdapter,
+  FinancialBaseSupplierLookupAdapter,
+  OwnersPayablesLedgerAdapter,
+  PayableRecurrencesCategoryHintAdapter,
+} from "./adapters/out/owner-lookups.adapters.js";
+import type { InvoiceLookupsPort } from "../financial-base/domain/ports/in/invoice-lookups.port.js";
+import type { InvoiceBankAccessPort } from "../bank-statements/domain/ports/in/invoice-bank-access.port.js";
+import type { PayableInvoiceSupportPort } from "../payable-entries/domain/ports/in/invoice-support.port.js";
+import type { SupplierCategoryHintPort } from "../payable-recurrences/domain/ports/in/supplier-category-hint.port.js";
 import { OpenAiLineCategoryAdapter } from "./adapters/out/openai-line-category.adapter.js";
 import { ClassifyInvoiceLinesUseCase } from "./application/use-cases/classify-invoice-lines.use-case.js";
 import { MakroLayout } from "./domain/services/reading/makro-layout.js";
@@ -71,7 +81,6 @@ import { ListPayableDuplicatesUseCase } from "./application/use-cases/list-payab
 import { createInvoiceRouter } from "./adapters/in/invoice.controller.js";
 import { StockPurchaseReviewRoutingAdapter } from "./adapters/out/stock-purchase-review-routing.adapter.js";
 import { PayableRecurrencesLinkAdapter } from "./adapters/out/payable-recurrences-link.adapter.js";
-import { SupabaseRecurrenceCategoryHintAdapter } from "./adapters/out/supabase-recurrence-category-hint.adapter.js";
 import {
   ConfirmImportedInvoiceWithRecurrenceLink,
   CreateInvoiceWithRecurrenceLink,
@@ -80,7 +89,6 @@ import {
 import type { AutoLinkInvoicePort, ReleaseInvoiceLinksPort, SyncOccurrencePaymentFromInvoicePort } from "../payable-recurrences/domain/ports/in/invoice-link.ports.js";
 import type { SuggestStockRoutingPort } from "../stock-purchase-review/domain/ports/in/suggest-stock-routing.port.js";
 import { SupabaseInvoiceAuditAdapter } from "./adapters/out/supabase-invoice-audit.adapter.js";
-import { SupabaseInvoiceBankLinksReadAdapter } from "./adapters/out/supabase-invoice-bank-links-read.adapter.js";
 import { randomUUID } from "node:crypto";
 import { listOrganizations } from "../../infra/scoped-db/organization-listing.js";
 import type { OrganizationId } from "../../kernel/organization-id.js";
@@ -97,7 +105,6 @@ import { SupabaseInvoiceSettingsRepository } from "./adapters/out/supabase-invoi
 import { GetInvoiceHistoryUseCase, GetInvoiceSettingsUseCase, UpdateInvoiceSettingsUseCase } from "./application/use-cases/invoice-history-settings.use-cases.js";
 import { SupabaseIdempotencyStore } from "../../infra/http/supabase-idempotency.store.js";
 import { GetPayablesSummaryUseCase } from "./application/use-cases/get-payables-summary.use-case.js";
-import { SupabasePayablesLedgerReadAdapter } from "./adapters/out/supabase-payables-ledger-read.adapter.js";
 import { ListInvoiceAllocationsUseCase } from "./application/use-cases/list-invoice-allocations.use-case.js";
 import { SaveInvoiceDraftUseCase } from "./application/use-cases/save-invoice-draft.use-case.js";
 import { ReplaceInvoiceAllocationsUseCase } from "./application/use-cases/replace-invoice-allocations.use-case.js";
@@ -174,6 +181,12 @@ export function createInvoicesModule(
   updateSupplierPort: UpdateSupplierPort,
   recurrenceLinks: { autoLinkInvoice: AutoLinkInvoicePort; releaseInvoiceLinks: ReleaseInvoiceLinksPort; syncOccurrencePayment: SyncOccurrencePaymentFromInvoicePort },
   invoicePayables: InvoicePayablesPort,
+  /**
+   * Dados de outros módulos pelas portas dos donos (F6b-6): subcategorias, fornecedores e organização
+   * (financial-base), banco (bank-statements; também a limpeza das ligações ao apagar), contas a pagar
+   * (payable-entries) e sugestão de categoria pelas recorrências (payable-recurrences).
+   */
+  owners: { lookups: InvoiceLookupsPort; bank: InvoiceBankAccessPort; payables: PayableInvoiceSupportPort; recurrenceHint: SupplierCategoryHintPort },
 ): InvoicesModule {
   const openaiApiKey = process.env.OPENAI_API_KEY;
   if (!openaiApiKey) throw new Error("OPENAI_API_KEY não configurado");
@@ -181,14 +194,14 @@ export function createInvoicesModule(
   const invoiceRepo = new SupabaseInvoiceRepository(createScopedQuery);
   const lineRepo = new SupabaseInvoiceLineRepository(createScopedQuery);
   const ruleRepo = new SupabaseClassificationRuleRepository(createScopedQuery);
-  const categoryReader = new SupabaseCostCenterCategoryReaderAdapter(createScopedQuery);
+  const categoryReader = new FinancialBaseCategoryReaderAdapter(owners.lookups);
   const payableWrite = payableEntriesWriteAdapter(invoicePayables);
   const occurrenceSync = new PayableRecurrencesOccurrenceSyncAdapter(recurrenceLinks.syncOccurrencePayment);
   const storage = new SupabaseDocumentStorageAdapter();
-  const reconciliationCleanup = new SupabaseInvoiceReconciliationCleanupAdapter(createScopedQuery);
-  const supplierLookup = new SupabaseSupplierLookupAdapter(createScopedQuery);
-  const supplierHint = new SupabaseSupplierHintAdapter(createScopedQuery);
-  const organizationIdentityRead = new SupabaseOrganizationIdentityReadAdapter(createScopedQuery);
+  const reconciliationCleanup = new BankStatementsReconciliationCleanupAdapter(owners.bank);
+  const supplierLookup = new FinancialBaseSupplierLookupAdapter(owners.lookups);
+  const supplierHint = new SupabaseSupplierHintAdapter(createScopedQuery, owners.lookups);
+  const organizationIdentityRead = new FinancialBaseOrganizationIdentityAdapter(owners.lookups);
   const supplierCreate = new FinancialBaseSupplierCreateAdapter(createSupplierPort);
   const stockDecisionNotify = new StockPurchaseReviewDecisionAdapter(recordInvoiceFinalizedForStock);
   const stockReviewStatusRead = new StockPurchaseReviewStatusReadAdapter(getStockPurchaseReviewStatus);
@@ -203,7 +216,7 @@ export function createInvoicesModule(
     timeoutMs: 40_000,
   });
   const aiExtraction = new OpenAiExtractionAdapter(openaiApiKey, (buffer) => pageRenderer.renderPages(buffer, 2, 6));
-  const readPaymentDocument = new ReadPaymentDocumentUseCase(pdfReader, new SupabaseObligationCandidatesAdapter(createScopedQuery), supplierLookup, organizationIdentityRead);
+  const readPaymentDocument = new ReadPaymentDocumentUseCase(pdfReader, new SupabaseObligationCandidatesAdapter(createScopedQuery, owners.payables), supplierLookup, organizationIdentityRead);
   const fiscal = new FiscalDocumentsIdentityAdapter(fiscalDocuments);
   const amountsWrite = new SupabaseInvoiceAmountsWriteAdapter(createScopedQuery);
   const allocationRepo = new SupabaseInvoiceAllocationRepository(createScopedQuery);
@@ -226,7 +239,7 @@ export function createInvoicesModule(
   );
 
   const processDirectDebits = new ProcessDirectDebitsUseCase(invoiceRepo, payableWrite, occurrenceSync);
-  const payablesLedger = new SupabasePayablesLedgerReadAdapter(createScopedQuery);
+  const payablesLedger = new OwnersPayablesLedgerAdapter(owners.payables, owners.bank);
   const listInvoices = new ListInvoicesUseCase(invoiceRepo, categoryReader, allocationRepo, lineRepo, { ledger: payablesLedger, organization: organizationIdentityRead });
   const listInvoiceLines = new ListInvoiceLinesUseCase(lineRepo, invoiceRepo);
   const getInvoice = new GetInvoiceUseCase(invoiceRepo, lineRepo, categoryReader, allocationRepo, amountsWrite);
@@ -236,12 +249,12 @@ export function createInvoicesModule(
   // (IA só no que as regras não resolvem; INVOICE_LINE_AI=off desliga essa parte).
   // Categoria sugerida por linha: a mesma na importação e em «Ler linhas».
   const classifyLines = new ClassifyInvoiceLinesUseCase(
-    new SupabaseCategoryCatalogAdapter(createScopedQuery),
+    new FinancialBaseCategoryCatalogAdapter(owners.lookups),
     new SupabaseConfirmedLineHistoryAdapter(createScopedQuery),
     process.env.INVOICE_LINE_AI === "off" ? null : new OpenAiLineCategoryAdapter(openaiApiKey, process.env.OPENAI_MODEL_TEXT ?? "gpt-4o-mini"),
     aiBudget,
   );
-  const recurrenceCategoryHint = new SupabaseRecurrenceCategoryHintAdapter(createScopedQuery);
+  const recurrenceCategoryHint = new PayableRecurrencesCategoryHintAdapter(owners.recurrenceHint);
   const linesPending = new SupabaseInvoiceLinesPendingAdapter(createScopedQuery);
   // Histórico do fornecedor: as categorias de cada fatura confirmada (das linhas, ou a da fatura sem linhas).
   const supplierCategoryHistory = async (org: OrganizationId, supplierId: string) => {
@@ -340,7 +353,7 @@ export function createInvoicesModule(
       readWithAi: new ReadReceivedDocumentWithAiUseCase(receivedRepo),
       processLater: (org) => void setImmediate(() => void processOrg(org)),
     },
-    getInvoiceHistory: new GetInvoiceHistoryUseCase(invoiceRepo, audit, new SupabaseInvoiceBankLinksReadAdapter(createScopedQuery)),
+    getInvoiceHistory: new GetInvoiceHistoryUseCase(invoiceRepo, audit, new BankStatementsInvoiceLinksAdapter(owners.bank)),
     getInvoiceSettings: new GetInvoiceSettingsUseCase(invoiceSettings),
     updateInvoiceSettings: new UpdateInvoiceSettingsUseCase(invoiceSettings),
     listPayableDuplicates: new ListPayableDuplicatesUseCase(payableWrite),

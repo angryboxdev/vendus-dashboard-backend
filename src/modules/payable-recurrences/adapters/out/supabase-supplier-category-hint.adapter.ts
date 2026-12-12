@@ -1,9 +1,9 @@
 import type { OrganizationId } from "../../../../kernel/organization-id.js";
 import type { ScopedQueryFactory } from "../../../../infra/scoped-db/scoped-query.js";
-import type { RecurrenceCategoryHintPort } from "../../domain/ports/out/recurrence-category-hint.port.js";
+import type { SupplierCategoryHintStorePort } from "../../domain/ports/out/supplier-category-hint-store.port.js";
 
-/** Cross-módulo: lê `recurring_contracts` diretamente (só nome e sub-categoria), sem importar o módulo de recorrências. */
-export class SupabaseRecurrenceCategoryHintAdapter implements RecurrenceCategoryHintPort {
+/** `recurring_contracts` (só nome e sub-categoria), só leitura, para as Faturas. SQL vindo do módulo invoices (F6b-6), igual. */
+export class SupabaseSupplierCategoryHintAdapter implements SupplierCategoryHintStorePort {
   constructor(private readonly scopedQuery: ScopedQueryFactory) {}
 
   async forSupplier(organizationId: OrganizationId, supplierId: string): Promise<{ categoryId: string; recurrenceName: string } | null> {

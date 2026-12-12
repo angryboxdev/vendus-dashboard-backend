@@ -121,6 +121,7 @@ módulo.
 
 ### Entrada (use cases)
 
+- `InvoiceLookupsUseCase` (`InvoiceLookupsPort`, `createInvoiceLookups()` para o módulo invoices) — regras e catálogo das subcategorias, fornecedores (NIF, id, nome, todos, sugestão) e NIF/fuso da organização (F6b-6).
 - `GetCostCenterCatalogUseCase` (`GetCostCenterCatalogPort`, `getCostCenterCatalog` para o cash-flow) — grupos e categorias de centros de custo, incluindo inativos (F6b-3).
 **Grupos de centros de custo**
 - `ListCostCenterGroupsPort` — lista com filtro opcional `isActive`.
@@ -179,6 +180,7 @@ módulo.
 
 ### Saída
 
+- **`SupabaseInvoiceLookupsAdapter`** → `cost_center_groups`, `cost_center_categories`, `suppliers` e `organizations` (só leitura) para as Faturas (SQL vindo do invoices, F6b-6).
 - **`SupabaseCostCenterCatalogAdapter`** → `cost_center_groups` + `cost_center_categories` (só leitura) para o Fluxo de caixa / DRE (SQL vindo do cash-flow, F6b-3).
 - `SupabaseCostCenterGroupRepository` → implementa `CostCenterGroupRepositoryPort` na tabela `cost_center_groups`, via `ScopedQuery`.
 - `SupabaseCostCenterCategoryRepository` → implementa `CostCenterCategoryRepositoryPort` na tabela `cost_center_categories`, via `ScopedQuery`.

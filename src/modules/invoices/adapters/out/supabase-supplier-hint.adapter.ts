@@ -2,14 +2,17 @@ import type { OrganizationId } from "../../../../kernel/organization-id.js";
 import type { ScopedQueryFactory } from "../../../../infra/scoped-db/scoped-query.js";
 import type { SupplierHintPort } from "../../domain/ports/out/supplier-hint.port.js";
 import type { SupplierSummary } from "../../domain/ports/out/supplier-lookup.port.js";
+import type { InvoiceLookupsPort } from "../../../financial-base/domain/ports/in/invoice-lookups.port.js";
 
 /**
- * Nunca guarda um `SupabaseClient` — recebe o factory `createScopedQuery`
- * (`ScopedQueryFactory`) injectado pelo composition root e constrói um
- * `ScopedQuery` por chamada (D2).
+ * Sugestões (`supplier_import_hints`, deste módulo); o fornecedor é lido pela porta da Base financeira
+ * (F6b-6). Nunca guarda um `SupabaseClient` — recebe o factory `createScopedQuery` (D2).
  */
 export class SupabaseSupplierHintAdapter implements SupplierHintPort {
-  constructor(private readonly scopedQuery: ScopedQueryFactory) {}
+  constructor(
+    private readonly scopedQuery: ScopedQueryFactory,
+    private readonly lookups: InvoiceLookupsPort,
+  ) {}
 
   async findByNormalizedName(organizationId: OrganizationId, normalizedName: string): Promise<SupplierSummary | null> {
     const { data: hint, error: hintError } = await this.scopedQuery(organizationId)
@@ -25,24 +28,7 @@ export class SupabaseSupplierHintAdapter implements SupplierHintPort {
 
     const supplierId = (hint as unknown as Record<string, unknown>).supplier_id as string;
 
-    const { data: supplier, error: supplierError } = await this.scopedQuery(organizationId)
-      .table("suppliers")
-      .select("id, name, nif, default_cost_center_group_id, default_cost_center_category_id, default_financial_type")
-      .eq("id", supplierId)
-      .maybeSingle();
-
-    if (supplierError) throw new Error(supplierError.message);
-    if (!supplier) return null;
-
-    const s = supplier as unknown as Record<string, unknown>;
-    return {
-      id: s.id as string,
-      name: s.name as string,
-      nif: (s.nif as string | null) ?? null,
-      defaultCostCenterGroupId: (s.default_cost_center_group_id as string | null) ?? null,
-      defaultCostCenterCategoryId: (s.default_cost_center_category_id as string | null) ?? null,
-      defaultFinancialType: (s.default_financial_type as string | null) ?? null,
-    };
+    return this.lookups.supplierForHint(organizationId, supplierId);
   }
 
   async save(organizationId: OrganizationId, normalizedName: string, supplierId: string): Promise<void> {

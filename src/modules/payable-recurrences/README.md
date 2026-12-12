@@ -232,6 +232,7 @@ Resumo aplicado aqui:
 
 ### Entrada (use cases)
 
+- `SupplierCategoryHintUseCase` (`SupplierCategoryHintPort`, `supplierCategoryHint` para o módulo invoices) — subcategoria sugerida pela recorrência ativa do fornecedor (F6b-6).
 - `OccurrenceBankMatchReadUseCase` (`OccurrenceBankMatchReadPort`, `occurrenceBankMatchRead` para o bank-statements) — ocorrências sem fatura para associar a um movimento (pesquisa e por id). F6b-4.
 - `OccurrenceFinanceReadUseCase` (`OccurrenceFinanceReadPort`, `occurrenceFinanceRead` para o cash-flow) — fatura, categoria do contrato, mês e nome das ocorrências conciliadas (F6b-3).
 **Recorrências:**
@@ -294,6 +295,7 @@ excepto `DocumentStoragePort.store`, onde é o último (ver secção acima).
 
 ### Saída
 
+- `SupabaseSupplierCategoryHintAdapter` → `recurring_contracts` (só leitura) para as Faturas (SQL vindo do invoices, F6b-6).
 - `SupabaseOccurrenceBankMatchReadAdapter` → `recurring_occurrences` + `recurring_contracts` (só leitura; embed sem filtro de organização — D16 do bank-statements) para a conciliação bancária (SQL vindo do bank-statements, F6b-4; teste de integração em `__tests__/integration/`).
 - `SupabaseOccurrenceFinanceReadAdapter` → `recurring_occurrences` + `recurring_contracts` (só leitura) para o Fluxo de caixa / DRE (SQL vindo do cash-flow, F6b-3).
 Todos os adapters de tabela recebem o `ScopedQueryFactory` (`createScopedQuery`)

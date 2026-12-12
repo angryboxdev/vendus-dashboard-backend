@@ -21,6 +21,9 @@ import { SupabaseInvoicePayablesAdapter } from "./adapters/out/supabase-invoice-
 
 import type { PayableFinanceReadPort } from "./domain/ports/in/finance-read.port.js";
 import type { PayableBankMatchReadPort } from "./domain/ports/in/bank-match-read.port.js";
+import type { PayableInvoiceSupportPort } from "./domain/ports/in/invoice-support.port.js";
+import { PayableInvoiceSupportUseCase } from "./application/use-cases/payable-invoice-support.use-case.js";
+import { SupabasePayableInvoiceSupportAdapter } from "./adapters/out/supabase-payable-invoice-support.adapter.js";
 import { PayableBankMatchReadUseCase } from "./application/use-cases/payable-bank-match-read.use-case.js";
 import { SupabasePayableBankMatchReadAdapter } from "./adapters/out/supabase-payable-bank-match-read.adapter.js";
 import { PayableFinanceReadUseCase } from "./application/use-cases/payable-finance-read.use-case.js";
@@ -55,6 +58,11 @@ export interface PayableEntriesModule {
  */
 export function createPayableBankMatchRead(): PayableBankMatchReadPort {
   return new PayableBankMatchReadUseCase(new SupabasePayableBankMatchReadAdapter(createScopedQuery));
+}
+
+/** Razão e candidatas a «mesma obrigação» para o módulo invoices (F6b-6; criado antes deste no `server.ts`). */
+export function createPayableInvoiceSupport(): PayableInvoiceSupportPort {
+  return new PayableInvoiceSupportUseCase(new SupabasePayableInvoiceSupportAdapter(createScopedQuery));
 }
 
 export function createInvoicePayables(): InvoicePayablesPort {

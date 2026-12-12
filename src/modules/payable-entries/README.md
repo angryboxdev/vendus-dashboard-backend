@@ -129,6 +129,7 @@ ticket do respectivo módulo.
 
 ### Entrada (use cases)
 
+- `PayableInvoiceSupportUseCase` (`PayableInvoiceSupportPort`, `createPayableInvoiceSupport()` para o módulo invoices e o job de conferência) — contas a pagar ativas (razão) e candidatas a obrigação já registada por valor/prefixo do número (F6b-6).
 - `PayableBankMatchReadUseCase` (`PayableBankMatchReadPort`, `createPayableBankMatchRead()` para o bank-statements e para o comando de reparação) — contas a pagar candidatas, por id, e as ligadas a faturas (F6b-4).
 - `PayableFinanceReadUseCase` (`PayableFinanceReadPort`, `payableFinanceRead` para o cash-flow) — fatura e centro de custo das contas a pagar conciliadas (F6b-3).
 - `GetPayableSummaryPort` também é devolvido pelo composition root (`getPayableSummary`, 2026-10-26) para o módulo `cash-flow` mostrar o «A pagar / em atraso» no painel «Para tratar».
@@ -161,6 +162,7 @@ Em ambos, `organizationId` é sempre o primeiro parâmetro do método (D2).
 
 ### Saída
 
+- `SupabasePayableInvoiceSupportAdapter` → `payable_entries` (só leitura) para as Faturas (SQL vindo do invoices, F6b-6).
 - `SupabasePayableBankMatchReadAdapter` → `payable_entries` (só leitura) para a conciliação bancária (SQL vindo do bank-statements, F6b-4).
 - `SupabasePayableFinanceReadAdapter` → `payable_entries` (só leitura) para o Fluxo de caixa / DRE (SQL vindo do cash-flow, F6b-3).
 - `SupabasePayableEntryRepository` → tabela `payable_entries`, via `ScopedQueryFactory` (D2) — não guarda um `SupabaseClient`.

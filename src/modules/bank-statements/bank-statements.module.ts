@@ -27,6 +27,9 @@ import { SupabaseMovementMatchHintAdapter } from "./adapters/out/supabase-moveme
 import { SupabaseBankMovementEntityLinkRepository } from "./adapters/out/supabase-bank-movement-entity-link.repository.js";
 import type { BankMovementFinanceReadPort } from "./domain/ports/in/finance-read.port.js";
 import type { RecurrenceBankReadPort } from "./domain/ports/in/recurrence-read.port.js";
+import type { InvoiceBankAccessPort } from "./domain/ports/in/invoice-bank-access.port.js";
+import { InvoiceBankAccessUseCase } from "./application/use-cases/invoice-bank-access.use-case.js";
+import { SupabaseInvoiceBankAccessAdapter } from "./adapters/out/supabase-invoice-bank-access.adapter.js";
 import { RecurrenceBankReadUseCase } from "./application/use-cases/recurrence-bank-read.use-case.js";
 import { SupabaseRecurrenceBankReadAdapter } from "./adapters/out/supabase-recurrence-bank-read.adapter.js";
 import { MovementFinanceReadUseCase } from "./application/use-cases/movement-finance-read.use-case.js";
@@ -80,6 +83,14 @@ import { GetStatementCoverageUseCase } from "./application/use-cases/get-stateme
 import { BankAccountsCoverageAccountsAdapter } from "./adapters/out/bank-accounts-coverage-accounts.adapter.js";
 import { SupabaseMovementDaysReadAdapter } from "./adapters/out/supabase-movement-days-read.adapter.js";
 import type { ListSuppliersPort } from "../financial-base/domain/ports/in/supplier.ports.js";
+
+/**
+ * Ligações e movimentos para o módulo invoices (F6b-6): histórico da fatura, limpeza ao apagar,
+ * renumeração e valores ligados do razão. À parte do módulo porque as faturas são criadas antes deste.
+ */
+export function createInvoiceBankAccess(): InvoiceBankAccessPort {
+  return new InvoiceBankAccessUseCase(new SupabaseInvoiceBankAccessAdapter(createScopedQuery));
+}
 
 /**
  * Movimentos e valores ligados para o módulo payable-recurrences (F6b-5). À parte do módulo porque as
