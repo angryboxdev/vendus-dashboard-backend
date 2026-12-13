@@ -2,6 +2,7 @@ import type { OrganizationId } from "../../../../kernel/organization-id.js";
 import {
   canAutoConfirm,
   checkIncomingFile,
+  INCOMING_REJECTION_MESSAGE,
   isFinal,
   MAX_ATTEMPTS,
   MAX_FILES_PER_SUBMIT,
@@ -65,7 +66,7 @@ export interface IncomingUpload {
 
 export interface SubmitResult {
   accepted: ReceivedDocumentDTO[];
-  rejected: { filename: string; reason: "type" | "size" | "empty" }[];
+  rejected: { filename: string; reason: "type" | "size" | "empty" | "content"; message: string }[];
   /** Mais ficheiros do que o limite por pedido (20): só os primeiros entram. */
   truncated: boolean;
 }
@@ -83,14 +84,14 @@ export class SubmitReceivedDocumentsUseCase {
     const rejected: SubmitResult["rejected"] = [];
     const toInsert: NewReceivedDocument[] = [];
     for (const u of uploads.slice(0, MAX_FILES_PER_SUBMIT)) {
-      const check = checkIncomingFile({ contentType: u.contentType, sizeBytes: u.buffer.length });
+      const check = checkIncomingFile({ contentType: u.contentType, sizeBytes: u.buffer.length, head: u.buffer.subarray(0, 1024) });
       if (!check.ok) {
-        rejected.push({ filename: u.filename, reason: check.reason });
+        rejected.push({ filename: u.filename, reason: check.reason, message: INCOMING_REJECTION_MESSAGE[check.reason] });
         continue;
       }
       const id = this.newId();
-      const storagePath = await this.files.put(organizationId, id, u.buffer, u.contentType, u.filename);
-      toInsert.push({ id, channel, filename: u.filename, contentType: u.contentType, sizeBytes: u.buffer.length, storagePath, createdBy: actor });
+      const storagePath = await this.files.put(organizationId, id, u.buffer, check.contentType, u.filename);
+      toInsert.push({ id, channel, filename: u.filename, contentType: check.contentType, sizeBytes: u.buffer.length, storagePath, createdBy: actor });
     }
     const saved = toInsert.length ? await this.repo.insertMany(organizationId, toInsert) : [];
     return { accepted: saved.map(toReceivedDocumentDTO), rejected, truncated };
@@ -250,13 +251,13 @@ export class ProcessReceivedDocumentsUseCase {
       if (invoiceId && r.linesPending) {
         // Já em «Por rever» (lida pelo QR); as linhas e a confirmação automática vêm no fim da ronda.
         if (r.invoiceIds.length === 1) this.awaitingLines.set(invoiceId, doc);
-        await this.done(organizationId, doc, { status: "ready", invoiceId, autoConfirmed: false, errorCode: null, errorMessage: null });
+        await this.done(organizationId, doc, { status: "ready", invoiceId, autoConfirmed: false, errorCode: null, errorMessage: r.warning ?? null });
         return;
       }
       const auto = invoiceId && r.invoiceIds.length === 1
         ? await withTimeout(this.tryAutoConfirm(organizationId, invoiceId), 30_000).catch(() => ({ confirmed: false, note: "Não foi confirmada sozinha (demorou demasiado)." }))
         : { confirmed: false, note: null };
-      await this.done(organizationId, doc, { status: "ready", invoiceId, autoConfirmed: auto.confirmed, errorCode: null, errorMessage: auto.note });
+      await this.done(organizationId, doc, { status: "ready", invoiceId, autoConfirmed: auto.confirmed, errorCode: null, errorMessage: [r.warning, auto.note].filter(Boolean).join(" ") || null });
     } catch (e) {
       if (e instanceof ReadTimeoutError) {
         await this.logAttempt(organizationId, doc, startedAt, "timeout");
@@ -268,7 +269,7 @@ export class ProcessReceivedDocumentsUseCase {
       const message = e instanceof Error ? e.message : String(e);
       this.log(`[received-documents] ${doc.id}: ${message}`);
       await this.logAttempt(organizationId, doc, startedAt, "error");
-      await fail("transient", "Não foi possível ler agora. Vamos tentar de novo.");
+      await fail("transient", `Não foi possível ler agora (${message}). Vamos tentar de novo.`);
     }
   }
 

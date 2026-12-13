@@ -1,4 +1,5 @@
 import jsqrModule from "jsqr";
+import { decodeQrsFromRgba } from "./zxing-image-qr-reader.adapter.js";
 import { pdf as pdfToImg } from "pdf-to-img";
 import type { PdfContentReaderPort } from "../../domain/ports/out/pdf-content-reader.port.js";
 import type { PdfContent, PdfWord } from "../../domain/entities/invoice-reading.js";
@@ -114,6 +115,7 @@ export class PdfjsContentReaderAdapter implements PdfContentReaderPort {
       const content: PdfContent = { pages: [], qrCodes: [] };
       // A mesma imagem pode ser pintada várias vezes (e em várias páginas): lê-se uma vez.
       const seenImages = new Set<string>();
+      const photos: { page: number; img: ImageData }[] = [];
       for (let p = 1; p <= Math.min(doc.numPages, MAX_PAGES); p++) {
         const page = await doc.getPage(p);
         const viewport = page.getViewport({ scale: 1 });
@@ -155,9 +157,26 @@ export class PdfjsContentReaderAdapter implements PdfContentReaderPort {
               resolve(null);
             }
           });
+          // Fotografias/digitalizações metidas no PDF (imagens grandes): primeiro o zxing, já a seguir.
+          const isPhoto = !!img && img.width * img.height >= 300_000 && img.width * img.height <= 16_000_000;
+          if (isPhoto && photos.length < 3) {
+            photos.push({ page: p, img: img! });
+            continue;
+          }
           const qr = img ? decodeQr(img) : null;
           if (qr) content.qrCodes.push({ page: p, text: qr });
         }
+      }
+      // O zxing nas imagens grandes antes do jsqr e da rasterização (2026-12-13): uma fotografia de um talão
+      // metida num PDF lê-se aqui em < 1 s; pelo caminho antigo (jsqr na imagem, depois por janelas) passava
+      // dos 20 s da leitura local. Lêem-se TODAS as fotografias (um reembolso traz vários talões, um por página:
+      // parar no primeiro QR fiscal perdia os outros); onde o zxing não encontra nada, o jsqr tenta na mesma
+      // (nada do que lia se perde).
+      for (const { page: pg, img } of photos) {
+        const rgba = toRgba(img);
+        const found = await decodeQrsFromRgba({ data: new Uint8ClampedArray(rgba.buffer as ArrayBuffer, rgba.byteOffset, rgba.byteLength), width: img.width, height: img.height }).catch(() => [] as string[]);
+        const qr = found.length ? null : decodeQr(img);
+        for (const text of qr ? [qr] : found) if (!content.qrCodes.some((q) => q.text === text)) content.qrCodes.push({ page: pg, text });
       }
       if (!content.qrCodes.some((q) => q.text.startsWith("A:"))) {
         content.qrCodes.push(...(await this.qrsFromRenderedPages(fileBuffer)));
@@ -312,6 +331,22 @@ export class PdfjsContentReaderAdapter implements PdfContentReaderPort {
         }
         if (found.some((q) => q.text.startsWith("A:"))) return found;
       }
+      // Último recurso (2026-12-13): o zxing na página inteira — lê QR densos ou pouco nítidos (digitalizações,
+      // fotografias metidas em PDF) onde o jsqr falha.
+      const found: { page: number; text: string }[] = [];
+      let page = 0;
+      for await (const png of await pdfToImg(buffer, { scale: Math.max(...RASTER_SCALES) })) {
+        if (++page > MAX_RASTER_PAGES) break;
+        const image = await loadImage(png as Buffer);
+        const canvas = createCanvas(image.width, image.height);
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(image, 0, 0);
+        const { data } = ctx.getImageData(0, 0, image.width, image.height);
+        for (const text of await decodeQrsFromRgba({ data: new Uint8ClampedArray(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength), width: image.width, height: image.height })) {
+          if (!found.some((q) => q.text === text)) found.push({ page, text });
+        }
+      }
+      if (found.some((q) => q.text.startsWith("A:"))) return found;
     } catch (e) {
       // Não silenciar: sem isto, uma rasterização a falhar no servidor só se via como «lida pela IA».
       console.error("[invoices] rasterização para procurar QR falhou:", e instanceof Error ? e.message : e);

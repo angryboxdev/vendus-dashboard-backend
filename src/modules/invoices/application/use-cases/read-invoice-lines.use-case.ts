@@ -1,5 +1,5 @@
 import type { OrganizationId } from "../../../../kernel/organization-id.js";
-import { AiBudgetExceededError, CannotReadLinesError, InvoiceNotFoundError } from "../../domain/errors.js";
+import { AiBudgetExceededError, AiReadingFailedError, CannotReadLinesError, InvoiceNotFoundError } from "../../domain/errors.js";
 import type { InvoiceDTO } from "../../domain/ports/in/invoice.ports.js";
 import type { AiBudgetPort } from "../../domain/ports/out/ai-budget.port.js";
 import type { AiExtractionPort } from "../../domain/ports/out/ai-extraction.port.js";
@@ -157,6 +157,8 @@ export class ReadPendingLinesUseCase {
       return "read";
     } catch (e) {
       if (e instanceof AiBudgetExceededError) return "later";
+      // Falha passageira da IA (excesso de pedidos, sem resposta a tempo): fica para a ronda seguinte.
+      if (e instanceof AiReadingFailedError && (e.reason === "rate_limit" || e.reason === "timeout")) return "later";
       await this.pending.clear(organizationId, invoiceId);
       return e instanceof CannotReadLinesError || e instanceof InvoiceNotFoundError ? "skipped" : "failed";
     }

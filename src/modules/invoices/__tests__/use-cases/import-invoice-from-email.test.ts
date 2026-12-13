@@ -1,6 +1,6 @@
 import { mintOrganizationId } from "../../../../kernel/organization-id.js";
 import { ImportInvoiceFromEmailUseCase } from "../../application/use-cases/import-invoice-from-email.use-case.js";
-import { AiBudgetExceededError, InvoiceAlreadyInStockReviewError, MissingFiscalQrError, NotAFiscalInvoiceError } from "../../domain/errors.js";
+import { AiBudgetExceededError, AiReadingFailedError, InvoiceAlreadyInStockReviewError, NothingReadError, MissingFiscalQrError, NotAFiscalInvoiceError } from "../../domain/errors.js";
 import type { ImportInvoicePort, ImportInvoiceForStockPort, InvoiceImportResultDTO } from "../../domain/ports/in/invoice.ports.js";
 import type { ReadPaymentDocumentPort } from "../../domain/ports/in/payment-document.ports.js";
 import { FakeInvoiceRepository } from "../fakes/fake-invoice-repository.js";
@@ -80,6 +80,8 @@ describe("Importar uma fatura recebida por email", () => {
   it("11. não é fatura → rejeitado; orçamento da IA esgotado → tentar mais tarde; outro erro sobe", async () => {
     expect(await build({ importResult: new NotAFiscalInvoiceError("GR") }).useCase.execute({ organizationId: ORG, destination: "finance", fileBuffer: PDF, filename: "x.pdf" })).toMatchObject({ outcome: "rejected", code: "not_invoice" });
     expect(await build({ importResult: new AiBudgetExceededError(100) }).useCase.execute({ organizationId: ORG, destination: "finance", fileBuffer: PDF, filename: "x.pdf" })).toMatchObject({ outcome: "retry_later" });
+    expect(await build({ importResult: new AiReadingFailedError("auth") }).useCase.execute({ organizationId: ORG, destination: "finance", fileBuffer: PDF, filename: "x.pdf" })).toMatchObject({ outcome: "retry_later", message: expect.stringContaining("recusou a chave") });
+    expect(await build({ importResult: new NothingReadError() }).useCase.execute({ organizationId: ORG, destination: "finance", fileBuffer: PDF, filename: "x.pdf" })).toMatchObject({ outcome: "rejected", code: "unreadable" });
     await expect(build({ importResult: new Error("falha de armazenamento") }).useCase.execute({ organizationId: ORG, destination: "finance", fileBuffer: PDF, filename: "x.pdf" })).rejects.toThrow("falha de armazenamento");
   });
 

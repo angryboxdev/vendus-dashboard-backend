@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import multer from "multer";
 import { idempotency, type IdempotencyStore } from "../../../../infra/http/idempotency.js";
 import type {
@@ -24,6 +24,7 @@ import type {
   SetInvoiceLineDeductibilityOverridePort,
 } from "../../domain/ports/in/invoice.ports.js";
 import type { InvoiceStatus, InvoiceLineType, LineDetailMode } from "../../domain/entities/invoice.js";
+import { checkIncomingFile, INCOMING_REJECTION_MESSAGE } from "../../domain/entities/received-document.js";
 import { CannotReadLinesError, ReceivedDocumentNotRetryableError, InvalidInvoiceSettingsError, InvalidManualPaymentError,
   PaidStatusRequiresPaymentError, InvoicePaidByBankError,
   InvoiceNotFoundError,
@@ -43,6 +44,10 @@ import { CannotReadLinesError, ReceivedDocumentNotRetryableError, InvalidInvoice
   StockReviewRemovalConfirmationRequiredError,
   InvoiceAlreadyInStockError,
   AiBudgetExceededError,
+  AiReadingFailedError,
+  NothingReadError,
+  OwnCompanyDocumentError,
+  ProtectedPdfError,
   ObligationLinkMismatchError,
   InvoiceAlreadyInStockReviewError,
   InvoiceDraftInFinanceError,
@@ -183,6 +188,22 @@ function handleError(res: import("express").Response, err: unknown): void {
     res.status(429).json({ error: err.message, code: "ai_budget_exceeded", limit: err.limit });
     return;
   }
+  if (err instanceof AiReadingFailedError) {
+    res.status(502).json({ error: err.message, code: "ai_failed", reason: err.reason });
+    return;
+  }
+  if (err instanceof NothingReadError) {
+    res.status(422).json({ error: err.message, code: "nothing_read" });
+    return;
+  }
+  if (err instanceof OwnCompanyDocumentError) {
+    res.status(422).json({ error: err.message, code: "own_company_document" });
+    return;
+  }
+  if (err instanceof ProtectedPdfError) {
+    res.status(422).json({ error: err.message, code: "protected_pdf" });
+    return;
+  }
   if (err instanceof InvoiceAlreadyInStockError) {
     res.status(409).json({ error: err.message, code: "already_in_stock", reviewId: err.reviewId });
     return;
@@ -245,6 +266,20 @@ const upload = multer({
 
 /** Fila de documentos (fase 3): vários ficheiros; o tipo e o tamanho são verificados por ficheiro no domínio. */
 const inboxUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 20 } });
+
+/**
+ * O conteúdo manda, não a extensão (2026-12-13): recusa o que não é PDF/JPG/PNG por dentro e corrige o
+ * tipo de um PNG chamado «.jpg». Devolve false depois de responder 422.
+ */
+function trueContentType(file: Express.Multer.File, res: Response): boolean {
+  const check = checkIncomingFile({ contentType: file.mimetype, sizeBytes: file.size, head: file.buffer.subarray(0, 1024) });
+  if (!check.ok) {
+    res.status(422).json({ error: INCOMING_REJECTION_MESSAGE[check.reason], code: `file_${check.reason}` });
+    return false;
+  }
+  file.mimetype = check.contentType;
+  return true;
+}
 
 export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: IdempotencyStore): Router {
   const router = Router();
@@ -743,6 +778,7 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
         res.status(400).json({ error: "No file uploaded. Use multipart field 'file'." });
         return;
       }
+      if (!trueContentType(req.file, res)) return;
       const { documentType, treatAsInvoice, keepDraftLines } = req.body as { documentType?: string; treatAsInvoice?: string; keepDraftLines?: string };
       // Documento de cobrança (AT/SS)? Devolve a leitura para revisão e não cria fatura.
       // `treatAsInvoice=true` mantém o fluxo antigo à escolha do utilizador.
@@ -780,6 +816,7 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
         res.status(400).json({ error: "No file uploaded. Use multipart field 'file'." });
         return;
       }
+      if (!trueContentType(req.file, res)) return;
       const result = await ports.importInvoiceForStock.execute({
         organizationId: req.auth!.orgId,
         fileBuffer: req.file.buffer,

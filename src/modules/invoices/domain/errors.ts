@@ -267,6 +267,56 @@ export class AiBudgetExceededError extends Error {
   }
 }
 
+/** Porque é que a leitura pela IA falhou (decide a mensagem; nunca se grava um rascunho vazio). */
+export type AiReadingFailureReason = "auth" | "quota" | "rate_limit" | "timeout" | "unreadable_response" | "unavailable";
+
+const AI_FAILURE_MESSAGE: Record<AiReadingFailureReason, string> = {
+  auth: "A leitura pela IA está indisponível: o serviço de IA recusou a chave de acesso (configurar OPENAI_API_KEY no servidor).",
+  quota: "A leitura pela IA está indisponível: a conta do serviço de IA não tem crédito.",
+  rate_limit: "O serviço de IA recusou por excesso de pedidos. Tenta-se de novo daqui a pouco.",
+  timeout: "O serviço de IA não respondeu a tempo.",
+  unreadable_response: "A IA respondeu, mas a resposta não se conseguiu ler.",
+  unavailable: "O serviço de IA falhou",
+};
+
+/**
+ * A leitura pela IA falhou (2026-12-13): antes, a falha virava um rascunho vazio («Fornecedor
+ * desconhecido», 0 €) sem aviso. Agora a importação pára com o motivo exato e a fila volta a tentar.
+ */
+export class AiReadingFailedError extends Error {
+  constructor(readonly reason: AiReadingFailureReason, detail?: string) {
+    super(reason === "unavailable" && detail ? `${AI_FAILURE_MESSAGE.unavailable}: ${detail}` : reason === "unavailable" ? `${AI_FAILURE_MESSAGE.unavailable}.` : AI_FAILURE_MESSAGE[reason]);
+    this.name = "AiReadingFailedError";
+  }
+}
+
+/** A leitura terminou sem nada de uma fatura (sem QR, sem fornecedor, sem total, sem linhas): nada é gravado. */
+export class NothingReadError extends Error {
+  constructor() {
+    super("Não foi possível encontrar uma fatura neste ficheiro: sem QR da AT legível, sem fornecedor e sem total. Tire uma fotografia mais próxima e nítida (com o QR da AT visível) ou lance a fatura à mão.");
+    this.name = "NothingReadError";
+  }
+}
+
+/**
+ * O QR da AT diz que o documento foi emitido pela própria empresa (2026-12-13): é uma venda, não uma
+ * fatura de fornecedor — recusado antes de gravar (o NIF do emitente no QR é certificado).
+ */
+export class OwnCompanyDocumentError extends Error {
+  constructor(readonly documentNumber: string) {
+    super(`O documento ${documentNumber} foi emitido pela sua própria empresa (o NIF do emitente no QR da AT é o seu): é uma venda, não uma fatura de fornecedor.`);
+    this.name = "OwnCompanyDocumentError";
+  }
+}
+
+/** PDF que só abre com palavra-passe (2026-12-13): não se consegue ler — nem localmente, nem pela IA. */
+export class ProtectedPdfError extends Error {
+  constructor() {
+    super("O PDF está protegido por palavra-passe e não se consegue abrir. Peça ao fornecedor a fatura sem palavra-passe, ou abra-a e guarde/imprima para um PDF novo.");
+    this.name = "ProtectedPdfError";
+  }
+}
+
 /** O registo escolhido não é um dos que a procura de obrigações aponta para este documento. */
 export class ObligationLinkMismatchError extends Error {
   constructor() {

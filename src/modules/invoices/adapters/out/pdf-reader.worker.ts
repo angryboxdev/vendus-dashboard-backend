@@ -1,5 +1,9 @@
 import { pdf as pdfToImg } from "pdf-to-img";
 import { PdfjsContentReaderAdapter } from "./pdfjs-content-reader.adapter.js";
+import { configureLocalZxingWasm } from "./zxing-wasm-location.js";
+
+// Último recurso do QR nas páginas: WebAssembly do pacote instalado, nunca de uma CDN.
+configureLocalZxingWasm();
 
 /**
  * Ponto de entrada do processo filho lançado por `IsolatedPdfContentReaderAdapter`: executa operações do
