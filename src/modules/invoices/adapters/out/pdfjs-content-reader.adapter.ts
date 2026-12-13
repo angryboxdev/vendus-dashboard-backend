@@ -169,18 +169,14 @@ export class PdfjsContentReaderAdapter implements PdfContentReaderPort {
       }
       // O zxing nas imagens grandes antes do jsqr e da rasterização (2026-12-13): uma fotografia de um talão
       // metida num PDF lê-se aqui em < 1 s; pelo caminho antigo (jsqr na imagem, depois por janelas) passava
-      // dos 20 s da leitura local. Sem QR fiscal pelo zxing, o jsqr tenta na mesma (nada do que lia se perde).
-      const hasFiscal = () => content.qrCodes.some((q) => q.text.startsWith("A:"));
+      // dos 20 s da leitura local. Lêem-se TODAS as fotografias (um reembolso traz vários talões, um por página:
+      // parar no primeiro QR fiscal perdia os outros); onde o zxing não encontra nada, o jsqr tenta na mesma
+      // (nada do que lia se perde).
       for (const { page: pg, img } of photos) {
-        if (hasFiscal()) break;
         const rgba = toRgba(img);
         const found = await decodeQrsFromRgba({ data: new Uint8ClampedArray(rgba.buffer as ArrayBuffer, rgba.byteOffset, rgba.byteLength), width: img.width, height: img.height }).catch(() => [] as string[]);
-        for (const text of found) if (!content.qrCodes.some((q) => q.text === text)) content.qrCodes.push({ page: pg, text });
-      }
-      for (const { page: pg, img } of photos) {
-        if (hasFiscal()) break;
-        const qr = decodeQr(img);
-        if (qr && !content.qrCodes.some((q) => q.text === qr)) content.qrCodes.push({ page: pg, text: qr });
+        const qr = found.length ? null : decodeQr(img);
+        for (const text of qr ? [qr] : found) if (!content.qrCodes.some((q) => q.text === text)) content.qrCodes.push({ page: pg, text });
       }
       if (!content.qrCodes.some((q) => q.text.startsWith("A:"))) {
         content.qrCodes.push(...(await this.qrsFromRenderedPages(fileBuffer)));
