@@ -44,12 +44,23 @@ async function toRgba(input: import("sharp").Sharp): Promise<RgbaImage> {
 }
 
 export class ZxingImageQrReaderAdapter implements ImageQrReaderPort {
+  /** Nunca lança: imagem estragada, cortada ou hostil → sem QR (a importação segue pela IA e avisa). */
   async read(fileBuffer: Buffer, mimeType: string): Promise<string[]> {
     if (!mimeType.startsWith("image/")) return [];
+    try {
+      return await this.decode(fileBuffer);
+    } catch (e) {
+      console.warn("[invoices] fotografia sem QR legível (imagem estragada?):", e instanceof Error ? e.message : e);
+      return [];
+    }
+  }
+
+  private async decode(fileBuffer: Buffer): Promise<string[]> {
     // Cabeçalho primeiro (barato): ficheiro que não é imagem ou imagem gigante → sem QR, sem descodificar.
-    const meta = await sharp(fileBuffer, { limitInputPixels: MAX_INPUT_PIXELS }).metadata().catch(() => null);
+    const meta = await sharp(fileBuffer, { limitInputPixels: MAX_INPUT_PIXELS, failOn: "none" }).metadata().catch(() => null);
     if (!meta?.width || !meta.height || meta.width * meta.height > MAX_INPUT_PIXELS) return [];
-    const base = () => sharp(fileBuffer, { limitInputPixels: MAX_INPUT_PIXELS }).rotate();
+    // failOn «none»: um JPEG cortado (envio interrompido) ainda dá a parte que chegou — o QR pode estar lá.
+    const base = () => sharp(fileBuffer, { limitInputPixels: MAX_INPUT_PIXELS, failOn: "none" }).rotate();
     const scale = Math.min(1, Math.sqrt(MAX_DECODE_PIXELS / (meta.width * meta.height)));
     const sized = () => (scale < 1 ? base().resize({ width: Math.round(meta.width! * scale) }) : base());
 

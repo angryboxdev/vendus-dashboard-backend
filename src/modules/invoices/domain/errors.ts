@@ -298,6 +298,25 @@ export class NothingReadError extends Error {
   }
 }
 
+/**
+ * O QR da AT diz que o documento foi emitido pela própria empresa (2026-12-13): é uma venda, não uma
+ * fatura de fornecedor — recusado antes de gravar (o NIF do emitente no QR é certificado).
+ */
+export class OwnCompanyDocumentError extends Error {
+  constructor(readonly documentNumber: string) {
+    super(`O documento ${documentNumber} foi emitido pela sua própria empresa (o NIF do emitente no QR da AT é o seu): é uma venda, não uma fatura de fornecedor.`);
+    this.name = "OwnCompanyDocumentError";
+  }
+}
+
+/** PDF que só abre com palavra-passe (2026-12-13): não se consegue ler — nem localmente, nem pela IA. */
+export class ProtectedPdfError extends Error {
+  constructor() {
+    super("O PDF está protegido por palavra-passe e não se consegue abrir. Peça ao fornecedor a fatura sem palavra-passe, ou abra-a e guarde/imprima para um PDF novo.");
+    this.name = "ProtectedPdfError";
+  }
+}
+
 /** O registo escolhido não é um dos que a procura de obrigações aponta para este documento. */
 export class ObligationLinkMismatchError extends Error {
   constructor() {

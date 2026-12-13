@@ -10,6 +10,8 @@ import {
   AiBudgetExceededError,
   AiReadingFailedError,
   NothingReadError,
+  OwnCompanyDocumentError,
+  ProtectedPdfError,
   InvoiceAlreadyInStockError,
   InvoiceAlreadyInStockReviewError,
   InvoiceDraftInFinanceError,
@@ -27,6 +29,9 @@ const PDF = "application/pdf";
  * ecrã, que o trata à parte); senão rascunho com as linhas lidas e a marca «email». Para o Stock, o import do
  * Stock. Os duplicados são os do pipeline (hash do ficheiro, identidade fiscal).
  */
+/** Avisos da leitura que a fila mostra junto do documento (a revisão não os recebe de outra forma). */
+const QUEUE_WARNINGS = new Set(["photo_without_qr", "read_by_qr_ai_failed", "local_read_timeout", "buyer_other_nif", "buyer_final_consumer", "photo_qr_invalid", "issue_date_future"]);
+
 export class ImportInvoiceFromEmailUseCase implements ImportInvoiceFromEmailPort {
   constructor(
     private readonly importInvoice: ImportInvoicePort,
@@ -67,7 +72,8 @@ export class ImportInvoiceFromEmailUseCase implements ImportInvoiceFromEmailPort
       }
       const invoiceIds = [r.invoice.id, ...(r.siblings ?? []).filter((s) => !s.reused).map((s) => s.invoice.id)];
       if (markEmail) for (const id of invoiceIds) await this.invoiceRepo.setIntakeSource(organizationId, id, "email");
-      return { outcome: "imported", invoiceIds, ...(r.reading ? { reading: { source: r.reading.source, aiCalls: r.reading.aiCalls } } : {}), ...(r.linesPending && { linesPending: true }) };
+      const warning = r.reading?.issues.find((i) => QUEUE_WARNINGS.has(i.code))?.detail;
+      return { outcome: "imported", invoiceIds, ...(r.reading ? { reading: { source: r.reading.source, aiCalls: r.reading.aiCalls } } : {}), ...(r.linesPending && { linesPending: true }), ...(warning && { warning }) };
     } catch (e) {
       if (e instanceof NotAFiscalInvoiceError) return { outcome: "rejected", code: "not_invoice", message: e.message };
       if (e instanceof MissingFiscalQrError) {
@@ -84,6 +90,8 @@ export class ImportInvoiceFromEmailUseCase implements ImportInvoiceFromEmailPort
       if (e instanceof AiBudgetExceededError) return { outcome: "retry_later", message: e.message };
       if (e instanceof AiReadingFailedError) return { outcome: "retry_later", message: e.message };
       if (e instanceof NothingReadError) return { outcome: "rejected", code: "unreadable", message: e.message };
+      if (e instanceof OwnCompanyDocumentError) return { outcome: "rejected", code: "not_invoice", message: e.message };
+      if (e instanceof ProtectedPdfError) return { outcome: "rejected", code: "unreadable", message: e.message };
       throw e;
     }
   }

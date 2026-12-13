@@ -57,15 +57,46 @@ export function nextAttemptAfterFailure(attempts: number, now: Date): Date | nul
 export const isFinal = (d: Pick<ReceivedDocument, "status" | "nextAttemptAt">) =>
   d.status === "ready" || d.status === "duplicate" || d.status === "not_invoice" || (d.status === "read_error" && d.nextAttemptAt === null);
 
-export type IncomingFileCheck = { ok: true } | { ok: false; reason: "type" | "size" | "empty" };
+export type AcceptedContentType = (typeof ACCEPTED_CONTENT_TYPES)[number];
+export type IncomingFileCheck = { ok: true; contentType: AcceptedContentType } | { ok: false; reason: "type" | "size" | "empty" | "content" };
 
-/** Antes de guardar: só PDF, JPG ou PNG, até 20 MB, não vazio. */
-export function checkIncomingFile(file: { contentType: string; sizeBytes: number }): IncomingFileCheck {
+/**
+ * O tipo pelo conteúdo (2026-12-13), não pela extensão: um executável ou um HEIC renomeado para «.jpg»
+ * chega como «image/jpeg». PDF: «%PDF-» nos primeiros 1024 bytes (a norma tolera lixo antes);
+ * JPEG: FF D8 FF; PNG: assinatura de 8 bytes. null = nenhum dos três.
+ */
+export function sniffContentType(bytes: Uint8Array): AcceptedContentType | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (bytes.length >= 8 && png.every((b, i) => bytes[i] === b)) return "image/png";
+  const head = bytes.subarray(0, 1024);
+  for (let i = 0; i + 5 <= head.length; i++) {
+    if (head[i] === 0x25 && head[i + 1] === 0x50 && head[i + 2] === 0x44 && head[i + 3] === 0x46 && head[i + 4] === 0x2d) return "application/pdf";
+  }
+  return null;
+}
+
+/**
+ * Antes de guardar: só PDF, JPG ou PNG, até 20 MB, não vazio — e o conteúdo tem de ser mesmo um dos três.
+ * Um PNG com nome «.jpg» (engano comum) entra com o tipo verdadeiro.
+ */
+export function checkIncomingFile(file: { contentType: string; sizeBytes: number; head?: Uint8Array }): IncomingFileCheck {
   if (!(ACCEPTED_CONTENT_TYPES as readonly string[]).includes(file.contentType)) return { ok: false, reason: "type" };
   if (file.sizeBytes <= 0) return { ok: false, reason: "empty" };
   if (file.sizeBytes > MAX_FILE_BYTES) return { ok: false, reason: "size" };
-  return { ok: true };
+  if (!file.head) return { ok: true, contentType: file.contentType as AcceptedContentType };
+  const sniffed = sniffContentType(file.head);
+  if (!sniffed) return { ok: false, reason: "content" };
+  return { ok: true, contentType: sniffed };
 }
+
+/** Mensagem exata para um ficheiro recusado à entrada. */
+export const INCOMING_REJECTION_MESSAGE: Record<"type" | "size" | "empty" | "content", string> = {
+  type: "Só PDF, JPG ou PNG.",
+  size: "Maior do que 20 MB.",
+  empty: "O ficheiro está vazio.",
+  content: "O conteúdo não é um PDF, JPG ou PNG válido (o nome do ficheiro não corresponde ao que está lá dentro). Fotografias HEIC do iPhone: exporte como JPG.",
+};
 
 /**
  * Confirmação automática (Configurações › Faturas, fase 2): só quando a leitura foi pelo QR da AT,

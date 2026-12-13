@@ -1,7 +1,7 @@
 import { mintOrganizationId } from "../../../../kernel/organization-id.js";
 import { ListReceivedDocumentsUseCase, ProcessReceivedDocumentsUseCase, ReadReceivedDocumentWithAiUseCase, RetryReceivedDocumentUseCase, SubmitReceivedDocumentsUseCase, type AutoConfirmDeps } from "../../application/use-cases/received-documents.use-cases.js";
 import { Invoice } from "../../domain/entities/invoice.js";
-import { canAutoConfirm, checkIncomingFile, nextAttemptAfterFailure } from "../../domain/entities/received-document.js";
+import { canAutoConfirm, checkIncomingFile, nextAttemptAfterFailure, sniffContentType } from "../../domain/entities/received-document.js";
 import { ReceivedDocumentNotRetryableError } from "../../domain/errors.js";
 import type { ImportInvoiceFromEmailCommand, ImportInvoiceFromEmailPort, ImportInvoiceFromEmailResult } from "../../domain/ports/in/email-import.ports.js";
 import { DEFAULT_INVOICE_SETTINGS } from "../../domain/ports/out/invoice-settings.port.js";
@@ -42,7 +42,7 @@ function setup(auto?: AutoConfirmDeps) {
 
 describe("regras da fila (domínio)", () => {
   it("só PDF, JPG ou PNG até 20 MB; tentativas com espera de 5, 30 e 120 min e a 4.ª final", () => {
-    expect(checkIncomingFile({ contentType: "image/png", sizeBytes: 10 })).toEqual({ ok: true });
+    expect(checkIncomingFile({ contentType: "image/png", sizeBytes: 10 })).toEqual({ ok: true, contentType: "image/png" });
     expect(checkIncomingFile({ contentType: "application/zip", sizeBytes: 10 })).toEqual({ ok: false, reason: "type" });
     expect(checkIncomingFile({ contentType: "application/pdf", sizeBytes: 21 * 1024 * 1024 })).toEqual({ ok: false, reason: "size" });
     expect(nextAttemptAfterFailure(1, NOW)?.toISOString()).toBe("2026-12-04T10:05:00.000Z");
@@ -65,12 +65,42 @@ describe("regras da fila (domínio)", () => {
   });
 });
 
+describe("o conteúdo manda, não a extensão (2026-12-13)", () => {
+  const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
+  const EXE = Buffer.from("MZ\x90\x00 executável");
+  const HEIC = Buffer.from([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63]); // «ftypheic»
+
+  it("reconhece PDF (mesmo com lixo antes de %PDF-), JPG e PNG; o resto não", () => {
+    expect(sniffContentType(Buffer.from("%PDF-1.7"))).toBe("application/pdf");
+    expect(sniffContentType(Buffer.concat([Buffer.alloc(300, 0x20), Buffer.from("%PDF-1.4")]))).toBe("application/pdf");
+    expect(sniffContentType(JPG)).toBe("image/jpeg");
+    expect(sniffContentType(PNG)).toBe("image/png");
+    expect(sniffContentType(EXE)).toBeNull();
+    expect(sniffContentType(HEIC)).toBeNull();
+    expect(sniffContentType(Buffer.alloc(0))).toBeNull();
+  });
+
+  it("executável ou HEIC com nome «.jpg» → recusado com a mensagem exata; PNG chamado «.jpg» → entra como PNG", async () => {
+    const s = setup();
+    const r = await s.submit.execute(ORG, [
+      { buffer: EXE, contentType: "image/jpeg", filename: "fatura.jpg" },
+      { buffer: HEIC, contentType: "image/jpeg", filename: "IMG_0001.jpg" },
+      { buffer: PNG, contentType: "image/jpeg", filename: "talao.jpg" },
+    ], "upload", "ana@exemplo.pt");
+    expect(r.rejected.map((x) => [x.filename, x.reason])).toEqual([["fatura.jpg", "content"], ["IMG_0001.jpg", "content"]]);
+    expect(r.rejected[1]!.message).toContain("HEIC");
+    expect(r.accepted.map((d) => d.filename)).toEqual(["talao.jpg"]);
+    expect([...s.repo.rows.values()].map((d) => d.contentType)).toEqual(["image/png"]);
+  });
+});
+
 describe("fila de documentos recebidos (fase 3)", () => {
   it("carregar: aceita os válidos, recusa os outros, guarda o ficheiro e não lê nada", async () => {
     const s = setup();
     const r = await s.submit.execute(ORG, [{ ...PDF, filename: "a.pdf" }, { buffer: Buffer.from("x"), contentType: "text/plain", filename: "nota.txt" }, { ...PDF, filename: "b.pdf" }], "upload", "ana@exemplo.pt");
     expect(r.accepted.map((d) => [d.filename, d.status])).toEqual([["a.pdf", "received"], ["b.pdf", "received"]]);
-    expect(r.rejected).toEqual([{ filename: "nota.txt", reason: "type" }]);
+    expect(r.rejected).toEqual([{ filename: "nota.txt", reason: "type", message: "Só PDF, JPG ou PNG." }]);
     expect(s.files.files.size).toBe(2);
     expect(s.importer.calls).toHaveLength(0);
   });

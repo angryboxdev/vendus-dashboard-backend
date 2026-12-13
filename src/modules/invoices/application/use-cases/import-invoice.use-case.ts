@@ -29,8 +29,8 @@ import { readingToExtraction } from "../../domain/services/reading/reading-to-ex
 import { sanitizeExtractedLines } from "../../domain/services/extracted-lines.service.js";
 import { applyQrToExtraction, enforceQrLines, qrPerLineVatRoundingNote } from "../../domain/services/reading/reading-to-extraction.js";
 import { otherFiscalQrs, readFiscalQr } from "../../domain/services/reading/invoice-reader.service.js";
-import { ACCEPTED_FISCAL_DOCUMENT_TYPES, AiBudgetExceededError, AiReadingFailedError, MissingFiscalQrError, NotAFiscalInvoiceError, NothingReadError } from "../../domain/errors.js";
-import { QR_ONLY_NOTE, qrOnlyAfterAiFailureNote, qrOnlyExtraction } from "../../domain/services/reading/qr-only.js";
+import { ACCEPTED_FISCAL_DOCUMENT_TYPES, AiBudgetExceededError, AiReadingFailedError, MissingFiscalQrError, NotAFiscalInvoiceError, NothingReadError, OwnCompanyDocumentError, ProtectedPdfError } from "../../domain/errors.js";
+import { buyerNifNotes, QR_ONLY_NOTE, qrOnlyAfterAiFailureNote, qrOnlyExtraction } from "../../domain/services/reading/qr-only.js";
 import type { AiBudgetPort } from "../../domain/ports/out/ai-budget.port.js";
 import type { RecurrenceCategoryHintPort } from "../../domain/ports/out/recurrence-category-hint.port.js";
 import { LineCategorySuggester } from "./shared-line-categories.js";
@@ -125,6 +125,8 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
     }
     // Falhar a ler o PDF (ex.: o processo de leitura sem memória) não é «não tem QR»: não se recusa por isso.
     if (content === FAILED) return { ...none, timedOut: true, readFailed: true };
+    // Não abriu e tem dicionário de cifra: só abre com palavra-passe (os protegidos só contra edição abrem e leem-se).
+    if (content === null && buffer.includes("/Encrypt")) throw new ProtectedPdfError();
     if (!content || typeof content === "symbol") return none;
     const readMs = Date.now() - t0;
     if (readMs > LOCAL_READ_TIMEOUT_MS / 2) console.warn(`[invoices] leitura local do PDF lenta: ${readMs} ms`);
@@ -159,11 +161,16 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
     const content: PdfContent = { pages: [], qrCodes: texts.map((text) => ({ page: 1, text })) };
     const { qr, issues } = readFiscalQr(content);
     const validQr = qr && !issues.some((i) => i.blocking) ? qr : null;
+    // QR da AT encontrado mas inválido/incoerente: não certifica nada — a revisão tem de saber porquê.
+    const invalid = issues.find((i) => i.blocking && (i.code === "qr_invalid" || i.code === "qr_totals_inconsistent"));
     return {
       ...none,
       qr: validQr,
       qrType: qr?.documentType ?? null,
-      qrNotes: issues.filter((i) => !i.blocking && i.code === "qr_multiple_documents"),
+      qrNotes: [
+        ...issues.filter((i) => !i.blocking && i.code === "qr_multiple_documents"),
+        ...(invalid ? [{ code: "photo_qr_invalid" as const, blocking: false, detail: `A fotografia tem um QR da AT, mas não é válido (${invalid.detail}) — a fatura foi lida pela IA; confirme fornecedor, número e valores com o documento.` }] : []),
+      ],
       otherQrs: validQr ? otherFiscalQrs(content, validQr) : [],
     };
   }
@@ -204,6 +211,11 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
     // «O QR da AT manda»: sem conseguir ler o PDF, não se sabe se tem QR — falha (tenta mais tarde), sem IA.
     if (command.qrFirst && (readFailed || timedOut) && !command.allowAiWithoutQr) throw new Error("Não foi possível ler o PDF agora (tenta-se de novo mais tarde).");
     if (qrType && !(ACCEPTED_FISCAL_DOCUMENT_TYPES as readonly string[]).includes(qrType)) throw new NotAFiscalInvoiceError(qrType);
+    // Emitido pela própria empresa (NIF certificado no QR): é uma venda — recusado antes de gravar ou chamar a IA.
+    if (qr) {
+      const own = await this.organizationIdentityRead.getNif(command.organizationId).catch(() => null);
+      if (own && normalizeNif(qr.issuerNif) === normalizeNif(own)) throw new OwnCompanyDocumentError(qr.documentNumber);
+    }
 
     // «O QR da AT manda» (fila e email): PDF sem QR → recusado, sem IA; com QR de um fornecedor conhecido
     // cujas linhas não fazem falta → lido só pelo QR, sem IA (decisão do utilizador, 2026-12-05).
@@ -298,8 +310,13 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
     }
     lineNotes.push(...qrNotes.map((n) => ({ code: n.code, blocking: false, detail: n.detail })));
     // Fotografia sem QR da AT legível, lida pela IA: o utilizador tem de saber que nada foi certificado.
-    if (!qr && !qrAfterAiFailure && command.mimeType.startsWith("image/") && this.smart?.imageQr) {
+    if (!qr && !qrAfterAiFailure && command.mimeType.startsWith("image/") && this.smart?.imageQr && !lineNotes.some((n) => n.code === "photo_qr_invalid")) {
       lineNotes.push({ code: "photo_without_qr", blocking: false, detail: "Não se encontrou o QR da AT na fotografia — lida pela IA. Confirme fornecedor, número e valores com o documento (uma fotografia mais próxima e nítida do QR evita isto)." });
+    }
+    // Data de emissão no futuro (QR adulterado, data mal lida ou fatura ainda não emitida): confirmar.
+    const issued = extraction.issueDate ? new Date(extraction.issueDate).getTime() : NaN;
+    if (Number.isFinite(issued) && issued > Date.now() + 36 * 3600_000) {
+      lineNotes.push({ code: "issue_date_future", blocking: false, detail: `A data de emissão (${new Date(issued).toISOString().slice(0, 10)}) é no futuro — confirme-a com o documento.` });
     }
     if (timedOut) {
       lineNotes.push({ code: "local_read_timeout", blocking: false, detail: "A leitura do QR fiscal demorou demasiado — a fatura foi lida só pela IA. Confirme fornecedor, número e valores com o documento." });
@@ -590,7 +607,7 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
           layout: reading?.layout ?? null,
           qrRead: !!(reading?.qr ?? qr),
           status: reading?.status ?? (ctx.primary ? ("unsupported" as const) : ("needs_attention" as const)),
-          issues: reading?.issues ?? lineNotes,
+          issues: [...(reading?.issues ?? lineNotes), ...(qr ? buyerNifNotes(qr.buyerNif, ownNif) : [])],
           aiCalls: reading || ctx.qrOnly || !ctx.primary ? 0 : 1,
           ms: readMs,
         },

@@ -41,3 +41,20 @@ export const qrOnlyAfterAiFailureNote = (reason: string) => ({
   blocking: false,
   detail: `Lida pelo QR da AT: valores e IVA por taxa certificados. A IA não leu o resto (${reason}) — confirme o fornecedor; as linhas são as bases por taxa até se lerem com «Ler linhas».`,
 });
+
+/** NIF de «consumidor final» nas faturas sem o NIF do adquirente. */
+export const FINAL_CONSUMER_NIF = "999999990";
+
+/**
+ * O adquirente do QR (campo B) não é a empresa (2026-12-13): fatura passada a consumidor final ou a outro
+ * NIF — a revisão tem de o mostrar (alguém pode carregar talões pessoais ou de outra empresa). Não bloqueia.
+ */
+export function buyerNifNotes(buyerNif: string | null, ownNif: string | null): { code: string; blocking: false; detail: string }[] {
+  const buyer = (buyerNif ?? "").replace(/\D/g, "");
+  const own = (ownNif ?? "").replace(/\D/g, "");
+  if (!buyer || !own || buyer === own) return [];
+  if (buyer === FINAL_CONSUMER_NIF) {
+    return [{ code: "buyer_final_consumer", blocking: false, detail: "Fatura sem o NIF da empresa (passada a consumidor final): confirme com a contabilidade se o IVA pode ser deduzido; da próxima vez peça fatura com o NIF da empresa." }];
+  }
+  return [{ code: "buyer_other_nif", blocking: false, detail: `Fatura passada a outro NIF (${buyer}), não ao da empresa (${own}): confirme se é mesmo uma despesa da empresa.` }];
+}
