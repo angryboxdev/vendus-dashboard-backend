@@ -2,7 +2,8 @@ import * as sharpNs from "sharp";
 // sharp é CommonJS: em ESM (produção) chega como `default`; nos testes (CommonJS) é a própria função.
 type SharpFn = typeof import("sharp");
 const sharp: SharpFn = typeof sharpNs === "function" ? (sharpNs as unknown as SharpFn) : (sharpNs as unknown as { default: SharpFn }).default;
-import { readBarcodes, type ReaderOptions } from "zxing-wasm/reader";
+import { readFileSync } from "node:fs";
+import { prepareZXingModule, readBarcodes, type ReaderOptions } from "zxing-wasm/reader";
 import type { ImageQrReaderPort } from "../../domain/ports/out/image-qr-reader.port.js";
 
 /**
@@ -30,8 +31,27 @@ export interface RgbaImage {
   height: number;
 }
 
+/**
+ * O WebAssembly vem do próprio pacote, nunca da rede (2026-12-13): por omissão o zxing-wasm vai buscá-lo a
+ * uma CDN (fastly.jsdelivr.net) — código descarregado em tempo de execução e uma falha da CDN parava a
+ * leitura do QR. A raiz de composição (ESM) indica o caminho; em CommonJS (testes) resolve-se aqui.
+ */
+let localWasm: string | null = null;
+export function useLocalZxingWasm(wasmPath: string): void {
+  localWasm = wasmPath;
+  // Os bytes diretamente: o carregador usa sempre `fetch` (mesmo para um caminho local), por isso não há pedido nenhum.
+  const bytes = readFileSync(wasmPath);
+  prepareZXingModule({ overrides: { wasmBinary: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer } });
+}
+function ensureLocalWasm(): void {
+  if (localWasm) return;
+  if (typeof require === "function") return useLocalZxingWasm(require.resolve("zxing-wasm/reader/zxing_reader.wasm"));
+  throw new Error("zxing-wasm sem o caminho local do WebAssembly (chamar useLocalZxingWasm na raiz de composição)");
+}
+
 /** QR codes numa imagem RGBA já descodificada (também usado nas páginas dos PDF). */
 export async function decodeQrsFromRgba(img: RgbaImage, extra: Partial<ReaderOptions> = {}): Promise<string[]> {
+  ensureLocalWasm();
   const results = await readBarcodes({ data: img.data, width: img.width, height: img.height, colorSpace: "srgb" }, { ...OPTIONS, ...extra });
   return unique(results.filter((r) => r.isValid && r.text).map((r) => r.text));
 }

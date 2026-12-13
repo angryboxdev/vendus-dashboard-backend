@@ -1,8 +1,13 @@
+import { readFileSync } from "node:fs";
 import * as sharpNs from "sharp";
 // sharp é CommonJS: em ESM (produção) chega como `default`; nos testes (CommonJS) é a própria função.
 type SharpFn = typeof import("sharp");
 const sharp: SharpFn = typeof sharpNs === "function" ? (sharpNs as unknown as SharpFn) : (sharpNs as unknown as { default: SharpFn }).default;
-import { writeBarcode } from "zxing-wasm/writer";
+import { prepareZXingModule, writeBarcode } from "zxing-wasm/writer";
+
+// O WebAssembly do gerador vem do pacote instalado, não da CDN por omissão da biblioteca.
+const writerWasm = readFileSync(require.resolve("zxing-wasm/writer/zxing_writer.wasm"));
+prepareZXingModule({ overrides: { wasmBinary: writerWasm.buffer.slice(writerWasm.byteOffset, writerWasm.byteOffset + writerWasm.byteLength) as ArrayBuffer } });
 
 /**
  * Imagens de teste geradas (2026-12-13): QR da AT FICTÍCIOS desenhados em «fotografias» sintéticas — rodados,

@@ -12,6 +12,7 @@ Implementado e em produção (F1–F3 da task v1.2; **redesenho `financeiro-v2`*
 - Estado de pagamento derivado (ADR-0047: o extrato bancário é a prova do pagamento) e pagamento à mão parcial com meio.
 - Novo ecrã de Faturas por **piloto por empresa** (fases 1–4): origem e leitura, histórico com data de corte, Configurações › Faturas, fila de documentos recebidos (vários ficheiros, fotografia, novas tentativas; 3 leituras em paralelo, limite por leitura, cadeado com validade). Ligar/desligar: `npm run invoices:new-screen` (por `ORG_ID`).
 - «O QR da AT manda»: com QR lê-se sem IA; sem QR recusa, com «É fatura — ler com IA». «Ler linhas» tenta primeiro o modelo do fornecedor (Makro e outros); linhas lidas em segundo plano pelo histórico do fornecedor, pela ordem do documento; categorias sugeridas às linhas sem categoria (no conflito prevalece a classificação mais recente).
+- **Fotografias (ramo `leitura-qr`, 2026-12-13, por publicar):** o QR da AT é lido na própria fotografia (`zxing-wasm`, sem rede) antes da IA; sem QR → IA com aviso. Falha da IA nunca grava rascunho vazio (motivo exato). Ficheiros verificados pelo conteúdo, não pela extensão. No ecrã: câmara ou «Escolher fotografia» (galeria), com verificação do QR antes de enviar.
 - Número de lançamento sequencial por empresa (contador que nunca reutiliza números).
 - Desempenho: leitura de 2,4 s para 0,5 s (processo de PDF «quente»); relatório `npm run invoices:read-timings`.
 - Aviso de possível fatura duplicada (mesmo fornecedor, data e total; #188, 2026-11-16).

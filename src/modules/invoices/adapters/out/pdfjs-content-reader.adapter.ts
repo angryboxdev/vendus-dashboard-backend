@@ -115,6 +115,7 @@ export class PdfjsContentReaderAdapter implements PdfContentReaderPort {
       const content: PdfContent = { pages: [], qrCodes: [] };
       // A mesma imagem pode ser pintada várias vezes (e em várias páginas): lê-se uma vez.
       const seenImages = new Set<string>();
+      const photos: { page: number; img: ImageData }[] = [];
       for (let p = 1; p <= Math.min(doc.numPages, MAX_PAGES); p++) {
         const page = await doc.getPage(p);
         const viewport = page.getViewport({ scale: 1 });
@@ -156,9 +157,30 @@ export class PdfjsContentReaderAdapter implements PdfContentReaderPort {
               resolve(null);
             }
           });
+          // Fotografias/digitalizações metidas no PDF (imagens grandes): primeiro o zxing, já a seguir.
+          const isPhoto = !!img && img.width * img.height >= 300_000 && img.width * img.height <= 16_000_000;
+          if (isPhoto && photos.length < 3) {
+            photos.push({ page: p, img: img! });
+            continue;
+          }
           const qr = img ? decodeQr(img) : null;
           if (qr) content.qrCodes.push({ page: p, text: qr });
         }
+      }
+      // O zxing nas imagens grandes antes do jsqr e da rasterização (2026-12-13): uma fotografia de um talão
+      // metida num PDF lê-se aqui em < 1 s; pelo caminho antigo (jsqr na imagem, depois por janelas) passava
+      // dos 20 s da leitura local. Sem QR fiscal pelo zxing, o jsqr tenta na mesma (nada do que lia se perde).
+      const hasFiscal = () => content.qrCodes.some((q) => q.text.startsWith("A:"));
+      for (const { page: pg, img } of photos) {
+        if (hasFiscal()) break;
+        const rgba = toRgba(img);
+        const found = await decodeQrsFromRgba({ data: new Uint8ClampedArray(rgba.buffer as ArrayBuffer, rgba.byteOffset, rgba.byteLength), width: img.width, height: img.height }).catch(() => [] as string[]);
+        for (const text of found) if (!content.qrCodes.some((q) => q.text === text)) content.qrCodes.push({ page: pg, text });
+      }
+      for (const { page: pg, img } of photos) {
+        if (hasFiscal()) break;
+        const qr = decodeQr(img);
+        if (qr && !content.qrCodes.some((q) => q.text === qr)) content.qrCodes.push({ page: pg, text: qr });
       }
       if (!content.qrCodes.some((q) => q.text.startsWith("A:"))) {
         content.qrCodes.push(...(await this.qrsFromRenderedPages(fileBuffer)));

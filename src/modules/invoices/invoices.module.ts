@@ -57,6 +57,7 @@ import { CreateObligationDraftUseCase } from "./application/use-cases/create-obl
 import { fileURLToPath } from "node:url";
 import { IsolatedPdfContentReaderAdapter } from "./adapters/out/isolated-pdf-content-reader.adapter.js";
 import { ZxingImageQrReaderAdapter } from "./adapters/out/zxing-image-qr-reader.adapter.js";
+import { configureLocalZxingWasm } from "./adapters/out/zxing-wasm-location.js";
 import { SupabaseObligationCandidatesAdapter } from "./adapters/out/supabase-obligation-candidates.adapter.js";
 import { SupabaseInvoiceReadingWriteAdapter } from "./adapters/out/supabase-invoice-reading-write.adapter.js";
 import { SupabaseConfirmedLineHistoryAdapter } from "./adapters/out/supabase-line-classification.adapters.js";
@@ -223,6 +224,8 @@ export function createInvoicesModule(
   const stockDecisionNotify = new StockPurchaseReviewDecisionAdapter(recordInvoiceFinalizedForStock);
   const stockReviewStatusRead = new StockPurchaseReviewStatusReadAdapter(getStockPurchaseReviewStatus);
   const stockReviewDraftDelete = new StockPurchaseReviewDraftDeleteAdapter(deleteDraftStockPurchaseReview);
+  // QR das fotografias: WebAssembly do pacote instalado, nunca de uma CDN.
+  configureLocalZxingWasm();
   // O PDF é lido num processo filho (pdf-reader.worker.js): um PDF que bloqueie ou esgote a memória não derruba o servidor.
   const pdfReader = new IsolatedPdfContentReaderAdapter({
     workerPath: fileURLToPath(new URL("./adapters/out/pdf-reader.worker.js", import.meta.url)),
