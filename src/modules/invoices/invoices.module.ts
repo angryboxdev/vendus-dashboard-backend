@@ -56,6 +56,7 @@ import { ImportInvoiceForStockUseCase } from "./application/use-cases/import-inv
 import { CreateObligationDraftUseCase } from "./application/use-cases/create-obligation-draft.use-case.js";
 import { fileURLToPath } from "node:url";
 import { IsolatedPdfContentReaderAdapter } from "./adapters/out/isolated-pdf-content-reader.adapter.js";
+import { ZxingImageQrReaderAdapter } from "./adapters/out/zxing-image-qr-reader.adapter.js";
 import { SupabaseObligationCandidatesAdapter } from "./adapters/out/supabase-obligation-candidates.adapter.js";
 import { SupabaseInvoiceReadingWriteAdapter } from "./adapters/out/supabase-invoice-reading-write.adapter.js";
 import { SupabaseConfirmedLineHistoryAdapter } from "./adapters/out/supabase-line-classification.adapters.js";
@@ -296,6 +297,7 @@ export function createInvoicesModule(
       (await stockRouting.suggest(org, { supplierId: supplier.id, locationId: supplier.defaultLocationId ?? null, categoryIds: supplier.defaultCostCenterCategoryId ? [supplier.defaultCostCenterCategoryId] : [] })).send === true ||
       supplierNeedsLines(await supplierCategoryHistory(org, supplier.id)),
     linesPending,
+    imageQr: new ZxingImageQrReaderAdapter(),
   });
   const saveInvoiceDraft = new SaveInvoiceDraftUseCase(invoiceRepo, lineRepo, amountsWrite, categoryReader, allocationRepo, audit, stockLines);
 

@@ -1,4 +1,5 @@
 import jsqrModule from "jsqr";
+import { decodeQrsFromRgba } from "./zxing-image-qr-reader.adapter.js";
 import { pdf as pdfToImg } from "pdf-to-img";
 import type { PdfContentReaderPort } from "../../domain/ports/out/pdf-content-reader.port.js";
 import type { PdfContent, PdfWord } from "../../domain/entities/invoice-reading.js";
@@ -312,6 +313,22 @@ export class PdfjsContentReaderAdapter implements PdfContentReaderPort {
         }
         if (found.some((q) => q.text.startsWith("A:"))) return found;
       }
+      // Último recurso (2026-12-13): o zxing na página inteira — lê QR densos ou pouco nítidos (digitalizações,
+      // fotografias metidas em PDF) onde o jsqr falha.
+      const found: { page: number; text: string }[] = [];
+      let page = 0;
+      for await (const png of await pdfToImg(buffer, { scale: Math.max(...RASTER_SCALES) })) {
+        if (++page > MAX_RASTER_PAGES) break;
+        const image = await loadImage(png as Buffer);
+        const canvas = createCanvas(image.width, image.height);
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(image, 0, 0);
+        const { data } = ctx.getImageData(0, 0, image.width, image.height);
+        for (const text of await decodeQrsFromRgba({ data: new Uint8ClampedArray(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength), width: image.width, height: image.height })) {
+          if (!found.some((q) => q.text === text)) found.push({ page, text });
+        }
+      }
+      if (found.some((q) => q.text.startsWith("A:"))) return found;
     } catch (e) {
       // Não silenciar: sem isto, uma rasterização a falhar no servidor só se via como «lida pela IA».
       console.error("[invoices] rasterização para procurar QR falhou:", e instanceof Error ? e.message : e);
