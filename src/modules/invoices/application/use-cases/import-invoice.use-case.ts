@@ -28,8 +28,8 @@ import { readingToExtraction } from "../../domain/services/reading/reading-to-ex
 import { sanitizeExtractedLines } from "../../domain/services/extracted-lines.service.js";
 import { applyQrToExtraction, enforceQrLines, qrPerLineVatRoundingNote } from "../../domain/services/reading/reading-to-extraction.js";
 import { otherFiscalQrs, readFiscalQr } from "../../domain/services/reading/invoice-reader.service.js";
-import { ACCEPTED_FISCAL_DOCUMENT_TYPES, AiBudgetExceededError, MissingFiscalQrError, NotAFiscalInvoiceError } from "../../domain/errors.js";
-import { QR_ONLY_NOTE, qrOnlyExtraction } from "../../domain/services/reading/qr-only.js";
+import { ACCEPTED_FISCAL_DOCUMENT_TYPES, AiBudgetExceededError, AiReadingFailedError, MissingFiscalQrError, NotAFiscalInvoiceError, NothingReadError } from "../../domain/errors.js";
+import { QR_ONLY_NOTE, qrOnlyAfterAiFailureNote, qrOnlyExtraction } from "../../domain/services/reading/qr-only.js";
 import type { AiBudgetPort } from "../../domain/ports/out/ai-budget.port.js";
 import type { RecurrenceCategoryHintPort } from "../../domain/ports/out/recurrence-category-hint.port.js";
 import { LineCategorySuggester } from "./shared-line-categories.js";
@@ -44,6 +44,11 @@ const VALUE_DISCREPANCY_MARGIN_CENTS = 2;
  * que uma máquina de desenvolvimento. Ultrapassado → segue pela IA, com aviso na revisão.
  */
 const LOCAL_READ_TIMEOUT_MS = 20_000;
+
+/** A IA não leu nada de uma fatura: sem fornecedor, sem NIF, sem total e sem linhas. */
+function isEmptyReading(r: AiExtractionResult): boolean {
+  return !r.supplierName?.trim() && !r.supplierNif?.trim() && !r.totalWithVat && !r.subtotalWithoutVat && r.lines.length === 0;
+}
 
 /**
  * Leitor inteligente (E3): leitura determinística (QR + texto do PDF) antes da IA e
@@ -174,6 +179,7 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
     if (command.qrFirst && isPdf && this.smart && !reading && !qrType && !timedOut && !command.allowAiWithoutQr) throw new MissingFiscalQrError();
     let qrOnly: { supplierName: string } | null = null;
     let linesPending = false;
+    let qrAfterAiFailure = false;
     let knownByNif: { nif: string; supplier: SupplierSummary | null } | undefined;
     if (command.qrFirst && !reading && qr) {
       const known = await this.supplierLookup.findByNif(command.organizationId, normalizeNif(qr.issuerNif)).catch(() => null);
@@ -220,7 +226,28 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
       if (combined) extraction = enforceQrLines(applyQrToExtraction(extraction, documentQrs), documentQrs).extraction;
     } else {
       // Linhas da IA: quantidade × preço tem de dar o total impresso da linha (senão prevalece o total).
-      const raw = await this.aiExtraction.extract(command.fileBuffer, command.mimeType);
+      const ai = await this.aiExtraction.extract(command.fileBuffer, command.mimeType).then(
+        (raw) => ({ ok: true as const, raw }),
+        (error: unknown) => ({ ok: false as const, error }),
+      );
+      if (!ai.ok) {
+        // Sem QR: nada a gravar — o ficheiro guardado sai e a mensagem exata segue para o ecrã/fila.
+        if (!qr || !(ai.error instanceof AiReadingFailedError)) {
+          await this.storage.delete(fileUrl).catch(() => undefined);
+          throw ai.error;
+        }
+        // Com o QR da AT lido, a falha da IA não impede a fatura: entra pelo QR e as linhas leem-se depois.
+        extraction = qrOnlyExtraction(documentQrs, { supplierName: knownByNif?.supplier?.name ?? null, dueDate: header?.dueDate ?? null });
+        lineNotes = [qrOnlyAfterAiFailureNote(ai.error.message)];
+        qrAfterAiFailure = true;
+        if (!combined && this.smart?.linesPending) linesPending = true;
+      } else {
+      const raw = ai.raw;
+      // A IA respondeu sem nada de uma fatura (fotografia sem documento, imagem ilegível): não se grava.
+      if (!qr && isEmptyReading(raw)) {
+        await this.storage.delete(fileUrl).catch(() => undefined);
+        throw new NothingReadError();
+      }
       const sanitized = sanitizeExtractedLines(raw.lines);
       // Com QR fiscal válido, identidade e totais vêm do QR (dado certificado), não da leitura da IA.
       extraction = qr ? applyQrToExtraction({ ...raw, lines: sanitized.lines }, documentQrs) : { ...raw, lines: sanitized.lines };
@@ -234,6 +261,7 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
           const rounding = qrPerLineVatRoundingNote(documentQrs);
           if (rounding) lineNotes.push(rounding);
         }
+      }
       }
     }
     lineNotes.push(...qrNotes.map((n) => ({ code: n.code, blocking: false, detail: n.detail })));
@@ -253,7 +281,7 @@ export class ImportInvoiceUseCase implements ImportInvoicePort {
       invoiceNotes = `Documento de pagamento com ${documentQrs.length} faturas fiscais, lançado como uma só (total do débito). Inclui a fatura ${parts.join(", ")}.`;
     }
 
-    const primary = await this.buildDraft(command, { extraction, reading, qr, lineNotes, fileUrl, sha256, readMs, primary: true, invoiceNotes, qrOnly: !!qrOnly, ...(knownByNif && { knownByNif }) });
+    const primary = await this.buildDraft(command, { extraction, reading, qr, lineNotes, fileUrl, sha256, readMs, primary: true, invoiceNotes, qrOnly: !!qrOnly || qrAfterAiFailure, ...(knownByNif && { knownByNif }) });
     if (primary.reused) await this.storage.delete(fileUrl).catch(() => undefined);
     if (linesPending && !primary.reused && this.smart?.linesPending) {
       // Se a marca falhar, a fatura fica como «só QR» (com «Ler linhas» à mão): nunca falha a importação.

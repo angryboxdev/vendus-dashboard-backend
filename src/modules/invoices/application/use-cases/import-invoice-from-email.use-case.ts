@@ -8,6 +8,8 @@ import type {
 import type { InvoiceRepositoryPort } from "../../domain/ports/out/invoice-repository.port.js";
 import {
   AiBudgetExceededError,
+  AiReadingFailedError,
+  NothingReadError,
   InvoiceAlreadyInStockError,
   InvoiceAlreadyInStockReviewError,
   InvoiceDraftInFinanceError,
@@ -80,6 +82,8 @@ export class ImportInvoiceFromEmailUseCase implements ImportInvoiceFromEmailPort
         return { outcome: "duplicate", invoiceId: e.invoiceId ?? null, message: e.message };
       }
       if (e instanceof AiBudgetExceededError) return { outcome: "retry_later", message: e.message };
+      if (e instanceof AiReadingFailedError) return { outcome: "retry_later", message: e.message };
+      if (e instanceof NothingReadError) return { outcome: "rejected", code: "unreadable", message: e.message };
       throw e;
     }
   }

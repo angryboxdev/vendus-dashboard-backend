@@ -43,6 +43,8 @@ import { CannotReadLinesError, ReceivedDocumentNotRetryableError, InvalidInvoice
   StockReviewRemovalConfirmationRequiredError,
   InvoiceAlreadyInStockError,
   AiBudgetExceededError,
+  AiReadingFailedError,
+  NothingReadError,
   ObligationLinkMismatchError,
   InvoiceAlreadyInStockReviewError,
   InvoiceDraftInFinanceError,
@@ -181,6 +183,14 @@ function handleError(res: import("express").Response, err: unknown): void {
   }
   if (err instanceof AiBudgetExceededError) {
     res.status(429).json({ error: err.message, code: "ai_budget_exceeded", limit: err.limit });
+    return;
+  }
+  if (err instanceof AiReadingFailedError) {
+    res.status(502).json({ error: err.message, code: "ai_failed", reason: err.reason });
+    return;
+  }
+  if (err instanceof NothingReadError) {
+    res.status(422).json({ error: err.message, code: "nothing_read" });
     return;
   }
   if (err instanceof InvoiceAlreadyInStockError) {

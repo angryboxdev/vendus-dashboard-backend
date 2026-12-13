@@ -2,6 +2,7 @@ import OpenAI from "openai";
 import { pdf as pdfToImg } from "pdf-to-img";
 import type { AiExtractionPort } from "../../domain/ports/out/ai-extraction.port.js";
 import type { AiExtractionResult, AiExtractedLine } from "../../domain/entities/ai-extraction-result.js";
+import { AiReadingFailedError } from "../../domain/errors.js";
 
 const EXTRACTION_PROMPT = `You are a financial document parser. Extract the following fields from this invoice document and return ONLY valid JSON, no markdown, no explanation.
 
@@ -118,8 +119,9 @@ export class OpenAiExtractionAdapter implements AiExtractionPort {
         raw = await this.extractFromImage(dataUrl);
       }
     } catch (err) {
-      return this.failedResult(err instanceof Error ? err.message : "extraction_error");
+      throw classifyAiFailure(err);
     }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new AiReadingFailedError("unreadable_response");
 
     return this.parseResult(raw);
   }
@@ -202,25 +204,22 @@ export class OpenAiExtractionAdapter implements AiExtractionPort {
     };
   }
 
-  private failedResult(issue: string): AiExtractionResult {
-    return {
-      supplierName: null,
-      supplierNif: null,
-      supplierAddress: null,
-      supplierEmail: null,
-      invoiceNumber: null,
-      issueDate: null,
-      dueDate: null,
-      subtotalWithoutVat: null,
-      vatAmount: null,
-      totalWithVat: null,
-      currency: null,
-      confidence: 0,
-      documentType: null,
-      lines: [],
-      validationIssues: [issue],
-    };
-  }
+}
+
+/**
+ * Motivo exato da falha da IA (2026-12-13): a mensagem chega ao ecrã e à fila — antes a falha era
+ * engolida e gravava-se um rascunho vazio sem aviso.
+ */
+export function classifyAiFailure(err: unknown): AiReadingFailedError {
+  if (err instanceof AiReadingFailedError) return err;
+  if (err instanceof OpenAI.AuthenticationError || err instanceof OpenAI.PermissionDeniedError) return new AiReadingFailedError("auth");
+  if (err instanceof OpenAI.RateLimitError) return new AiReadingFailedError(err.code === "insufficient_quota" ? "quota" : "rate_limit");
+  if (err instanceof OpenAI.APIConnectionTimeoutError) return new AiReadingFailedError("timeout");
+  if (err instanceof SyntaxError) return new AiReadingFailedError("unreadable_response");
+  if (err instanceof Error && err.message === "pdf_conversion_failed") return new AiReadingFailedError("unavailable", "não foi possível converter o PDF em imagem");
+  if (err instanceof OpenAI.APIError && err.status) return new AiReadingFailedError("unavailable", `HTTP ${err.status}`);
+  if (err instanceof OpenAI.APIConnectionError) return new AiReadingFailedError("unavailable", "sem ligação ao serviço de IA");
+  return new AiReadingFailedError("unavailable", err instanceof Error ? err.message : String(err));
 }
 
 /** Conversão no próprio processo (só sem `renderPdf`: testes e scripts). */

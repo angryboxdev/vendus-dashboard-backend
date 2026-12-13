@@ -8,7 +8,7 @@ import { applyQrToExtraction, enforceQrLines } from "./reading-to-extraction.js"
  * As linhas ficam as bases do QR por taxa de IVA (classificam-se na revisão; «Ler linhas» pede-as à IA).
  * Do texto do PDF aproveita-se o que o QR não tem: o vencimento impresso (nada é inventado).
  */
-export function qrOnlyExtraction(qrs: FiscalQr[], known: { supplierName: string; dueDate: string | null }): AiExtractionResult {
+export function qrOnlyExtraction(qrs: FiscalQr[], known: { supplierName: string | null; dueDate: string | null }): AiExtractionResult {
   const base: AiExtractionResult = {
     supplierName: known.supplierName,
     supplierNif: null,
@@ -34,3 +34,10 @@ export const QR_ONLY_NOTE = {
   blocking: false,
   detail: "Lida pelo QR da AT (sem IA): valores e IVA por taxa certificados. As linhas são as bases por taxa — use «Ler linhas» se precisar do detalhe.",
 } as const;
+
+/** A IA falhou mas o QR da AT foi lido (2026-12-13): a fatura entra pelo QR, com o motivo da falha. */
+export const qrOnlyAfterAiFailureNote = (reason: string) => ({
+  code: "read_by_qr_ai_failed",
+  blocking: false,
+  detail: `Lida pelo QR da AT: valores e IVA por taxa certificados. A IA não leu o resto (${reason}) — confirme o fornecedor; as linhas são as bases por taxa até se lerem com «Ler linhas».`,
+});

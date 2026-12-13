@@ -24,7 +24,17 @@ export class FakeAiExtractionPort implements AiExtractionPort {
     this.result = { ...this.result, ...result };
   }
 
+  private failure: unknown = null;
+  extractCalls = 0;
+
+  /** A próxima leitura (e as seguintes) falha com este erro. */
+  failWith(error: unknown): void {
+    this.failure = error;
+  }
+
   async extract(_fileBuffer: Buffer, _mimeType: string): Promise<AiExtractionResult> {
+    this.extractCalls++;
+    if (this.failure) throw this.failure;
     return this.result;
   }
 }

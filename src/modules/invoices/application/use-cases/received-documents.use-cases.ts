@@ -268,7 +268,7 @@ export class ProcessReceivedDocumentsUseCase {
       const message = e instanceof Error ? e.message : String(e);
       this.log(`[received-documents] ${doc.id}: ${message}`);
       await this.logAttempt(organizationId, doc, startedAt, "error");
-      await fail("transient", "Não foi possível ler agora. Vamos tentar de novo.");
+      await fail("transient", `Não foi possível ler agora (${message}). Vamos tentar de novo.`);
     }
   }
 

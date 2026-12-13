@@ -1,6 +1,6 @@
 import { ReadInvoiceLinesUseCase, ReadPendingLinesUseCase } from "../../application/use-cases/read-invoice-lines.use-case.js";
 import { Invoice } from "../../domain/entities/invoice.js";
-import { AiBudgetExceededError, CannotReadLinesError } from "../../domain/errors.js";
+import { AiBudgetExceededError, AiReadingFailedError, CannotReadLinesError } from "../../domain/errors.js";
 import { mintOrganizationId } from "../../../../kernel/organization-id.js";
 import { FakeAiExtractionPort } from "../fakes/fake-ai-extraction.port.js";
 import { FakeDocumentStoragePort } from "../fakes/fake-document-storage.port.js";
@@ -131,6 +131,22 @@ describe("ReadPendingLinesUseCase — linhas por ler em segundo plano (2026-12-0
     });
     expect(await s.uc.execute(ORG, "inv")).toBe("later");
     expect(s.cleared).toEqual([]);
+  });
+
+  it.each(["rate_limit", "timeout"] as const)("IA com falha passageira (%s) → fica para depois", async (reason) => {
+    const s = pendingSetup(["Base 23% (QR fiscal)"], async () => {
+      throw new AiReadingFailedError(reason);
+    });
+    expect(await s.uc.execute(ORG, "inv")).toBe("later");
+    expect(s.cleared).toEqual([]);
+  });
+
+  it("IA sem chave válida → uma só tentativa (não insiste em cada ronda)", async () => {
+    const s = pendingSetup(["Base 23% (QR fiscal)"], async () => {
+      throw new AiReadingFailedError("auth");
+    });
+    expect(await s.uc.execute(ORG, "inv")).toBe("failed");
+    expect(s.cleared).toEqual(["inv"]);
   });
 
   it("outra falha → uma só tentativa (tira a marca; fica «Ler linhas» à mão)", async () => {
