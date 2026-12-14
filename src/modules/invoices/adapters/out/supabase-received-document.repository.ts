@@ -81,6 +81,11 @@ export class SupabaseReceivedDocumentRepository implements ReceivedDocumentRepos
     if (error) throw new Error(error.message);
   }
 
+  async delete(organizationId: OrganizationId, id: string): Promise<void> {
+    const { error } = await this.scopedQuery(organizationId).table(TABLE).delete().eq("id", id);
+    if (error) throw new Error(error.message);
+  }
+
   async findById(organizationId: OrganizationId, id: string): Promise<ReceivedDocument | null> {
     const { data, error } = await this.scopedQuery(organizationId).table(TABLE).select("*").eq("id", id).maybeSingle();
     if (error) throw new Error(error.message);

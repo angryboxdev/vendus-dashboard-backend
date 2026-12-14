@@ -1,8 +1,8 @@
 import { mintOrganizationId } from "../../../../kernel/organization-id.js";
-import { ListReceivedDocumentsUseCase, ProcessReceivedDocumentsUseCase, ReadReceivedDocumentWithAiUseCase, RetryReceivedDocumentUseCase, SubmitReceivedDocumentsUseCase, type AutoConfirmDeps } from "../../application/use-cases/received-documents.use-cases.js";
+import { CancelReceivedDocumentUseCase, ListReceivedDocumentsUseCase, ProcessReceivedDocumentsUseCase, ReadReceivedDocumentWithAiUseCase, RetryReceivedDocumentUseCase, SubmitReceivedDocumentsUseCase, type AutoConfirmDeps } from "../../application/use-cases/received-documents.use-cases.js";
 import { Invoice } from "../../domain/entities/invoice.js";
 import { canAutoConfirm, checkIncomingFile, nextAttemptAfterFailure, sniffContentType } from "../../domain/entities/received-document.js";
-import { ReceivedDocumentNotRetryableError } from "../../domain/errors.js";
+import { ReceivedDocumentNotCancellableError, ReceivedDocumentNotRetryableError } from "../../domain/errors.js";
 import type { ImportInvoiceFromEmailCommand, ImportInvoiceFromEmailPort, ImportInvoiceFromEmailResult } from "../../domain/ports/in/email-import.ports.js";
 import { DEFAULT_INVOICE_SETTINGS } from "../../domain/ports/out/invoice-settings.port.js";
 import { FakeInvoiceLineRepository } from "../fakes/fake-invoice-line-repository.js";
@@ -137,13 +137,31 @@ describe("fila de documentos recebidos (fase 3)", () => {
     expect(s.repo.rows.get(id)!.status).toBe("ready");
   });
 
-  it("à espera da próxima tentativa não é lido antes da hora; «tentar de novo» recusado enquanto ainda tenta sozinho", async () => {
+  it("à espera da próxima tentativa não é lido antes da hora; «Tentar agora» antecipa-a sem zerar as tentativas", async () => {
     const s = setup();
     await s.submit.execute(ORG, [{ ...PDF, filename: "f.pdf" }], "upload", "x");
     const id = [...s.repo.rows.keys()][0]!;
     s.importer.next = [new Error("boom")];
     await s.process.execute({ organizationId: ORG, now: NOW });
-    expect((await s.process.execute({ organizationId: ORG, now: new Date(NOW.getTime() + 60_000) })).processed).toBe(0);
+    const later = new Date(NOW.getTime() + 60_000);
+    expect((await s.process.execute({ organizationId: ORG, now: later })).processed).toBe(0);
+    const dto = (await s.list.execute(ORG)).recent.find((d) => d.id === id)!;
+    expect(dto.retrying).toBe(true);
+    expect(dto.nextAttemptAt).toEqual(s.repo.rows.get(id)!.nextAttemptAt!.toISOString());
+
+    await s.retry.execute(ORG, id, later);
+    expect(s.repo.rows.get(id)).toMatchObject({ status: "read_error", attempts: 1, nextAttemptAt: later });
+    expect((await s.process.execute({ organizationId: ORG, now: later })).processed).toBe(1);
+    expect(s.repo.rows.get(id)!.status).toBe("ready");
+    expect(s.repo.rows.get(id)!.attempts).toBe(2);
+  });
+
+  it("«Tentar agora» recusado num documento que não falhou ou sem ficheiro", async () => {
+    const s = setup();
+    await s.submit.execute(ORG, [{ ...PDF, filename: "f.pdf" }], "upload", "x");
+    const id = [...s.repo.rows.keys()][0]!;
+    await expect(s.retry.execute(ORG, id)).rejects.toBeInstanceOf(ReceivedDocumentNotRetryableError);
+    s.repo.rows.set(id, { ...s.repo.rows.get(id)!, status: "read_error", nextAttemptAt: NOW, storagePath: null });
     await expect(s.retry.execute(ORG, id)).rejects.toBeInstanceOf(ReceivedDocumentNotRetryableError);
   });
 
@@ -374,5 +392,81 @@ describe("fila: «linhas por ler» em segundo plano (2026-12-06)", () => {
     expect(view.recent[0]).toMatchObject({ status: "ready", invoiceId: "inv-9", linesPending: true });
     const none = await new ListReceivedDocumentsUseCase(repo, { listPending: async () => [] }).execute(ORG);
     expect(none.recent[0]!.linesPending).toBeUndefined();
+  });
+});
+
+describe("«Cancelar» um documento da fila (2026-12-14)", () => {
+  async function queued() {
+    const s = setup();
+    await s.submit.execute(ORG, [{ ...PDF, filename: "nao-e-fatura.pdf" }], "photo", "x");
+    const id = [...s.repo.rows.keys()][0]!;
+    return { ...s, id, path: s.repo.rows.get(id)!.storagePath!, cancel: new CancelReceivedDocumentUseCase(s.repo, s.files) };
+  }
+
+  it("por ler: sai da fila, o ficheiro é apagado e nunca chega a ser lido", async () => {
+    const s = await queued();
+    await s.cancel.execute(ORG, s.id);
+    expect(s.repo.rows.has(s.id)).toBe(false);
+    expect(s.files.files.has(s.path)).toBe(false);
+    expect((await s.process.execute({ organizationId: ORG, now: NOW })).processed).toBe(0);
+    expect(s.importer.calls).toHaveLength(0);
+  });
+
+  it("com erro à espera de nova tentativa, ou recusado: também se cancela", async () => {
+    const s = await queued();
+    s.importer.next = [new Error("boom")];
+    await s.process.execute({ organizationId: ORG, now: NOW });
+    expect(s.repo.rows.get(s.id)!.status).toBe("read_error");
+    await s.cancel.execute(ORG, s.id);
+    expect(s.repo.rows.has(s.id)).toBe(false);
+
+    const t = await queued();
+    t.importer.next = [{ outcome: "rejected", code: "no_qr", message: "Sem QR." }];
+    await t.process.execute({ organizationId: ORG, now: NOW });
+    await t.cancel.execute(ORG, t.id);
+    expect(t.repo.rows.has(t.id)).toBe(false);
+  });
+
+  it("já lido (está nas faturas) ou duplicado: recusado com a mensagem exata; já cancelado: nada a fazer", async () => {
+    const s = await queued();
+    await s.process.execute({ organizationId: ORG, now: NOW });
+    await expect(s.cancel.execute(ORG, s.id)).rejects.toBeInstanceOf(ReceivedDocumentNotCancellableError);
+    await expect(s.cancel.execute(ORG, "nao-existe")).resolves.toBeUndefined();
+  });
+
+  it("cancelado enquanto era lido: o rascunho criado pela leitura é apagado e nada volta à fila", async () => {
+    const repo = new FakeReceivedDocumentRepository();
+    const files = new FakeReceivedDocumentFiles();
+    const discarded: string[] = [];
+    const cancel = new CancelReceivedDocumentUseCase(repo, files);
+    const importer: ImportInvoiceFromEmailPort = {
+      execute: async () => {
+        await cancel.execute(ORG, "doc-a"); // a pessoa carrega em «Cancelar» a meio da leitura
+        return { outcome: "imported", invoiceIds: ["inv-9"] };
+      },
+    };
+    await new SubmitReceivedDocumentsUseCase(repo, files, () => "doc-a").execute(ORG, [{ ...PDF, filename: "f.jpg" }], "photo", "x");
+    const process = new ProcessReceivedDocumentsUseCase(repo, files, importer, undefined, () => undefined, { discardDraft: { discard: async (_o, id) => void discarded.push(id) } });
+    await process.execute({ organizationId: ORG, now: NOW });
+    expect(discarded).toEqual(["inv-9"]);
+    expect(repo.rows.size).toBe(0);
+    expect(files.files.size).toBe(0);
+  });
+
+  it("cancelado a meio de uma leitura que deu «duplicado»: a fatura que já existia não é apagada", async () => {
+    const repo = new FakeReceivedDocumentRepository();
+    const files = new FakeReceivedDocumentFiles();
+    const discarded: string[] = [];
+    const cancel = new CancelReceivedDocumentUseCase(repo, files);
+    const importer: ImportInvoiceFromEmailPort = {
+      execute: async () => {
+        await cancel.execute(ORG, "doc-b");
+        return { outcome: "duplicate", invoiceId: "inv-antiga", message: "Já existe." };
+      },
+    };
+    await new SubmitReceivedDocumentsUseCase(repo, files, () => "doc-b").execute(ORG, [{ ...PDF, filename: "f.pdf" }], "upload", "x");
+    await new ProcessReceivedDocumentsUseCase(repo, files, importer, undefined, () => undefined, { discardDraft: { discard: async (_o, id) => void discarded.push(id) } }).execute({ organizationId: ORG, now: NOW });
+    expect(discarded).toEqual([]);
+    expect(repo.rows.size).toBe(0);
   });
 });

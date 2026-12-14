@@ -34,6 +34,13 @@ export interface ReceivedDocumentRepositoryPort {
   update(organizationId: OrganizationId, id: string, patch: ReceivedDocumentUpdate): Promise<void>;
   findById(organizationId: OrganizationId, id: string): Promise<ReceivedDocument | null>;
   listRecent(organizationId: OrganizationId, limit: number): Promise<ReceivedDocument[]>;
+  /** «Cancelar» (2026-12-14): tira o documento da fila. */
+  delete(organizationId: OrganizationId, id: string): Promise<void>;
+}
+
+/** Apagar o rascunho criado por uma leitura que foi cancelada enquanto decorria. */
+export interface CancelledReadingDraftDiscardPort {
+  discard(organizationId: OrganizationId, invoiceId: string): Promise<void>;
 }
 
 /** Os ficheiros da fila, até serem lidos. */

@@ -27,7 +27,9 @@ export class FakeReceivedDocumentRepository implements ReceivedDocumentRepositor
     return next;
   }
   async update(_o: unknown, id: string, p: ReceivedDocumentUpdate) {
-    const cur = this.rows.get(id)!;
+    // Como na tabela: atualizar um documento que já não existe (cancelado) não faz nada.
+    const cur = this.rows.get(id);
+    if (!cur) return;
     const next: ReceivedDocument = { ...cur, status: p.status, lockedAt: null };
     if (p.invoiceId !== undefined) next.invoiceId = p.invoiceId;
     if (p.autoConfirmed !== undefined) next.autoConfirmed = p.autoConfirmed;
@@ -41,6 +43,9 @@ export class FakeReceivedDocumentRepository implements ReceivedDocumentRepositor
   }
   async findById(_o: unknown, id: string) {
     return this.rows.get(id) ?? null;
+  }
+  async delete(_o: unknown, id: string) {
+    this.rows.delete(id);
   }
   async listRecent(_o: unknown, limit: number) {
     return [...this.rows.values()].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, limit);

@@ -108,7 +108,7 @@ import { SupabaseInvoiceLinesPendingAdapter } from "./adapters/out/supabase-invo
 import { supplierNeedsLines } from "./domain/services/reading/supplier-lines-policy.js";
 import { LineCategorySuggester } from "./application/use-cases/shared-line-categories.js";
 import { SuggestDraftCategoriesUseCase } from "./application/use-cases/suggest-draft-categories.use-case.js";
-import { ListReceivedDocumentsUseCase, ProcessReceivedDocumentsUseCase, ReadReceivedDocumentWithAiUseCase, RetryReceivedDocumentUseCase, SubmitReceivedDocumentsUseCase } from "./application/use-cases/received-documents.use-cases.js";
+import { ListReceivedDocumentsUseCase, ProcessReceivedDocumentsUseCase, ReadReceivedDocumentWithAiUseCase, CancelReceivedDocumentUseCase, RetryReceivedDocumentUseCase, SubmitReceivedDocumentsUseCase } from "./application/use-cases/received-documents.use-cases.js";
 import { SupabaseInvoiceSettingsRepository } from "./adapters/out/supabase-invoice-settings.repository.js";
 import { GetInvoiceHistoryUseCase, GetInvoiceSettingsUseCase, UpdateInvoiceSettingsUseCase } from "./application/use-cases/invoice-history-settings.use-cases.js";
 import { SupabaseIdempotencyStore } from "../../infra/http/supabase-idempotency.store.js";
@@ -328,6 +328,11 @@ export function createInvoicesModule(
     { suggester: categorySuggester, suppliers: supplierLookup },
   );
   const readPendingLines = new ReadPendingLinesUseCase(linesPending, lineRepo, readInvoiceLines);
+  const deleteInvoice = new DeleteInvoiceWithRecurrenceRelease(
+    new DeleteInvoiceUseCase(invoiceRepo, lineRepo, storage, payableWrite, reconciliationCleanup, stockReviewStatusRead, stockReviewDraftDelete, fiscal, audit),
+    recurrenceLink,
+    async (org, id) => (await invoiceRepo.findById(org, id))?.paymentGroupId ?? null,
+  );
   const receivedRepo = new SupabaseReceivedDocumentRepository(createScopedQuery);
   const receivedFiles = new SupabaseReceivedDocumentFileAdapter();
   const processReceived = new ProcessReceivedDocumentsUseCase(
@@ -339,6 +344,14 @@ export function createInvoicesModule(
     {
       timings: new SupabaseReadAttemptLogAdapter(createScopedQuery),
       pendingLines: { list: (org, limit) => linesPending.listPending(org, limit), read: (org, id) => readPendingLines.execute(org, id) },
+      // Leitura cancelada na fila (2026-12-14): apaga o rascunho que ela criou — só se ainda for rascunho.
+      discardDraft: {
+        discard: async (org, id) => {
+          const status = (await invoiceRepo.findById(org, id))?.status;
+          if (status !== "draft_ai" && status !== "pending_review") return;
+          await deleteInvoice.execute({ organizationId: org, id, actor: "sistema", reason: "Leitura cancelada na fila de documentos" });
+        },
+      },
     },
   );
   // Uma leitura da fila de cada vez por empresa neste processo. O «cadeado» tem validade: se uma ronda
@@ -371,6 +384,7 @@ export function createInvoicesModule(
       submit: new SubmitReceivedDocumentsUseCase(receivedRepo, receivedFiles, () => randomUUID()),
       list: new ListReceivedDocumentsUseCase(receivedRepo, linesPending),
       retry: new RetryReceivedDocumentUseCase(receivedRepo),
+      cancel: new CancelReceivedDocumentUseCase(receivedRepo, receivedFiles, (m) => console.error(m)),
       readWithAi: new ReadReceivedDocumentWithAiUseCase(receivedRepo),
       processLater: (org) => void setImmediate(() => void processOrg(org)),
     },
@@ -399,11 +413,7 @@ export function createInvoicesModule(
     listInvoices,
     listInvoiceLines,
     getInvoice,
-    deleteInvoice: new DeleteInvoiceWithRecurrenceRelease(
-      new DeleteInvoiceUseCase(invoiceRepo, lineRepo, storage, payableWrite, reconciliationCleanup, stockReviewStatusRead, stockReviewDraftDelete, fiscal, audit),
-      recurrenceLink,
-      async (org, id) => (await invoiceRepo.findById(org, id))?.paymentGroupId ?? null,
-    ),
+    deleteInvoice,
     suggestLineClassification: new SuggestLineClassificationUseCase(ruleRepo),
     importInvoice,
     importInvoiceKeepingLines,

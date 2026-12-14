@@ -344,8 +344,16 @@ export class InvalidInvoiceSettingsError extends Error {
 /** «Tentar de novo» só num documento da fila com erro final e com o ficheiro ainda guardado (fase 3). */
 export class ReceivedDocumentNotRetryableError extends Error {
   constructor() {
-    super("Este documento não pode ser lido de novo (já foi tratado, ainda vai tentar sozinho, ou o ficheiro já não existe).");
+    super("Este documento não pode ser lido de novo (já foi tratado ou o ficheiro já não existe).");
     this.name = "ReceivedDocumentNotRetryableError";
+  }
+}
+
+/** «Cancelar» (2026-12-14): só o que ainda não deu uma fatura — o que já está em «Por rever» apaga-se lá. */
+export class ReceivedDocumentNotCancellableError extends Error {
+  constructor() {
+    super("Este documento já foi lido e está nas faturas: abra-o em «Por rever» para o apagar.");
+    this.name = "ReceivedDocumentNotCancellableError";
   }
 }
 
