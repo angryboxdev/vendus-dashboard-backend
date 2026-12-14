@@ -33,6 +33,9 @@ import { StockPurchaseReviewDecisionAdapter } from "./adapters/out/stock-purchas
 import { StockPurchaseReviewStatusReadAdapter } from "./adapters/out/stock-purchase-review-status-read.adapter.js";
 import { StockPurchaseReviewDraftDeleteAdapter } from "./adapters/out/stock-purchase-review-draft-delete.adapter.js";
 import { OpenAiExtractionAdapter } from "./adapters/out/openai-extraction.adapter.js";
+import { GeminiExtractionAdapter } from "./adapters/out/gemini-extraction.adapter.js";
+import { GeminiLineCategoryAdapter } from "./adapters/out/gemini-line-category.adapter.js";
+import { invoiceAiConfig } from "./invoice-ai-config.js";
 import { CreateInvoiceUseCase } from "./application/use-cases/create-invoice.use-case.js";
 import { UpdateInvoiceUseCase } from "./application/use-cases/update-invoice.use-case.js";
 import { MarkInvoicePaidUseCase } from "./application/use-cases/mark-invoice-paid.use-case.js";
@@ -206,8 +209,7 @@ export function createInvoicesModule(
    */
   owners: { lookups: InvoiceLookupsPort; bank: InvoiceBankAccessPort; payables: PayableInvoiceSupportPort; recurrenceHint: SupplierCategoryHintPort },
 ): InvoicesModule {
-  const openaiApiKey = process.env.OPENAI_API_KEY;
-  if (!openaiApiKey) throw new Error("OPENAI_API_KEY não configurado");
+  const ai = invoiceAiConfig(process.env);
 
   const invoiceRepo = new SupabaseInvoiceRepository(createScopedQuery);
   const lineRepo = new SupabaseInvoiceLineRepository(createScopedQuery);
@@ -235,7 +237,9 @@ export function createInvoicesModule(
     workerPath: fileURLToPath(new URL("./adapters/out/pdf-reader.worker.js", import.meta.url)),
     timeoutMs: 40_000,
   });
-  const aiExtraction = new OpenAiExtractionAdapter(openaiApiKey, (buffer) => pageRenderer.renderPages(buffer, 2, 6));
+  const renderForAi = (buffer: Buffer) => pageRenderer.renderPages(buffer, 2, 6);
+  const aiExtraction =
+    ai.provider === "gemini" ? new GeminiExtractionAdapter(ai.apiKey, ai.model, renderForAi) : new OpenAiExtractionAdapter(ai.apiKey, renderForAi);
   const readPaymentDocument = new ReadPaymentDocumentUseCase(pdfReader, new SupabaseObligationCandidatesAdapter(createScopedQuery, owners.payables), supplierLookup, organizationIdentityRead);
   const fiscal = new FiscalDocumentsIdentityAdapter(fiscalDocuments);
   const amountsWrite = new SupabaseInvoiceAmountsWriteAdapter(createScopedQuery);
@@ -271,7 +275,11 @@ export function createInvoicesModule(
   const classifyLines = new ClassifyInvoiceLinesUseCase(
     new FinancialBaseCategoryCatalogAdapter(owners.lookups),
     new SupabaseConfirmedLineHistoryAdapter(createScopedQuery),
-    process.env.INVOICE_LINE_AI === "off" ? null : new OpenAiLineCategoryAdapter(openaiApiKey, process.env.OPENAI_MODEL_TEXT ?? "gpt-4o-mini"),
+    process.env.INVOICE_LINE_AI === "off"
+      ? null
+      : ai.provider === "gemini"
+        ? new GeminiLineCategoryAdapter(ai.apiKey, ai.model)
+        : new OpenAiLineCategoryAdapter(ai.apiKey, process.env.OPENAI_MODEL_TEXT ?? "gpt-4o-mini"),
     aiBudget,
   );
   const recurrenceCategoryHint = new PayableRecurrencesCategoryHintAdapter(owners.recurrenceHint);
