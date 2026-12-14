@@ -1,5 +1,5 @@
 import jsqrModule from "jsqr";
-import { decodeQrsFromRgba } from "./zxing-image-qr-reader.adapter.js";
+import { decodeQrsFromRgba, decodeRgbaWithScaleLadder } from "./zxing-image-qr-reader.adapter.js";
 import { pdf as pdfToImg } from "pdf-to-img";
 import type { PdfContentReaderPort } from "../../domain/ports/out/pdf-content-reader.port.js";
 import type { PdfContent, PdfWord } from "../../domain/entities/invoice-reading.js";
@@ -174,7 +174,7 @@ export class PdfjsContentReaderAdapter implements PdfContentReaderPort {
       // (nada do que lia se perde).
       for (const { page: pg, img } of photos) {
         const rgba = toRgba(img);
-        const found = await decodeQrsFromRgba({ data: new Uint8ClampedArray(rgba.buffer as ArrayBuffer, rgba.byteOffset, rgba.byteLength), width: img.width, height: img.height }).catch(() => [] as string[]);
+        const found = await decodeRgbaWithScaleLadder({ data: new Uint8ClampedArray(rgba.buffer as ArrayBuffer, rgba.byteOffset, rgba.byteLength), width: img.width, height: img.height }).catch(() => [] as string[]);
         const qr = found.length ? null : decodeQr(img);
         for (const text of qr ? [qr] : found) if (!content.qrCodes.some((q) => q.text === text)) content.qrCodes.push({ page: pg, text });
       }

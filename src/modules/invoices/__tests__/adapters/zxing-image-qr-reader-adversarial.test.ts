@@ -22,10 +22,11 @@ describe("fotografias difíceis — lê o QR da AT", () => {
     ["telemóvel 12 MP: fundo carregado, rodada, desfocada, com ruído", { canvas: { width: 3024, height: 4032 }, qrPx: 400, background: "busy", rotate: 12, blur: 1, noise: 0.15 }],
     ["tudo junto: rodada, inclinada, desbotada, desfocada, ruído, fundo carregado", { rotate: 17, blur: 1.5, noise: 0.2, background: "busy", shear: 0.15, faded: true }],
   ];
-  // Gerar as imagens de 12–24 MP com ruído demora alguns segundos (a leitura em si é rápida).
+  // Gerar as imagens de 12–24 MP com ruído demora no Jest ~14 s (a leitura em si: < 1 s); com a suíte toda em
+  // paralelo passou dos 30 s (2026-12-14) — folga larga, como nos outros testes pesados (deploy no Render).
   it.each(cases)("%s", async (_name, o) => {
     expect(await reader.read(await photoWithQr(AT, o), "image/jpeg")).toContain(AT);
-  }, 30_000);
+  }, 60_000);
 
   it("desfocagem extrema (limite físico): sem QR, sem rebentar — a importação segue pela IA e avisa", async () => {
     expect(await reader.read(await photoWithQr(AT, { blur: 5 }), "image/jpeg")).toEqual([]);

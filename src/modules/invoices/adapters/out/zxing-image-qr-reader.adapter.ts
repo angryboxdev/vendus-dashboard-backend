@@ -81,18 +81,54 @@ export class ZxingImageQrReaderAdapter implements ImageQrReaderPort {
     if (!meta?.width || !meta.height || meta.width * meta.height > MAX_INPUT_PIXELS) return [];
     // failOn «none»: um JPEG cortado (envio interrompido) ainda dá a parte que chegou — o QR pode estar lá.
     const base = () => sharp(fileBuffer, { limitInputPixels: MAX_INPUT_PIXELS, failOn: "none" }).rotate();
-    const scale = Math.min(1, Math.sqrt(MAX_DECODE_PIXELS / (meta.width * meta.height)));
-    const sized = () => (scale < 1 ? base().resize({ width: Math.round(meta.width! * scale) }) : base());
-
-    // 1.ª tentativa: a imagem como está (a maior parte das fotografias lê-se aqui).
-    const found = await decodeQrsFromRgba(await toRgba(sized()));
-    if (found.length) return found;
-    // 2.ª: tons de cinzento com contraste esticado (papel térmico desbotado, pouca luz).
-    const enhanced = await decodeQrsFromRgba(await toRgba(sized().greyscale().normalise().toColourspace("srgb")), { binarizer: "GlobalHistogram" });
-    if (enhanced.length) return enhanced;
-    // 3.ª: reduzida (QR muito grande na fotografia ou com ruído do sensor).
-    const w = Math.round(meta.width * scale);
-    if (w > 1600) return decodeQrsFromRgba(await toRgba(sized().resize({ width: 1600 }).greyscale().normalise().toColourspace("srgb")));
-    return [];
+    // Largura depois de endireitar (EXIF 5–8 = rodada 90°): o resize aplica-se à imagem já endireitada.
+    const upright = (meta.orientation ?? 1) >= 5 ? { width: meta.height, height: meta.width } : { width: meta.width, height: meta.height };
+    return decodeWithScaleLadder(base, upright.width, upright.height);
   }
+}
+
+/** Cada degrau reduz a largura em 12%; abaixo de 600 px um QR fiscal já não tem píxeis por módulo. */
+const LADDER_STEP = 0.88;
+const LADDER_MIN_WIDTH = 600;
+/** Teto de tempo da escada (cada degrau custa 10–100 ms; uma fotografia sem QR não pode pendurar a leitura). */
+const LADDER_BUDGET_MS = 5000;
+
+/** Larguras a tentar, da maior (limitada a MAX_DECODE_PIXELS) para a menor. */
+export function scaleLadder(width: number, height: number): number[] {
+  const first = Math.round(width * Math.min(1, Math.sqrt(MAX_DECODE_PIXELS / (width * height))));
+  const widths = [first];
+  for (let w = first * LADDER_STEP; w >= LADDER_MIN_WIDTH; w *= LADDER_STEP) widths.push(Math.round(w));
+  return widths;
+}
+
+/**
+ * Escada de escalas (2026-12-14): num talão real (papel térmico, QR denso, 18 MP) o zxing lia a 3100, 2400,
+ * 1400 e 800 px e falhava a 3000, 2000, 1600 e 1000 px — o padrão do QR interfere com a grelha de píxeis
+ * conforme a escala. Duas ou três escalas fixas podiam calhar todas nas más (a fotografia não lia); com a
+ * escada lê-se no primeiro ou segundo degrau. No fim, tons de cinzento com contraste esticado (papel desbotado).
+ */
+export async function decodeWithScaleLadder(base: () => import("sharp").Sharp, width: number, height: number, budgetMs = LADDER_BUDGET_MS): Promise<string[]> {
+  const t0 = Date.now();
+  const widths = scaleLadder(width, height);
+  const at = (w: number) => (w < width ? base().resize({ width: w }) : base());
+  for (const w of widths) {
+    const found = await decodeQrsFromRgba(await toRgba(at(w)));
+    if (found.length) return found;
+    if (Date.now() - t0 > budgetMs) break;
+  }
+  for (const w of [widths[0]!, ...widths.filter((x) => x <= 1300).slice(0, 1)]) {
+    const enhanced = await decodeQrsFromRgba(await toRgba(at(w).greyscale().normalise().toColourspace("srgb")), { binarizer: "GlobalHistogram" });
+    if (enhanced.length) return enhanced;
+  }
+  return [];
+}
+
+/**
+ * A escada sobre uma imagem RGBA já descodificada (fotografias metidas em PDF), com teto curto: o PDF ainda
+ * tem o jsqr e a rasterização a seguir e a leitura local toda tem 20 s (sem teto, os PDF com fotografias
+ * sem QR ficavam ~1 s mais lentos em média, medido em 334 PDF reais).
+ */
+export function decodeRgbaWithScaleLadder(img: RgbaImage, budgetMs = 800): Promise<string[]> {
+  const raw = Buffer.from(img.data.buffer, img.data.byteOffset, img.data.byteLength);
+  return decodeWithScaleLadder(() => sharp(raw, { raw: { width: img.width, height: img.height, channels: 4 } }), img.width, img.height, budgetMs);
 }
