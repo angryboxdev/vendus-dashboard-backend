@@ -271,7 +271,7 @@ export class AiBudgetExceededError extends Error {
 export type AiReadingFailureReason = "auth" | "quota" | "rate_limit" | "timeout" | "unreadable_response" | "unavailable";
 
 const AI_FAILURE_MESSAGE: Record<AiReadingFailureReason, string> = {
-  auth: "A leitura pela IA está indisponível: o serviço de IA recusou a chave de acesso (configurar OPENAI_API_KEY no servidor).",
+  auth: "A leitura pela IA está indisponível: o serviço de IA recusou a chave de acesso (verificar GEMINI_API_KEY ou OPENAI_API_KEY no servidor).",
   quota: "A leitura pela IA está indisponível: a conta do serviço de IA não tem crédito.",
   rate_limit: "O serviço de IA recusou por excesso de pedidos. Tenta-se de novo daqui a pouco.",
   timeout: "O serviço de IA não respondeu a tempo.",
