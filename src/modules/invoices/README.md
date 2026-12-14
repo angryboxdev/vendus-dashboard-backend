@@ -290,7 +290,8 @@ módulo não importa `@supabase/supabase-js` em lado nenhum — só o folder
 | PATCH | `/api/invoices/:id` | Actualizar cabeçalho — body aceita `confirmRemoveStockReview?: boolean` (ver "Decisões de design") |
 | POST | `/api/invoices/inbox` | Fila (fase 3): carregar até 20 ficheiros (`files`, `channel`); 202 `{ accepted, rejected, truncated }`; 413 se um ficheiro passar 20 MB |
 | GET | `/api/invoices/inbox` | Fila: 50 mais recentes + contagens (`pending`, `ready`, `needsAttention`) |
-| POST | `/api/invoices/inbox/:id/retry` | «Tentar de novo» (só erro final com o ficheiro guardado); 409 `not_retryable` |
+| DELETE | `/api/invoices/inbox/:id` | «Cancelar» (2026-12-14): tira da fila um documento que ainda não deu fatura (por ler, a ler, com erro, recusado) e apaga o ficheiro; já lido/duplicado → 409 `not_cancellable`; já não existe → 204 |
+| POST | `/api/invoices/inbox/:id/retry` | «Tentar de novo» (erro final: recomeça a contagem) ou «Tentar agora» (ainda vai tentar sozinho: só antecipa a próxima tentativa, as tentativas continuam a contar); sempre com o ficheiro guardado; 409 `not_retryable` |
 | GET | `/api/invoices/:id/history` | Histórico da fatura (auditoria + banco + reconstruído); fase 2 |
 | GET | `/api/invoices/settings` | Configurações › Faturas (`{ autoConfirmWithQr, updatedAt, updatedBy }`) |
 | PUT | `/api/invoices/settings` | Gravar — body `{ autoConfirmWithQr?, newScreenEnabled? }` (só os indicados mudam); 400 `invalid_invoice_settings` |
@@ -511,6 +512,8 @@ procurar o movimento que confirma o pagamento — uma só verdade.
     - Relatório: `npm run invoices:read-timings:dev` (`ORG_ID` e `DAYS` opcionais) mostra a mediana, os 90 % e o máximo por forma de leitura, e as mais lentas.
     - Próximo passo, depois de haver dados: «rápidas primeiro» (leitura local de todos; a IA numa segunda volta).
   - Num estado final, o ficheiro da fila é apagado (a fatura tem a sua cópia). No erro final fica guardado, para «Tentar de novo» (`POST /api/invoices/inbox/:id/retry`).
+  - «Cancelar» (2026-12-14, pedido do utilizador: «mandei sem querer uma foto que não é fatura, não quero esperar»): `CancelReceivedDocumentUseCase` apaga a linha da fila e o ficheiro. Se estiver a ser lido, a leitura acaba (a chamada à IA não se interrompe) mas o `ProcessReceivedDocumentsUseCase` vê que o documento já não existe e descarta o resultado — o rascunho que essa leitura criou é apagado (`discardDraft`, só se ainda for rascunho; um «duplicado» aponta para uma fatura que já existia e fica). Sem «pausar»: cancelar e voltar a enviar faz o mesmo, sem estado novo na tabela (sem migração). Limite conhecido: uma leitura que passou do limite de tempo e acaba mais tarde, depois de cancelada, deixa o rascunho em «Por rever» (apaga-se lá).
+  - «Tentar agora» (2026-12-14): enquanto um documento espera a próxima tentativa automática (até 2 h), a mesma rota antecipa-a para já, sem zerar as tentativas (o limite `MAX_ATTEMPTS` protege a IA). O DTO traz `nextAttemptAt` para o ecrã mostrar a hora. Antes era recusado e a pessoa ficava a ver «A ler…» sem poder fazer nada.
 - **Ver:** `GET /api/invoices/inbox` devolve os 50 mais recentes e as contagens.
 - **Confirmação automática** (Configurações › Faturas, fase 2): só quando a leitura foi pelo QR da AT, o fornecedor existe, há categoria (cabeçalho ou todas as linhas) e não há aviso de possível duplicado (`canAutoConfirm`).
   - Usa a confirmação normal, com o ator «sistema (confirmação automática)».

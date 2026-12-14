@@ -25,7 +25,7 @@ import type {
 } from "../../domain/ports/in/invoice.ports.js";
 import type { InvoiceStatus, InvoiceLineType, LineDetailMode } from "../../domain/entities/invoice.js";
 import { checkIncomingFile, INCOMING_REJECTION_MESSAGE } from "../../domain/entities/received-document.js";
-import { CannotReadLinesError, ReceivedDocumentNotRetryableError, InvalidInvoiceSettingsError, InvalidManualPaymentError,
+import { CannotReadLinesError, ReceivedDocumentNotCancellableError, ReceivedDocumentNotRetryableError, InvalidInvoiceSettingsError, InvalidManualPaymentError,
   PaidStatusRequiresPaymentError, InvoicePaidByBankError,
   InvoiceNotFoundError,
   InvoiceLineNotFoundError,
@@ -105,6 +105,7 @@ interface InvoicePorts {
     submit: import("../../application/use-cases/received-documents.use-cases.js").SubmitReceivedDocumentsUseCase;
     list: import("../../application/use-cases/received-documents.use-cases.js").ListReceivedDocumentsUseCase;
     retry: import("../../application/use-cases/received-documents.use-cases.js").RetryReceivedDocumentUseCase;
+    cancel: import("../../application/use-cases/received-documents.use-cases.js").CancelReceivedDocumentUseCase;
     readWithAi: import("../../application/use-cases/received-documents.use-cases.js").ReadReceivedDocumentWithAiUseCase;
     /** Lê a fila desta organização em segundo plano (depois de responder). */
     processLater: (org: import("../../../../kernel/organization-id.js").OrganizationId) => void;
@@ -122,6 +123,10 @@ interface InvoicePorts {
 function handleError(res: import("express").Response, err: unknown): void {
   if (err instanceof CannotReadLinesError) {
     res.status(409).json({ error: err.message, code: "cannot_read_lines" });
+    return;
+  }
+  if (err instanceof ReceivedDocumentNotCancellableError) {
+    res.status(409).json({ error: err.message, code: "not_cancellable" });
     return;
   }
   if (err instanceof ReceivedDocumentNotRetryableError) {
@@ -440,7 +445,7 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
     }
   });
 
-  // POST /invoices/inbox/:id/retry — «Tentar de novo» (só erro final com o ficheiro guardado).
+  // POST /invoices/inbox/:id/retry — «Tentar de novo» (erro final) ou «Tentar agora» (antecipa a próxima tentativa).
   router.post("/invoices/inbox/:id/retry", async (req, res) => {
     try {
       const rd = ports.receivedDocuments;
@@ -448,6 +453,18 @@ export function createInvoiceRouter(ports: InvoicePorts, idempotencyStore: Idemp
       await rd.retry.execute(req.auth!.orgId, req.params.id);
       res.status(202).json({ ok: true });
       rd.processLater(req.auth!.orgId);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // DELETE /invoices/inbox/:id — «Cancelar» (2026-12-14): tira da fila um documento que ainda não deu fatura.
+  router.delete("/invoices/inbox/:id", async (req, res) => {
+    try {
+      const rd = ports.receivedDocuments;
+      if (!rd) return void res.status(404).json({ error: "Não disponível" });
+      await rd.cancel.execute(req.auth!.orgId, req.params.id);
+      res.status(204).send();
     } catch (err) {
       handleError(res, err);
     }

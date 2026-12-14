@@ -11,13 +11,13 @@ import {
   type ReceivedDocument,
   type ReceivedDocumentChannel,
 } from "../../domain/entities/received-document.js";
-import { ReceivedDocumentNotRetryableError } from "../../domain/errors.js";
+import { ReceivedDocumentNotCancellableError, ReceivedDocumentNotRetryableError } from "../../domain/errors.js";
 import type { ImportInvoiceFromEmailPort } from "../../domain/ports/in/email-import.ports.js";
 import type { ConfirmImportedInvoicePort } from "../../domain/ports/in/invoice.ports.js";
 import type { InvoiceLineRepositoryPort } from "../../domain/ports/out/invoice-line-repository.port.js";
 import type { InvoiceRepositoryPort } from "../../domain/ports/out/invoice-repository.port.js";
 import type { InvoiceSettingsRepositoryPort } from "../../domain/ports/out/invoice-settings.port.js";
-import type { NewReceivedDocument, ReceivedDocumentFilePort, ReceivedDocumentRepositoryPort } from "../../domain/ports/out/received-document.ports.js";
+import type { CancelledReadingDraftDiscardPort, NewReceivedDocument, ReceivedDocumentFilePort, ReceivedDocumentRepositoryPort } from "../../domain/ports/out/received-document.ports.js";
 import type { ReadAttemptLogPort, ReadAttemptOutcome } from "../../domain/ports/out/read-attempt-log.port.js";
 import { findPossibleDuplicateInvoiceIds } from "../../domain/utils/duplicate-detection.js";
 
@@ -29,6 +29,8 @@ export interface ReceivedDocumentDTO {
   status: ReceivedDocument["status"];
   /** Falhou mas volta a tentar sozinho. */
   retrying: boolean;
+  /** Quando volta a tentar sozinho (ISO), para o ecrã dizer a hora; null se não vai tentar. */
+  nextAttemptAt: string | null;
   attempts: number;
   invoiceId: string | null;
   autoConfirmed: boolean;
@@ -48,6 +50,7 @@ export function toReceivedDocumentDTO(d: ReceivedDocument): ReceivedDocumentDTO 
     filename: d.filename,
     status: d.status,
     retrying: d.status === "read_error" && d.nextAttemptAt !== null,
+    nextAttemptAt: d.status === "read_error" && d.nextAttemptAt ? d.nextAttemptAt.toISOString() : null,
     attempts: d.attempts,
     invoiceId: d.invoiceId,
     autoConfirmed: d.autoConfirmed,
@@ -150,6 +153,8 @@ export class ProcessReceivedDocumentsUseCase {
       /** «Linhas por ler» (2026-12-06): lidas no fim de cada ronda, depois de as faturas já estarem em «Por rever». */
       pendingLines?: { list(organizationId: OrganizationId, limit: number): Promise<string[]>; read(organizationId: OrganizationId, invoiceId: string): Promise<string> };
       pendingLinesTimeoutMs?: number;
+      /** Documento cancelado enquanto era lido: o rascunho que a leitura criou é apagado (2026-12-14). */
+      discardDraft?: CancelledReadingDraftDiscardPort;
     } = {},
   ) {}
 
@@ -229,6 +234,11 @@ export class ProcessReceivedDocumentsUseCase {
         this.opts.timeoutMs ?? READ_TIMEOUT_MS,
       );
 
+      // Cancelado na fila enquanto era lido: nada do que a leitura deu fica (o rascunho criado é apagado).
+      if (!(await this.repo.findById(organizationId, doc.id))) {
+        await this.discardCancelled(organizationId, doc, r);
+        return;
+      }
       if (r.outcome === "retry_later") {
         await this.logAttempt(organizationId, doc, startedAt, "retry_later");
         await fail("retry_later", r.message);
@@ -270,6 +280,15 @@ export class ProcessReceivedDocumentsUseCase {
       this.log(`[received-documents] ${doc.id}: ${message}`);
       await this.logAttempt(organizationId, doc, startedAt, "error");
       await fail("transient", `Não foi possível ler agora (${message}). Vamos tentar de novo.`);
+    }
+  }
+
+  private async discardCancelled(organizationId: OrganizationId, doc: ReceivedDocument, r: Awaited<ReturnType<ImportInvoiceFromEmailPort["execute"]>>) {
+    this.log(`[received-documents] ${doc.id}: cancelado durante a leitura — resultado descartado`);
+    // Só o que esta leitura criou: um «duplicado» aponta para uma fatura que já existia e fica.
+    if (r.outcome !== "imported") return;
+    for (const invoiceId of r.invoiceIds) {
+      await this.opts.discardDraft?.discard(organizationId, invoiceId).catch((e) => this.log(`[received-documents] apagar rascunho ${invoiceId} (leitura cancelada): ${e instanceof Error ? e.message : String(e)}`));
     }
   }
 
@@ -338,10 +357,38 @@ export class ListReceivedDocumentsUseCase {
 export class RetryReceivedDocumentUseCase {
   constructor(private readonly repo: Pick<ReceivedDocumentRepositoryPort, "findById" | "update">) {}
 
+  async execute(organizationId: OrganizationId, id: string, now: Date = new Date()): Promise<void> {
+    const doc = await this.repo.findById(organizationId, id);
+    if (!doc || doc.status !== "read_error" || !doc.storagePath) throw new ReceivedDocumentNotRetryableError();
+    // Ainda vai tentar sozinho (2026-12-14): «Tentar agora» só antecipa a próxima tentativa — as tentativas
+    // continuam a contar (limite MAX_ATTEMPTS), para não se gastar a IA sem fim. Antes era recusado e a
+    // pessoa ficava horas a ver «A ler…» sem poder fazer nada (a espera entre tentativas chega às 2 h).
+    if (!isFinal(doc)) {
+      await this.repo.update(organizationId, id, { status: "read_error", nextAttemptAt: now });
+      return;
+    }
+    await this.repo.update(organizationId, id, { status: "received", errorCode: null, errorMessage: null, nextAttemptAt: null, attempts: 0 });
+  }
+}
+
+/**
+ * «Cancelar» (2026-12-14): tira da fila um documento que ainda não deu fatura (por ler, a ler, com erro ou
+ * recusado) e apaga o ficheiro. Se estiver a ser lido, a leitura acaba mas o resultado é descartado
+ * (ProcessReceivedDocumentsUseCase). Pausar = cancelar e voltar a enviar (sem estado novo na tabela).
+ */
+export class CancelReceivedDocumentUseCase {
+  constructor(
+    private readonly repo: Pick<ReceivedDocumentRepositoryPort, "findById" | "delete">,
+    private readonly files: Pick<ReceivedDocumentFilePort, "remove">,
+    private readonly log: (msg: string) => void = () => undefined,
+  ) {}
+
   async execute(organizationId: OrganizationId, id: string): Promise<void> {
     const doc = await this.repo.findById(organizationId, id);
-    if (!doc || doc.status !== "read_error" || !isFinal(doc) || !doc.storagePath) throw new ReceivedDocumentNotRetryableError();
-    await this.repo.update(organizationId, id, { status: "received", errorCode: null, errorMessage: null, nextAttemptAt: null, attempts: 0 });
+    if (!doc) return; // já não está na fila (duplo clique): nada a fazer
+    if (doc.status === "ready" || doc.status === "duplicate") throw new ReceivedDocumentNotCancellableError();
+    await this.repo.delete(organizationId, id);
+    if (doc.storagePath) await this.files.remove(doc.storagePath).catch((e) => this.log(`[received-documents] remover ${id} (cancelado): ${String(e)}`));
   }
 }
 
