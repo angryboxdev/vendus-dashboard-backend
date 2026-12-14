@@ -2,7 +2,7 @@ import * as sharpNs from "sharp";
 // sharp é CommonJS: em ESM (produção) chega como `default`; nos testes (CommonJS) é a própria função.
 type SharpFn = typeof import("sharp");
 const sharp: SharpFn = typeof sharpNs === "function" ? (sharpNs as unknown as SharpFn) : (sharpNs as unknown as { default: SharpFn }).default;
-import { ZxingImageQrReaderAdapter } from "../../adapters/out/zxing-image-qr-reader.adapter.js";
+import { MAX_DECODE_PIXELS, ZxingImageQrReaderAdapter, decodeWithScaleLadder, scaleLadder } from "../../adapters/out/zxing-image-qr-reader.adapter.js";
 import { fictitiousAtQr, photoWithQr } from "../fixtures/synthetic-qr.js";
 
 const reader = new ZxingImageQrReaderAdapter();
@@ -44,5 +44,35 @@ describe("QR da AT em fotografias (zxing, 2026-12-13) — imagens sintéticas, d
 
   it("PDF não passa por aqui", async () => {
     expect(await reader.read(Buffer.from("%PDF-1.7"), "application/pdf")).toEqual([]);
+  });
+});
+
+describe("escada de escalas (2026-12-14) — um talão real lia a 3100 px e falhava a 3000, 2000 e 1600 px", () => {
+  it("começa no máximo de píxeis e desce 12% de cada vez até 600 px", () => {
+    const widths = scaleLadder(3213, 5712);
+    expect(widths[0]! * Math.round(widths[0]! * 5712 / 3213)).toBeLessThanOrEqual(MAX_DECODE_PIXELS + 6000);
+    expect(widths.at(-1)).toBeGreaterThanOrEqual(600);
+    expect(widths.length).toBeGreaterThanOrEqual(12);
+    for (let i = 1; i < widths.length; i++) expect(widths[i]! / widths[i - 1]!).toBeCloseTo(0.88, 2);
+  });
+
+  it("imagem pequena: só a própria largura", () => {
+    expect(scaleLadder(640, 480)).toEqual([640]);
+  });
+
+  it("para no primeiro degrau que lê", async () => {
+    const jpg = await photoWithQr(AT);
+    let calls = 0;
+    const meta = await sharp(jpg).metadata();
+    const found = await decodeWithScaleLadder(() => (calls++, sharp(jpg)), meta.width!, meta.height!);
+    expect(found).toContain(AT);
+    expect(calls).toBe(1);
+  });
+
+  it("sem QR: tenta todos os degraus (e o contraste no fim) e devolve vazio", async () => {
+    const plain = await sharp({ create: { width: 2000, height: 1500, channels: 3, background: "#ddd" } }).jpeg().toBuffer();
+    let calls = 0;
+    expect(await decodeWithScaleLadder(() => (calls++, sharp(plain)), 2000, 1500)).toEqual([]);
+    expect(calls).toBeGreaterThanOrEqual(scaleLadder(2000, 1500).length + 1);
   });
 });
